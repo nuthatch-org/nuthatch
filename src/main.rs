@@ -1130,23 +1130,10 @@ impl SqlBackend {
         match store::Store::open_existing(&db) {
             Ok(store) => Ok(SqlBackend::Local { dir, store }),
             Err(_) => {
-                // #3144: no store, no `nuthatch.toml`, no `mounts.toml` is not a nest, and the HTTP
-                // fallback must not paper over that with whatever answers on :8288.
-                if !db.exists()
-                    && !dir.join(config::CONFIG_FILE).exists()
-                    && !dir.join(nuthatch::runtime::MOUNTS_FILE).exists()
-                {
-                    return Err(nuthatch::cli_error::tag(
-                        Code::NoNest,
-                        anyhow::anyhow!(
-                            "no nest in {}: no {}, no {} and no store, so there is nothing to \
-                             query (not falling back to {url})",
-                            dir.display(),
-                            config::CONFIG_FILE,
-                            nuthatch::runtime::MOUNTS_FILE,
-                        ),
-                    ));
-                }
+                // #3144 / #3229: a directory with a `nuthatch.toml` is checked against what answers
+                // (`confirm_served_nest`). A directory that is not a nest at all (no config, no mounts
+                // root, no store) has nothing to check, so `--url` is honoured as given; if nothing
+                // answers there, `query` reports `no_nest`.
                 let url = url.trim_end_matches('/').to_string();
                 let client = reqwest::Client::new();
                 let prefix = resolve_mount_prefix(&client, &url, &dir).await;
@@ -1298,6 +1285,18 @@ impl SqlBackend {
                     .with_context(|| match absent_store {
                         // Both halves are missing, so name both. Previously this said only "is dev
                         // running?" for a user whose real mistake was the directory (#413).
+                        Some(db)
+                            if !db.parent().is_some_and(|d| {
+                                d.join(config::CONFIG_FILE).exists()
+                                    || d.join(nuthatch::runtime::MOUNTS_FILE).exists()
+                            }) =>
+                        {
+                            format!(
+                                "no nest here (no store at {}) and nothing is listening at {url}. \
+                                 Is `nuthatch dev` running, and is --dir the nest directory?",
+                                db.display()
+                            )
+                        }
                         Some(db) => format!(
                             "querying {url} - no store at {} and nothing answering there. \
                              Is `nuthatch dev` running, and is --dir the nest directory?",
@@ -1306,7 +1305,7 @@ impl SqlBackend {
                         None => format!("querying {url} - is `nuthatch dev` running?"),
                     })
                     .map_err(|e| {
-                        // No store, no config and nothing answering: this is not a nest at all.
+                        // No store, no config and nothing answering at --url: not a nest at all.
                         let no_nest = absent_store.as_ref().is_some_and(|db| {
                             db.parent().is_some_and(|d| {
                                 !d.join(config::CONFIG_FILE).exists()
