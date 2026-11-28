@@ -166,3 +166,7 @@ The full list has amendments and exact wording; read it before proposing any new
 - PR body: summary, risks, and exactly how you verified it.
 - Stop and say so in the PR (don't push on) if the change needs a public API or schema change, `unsafe`, a new dependency, or more than about 400 changed lines.
 - `.claude/hooks/wake.sh` notifies the orchestrator when you stop. Leave it alone.
+
+## Lessons
+
+Notes from finished jobs, one line each, oldest first. Agents add one line at the end of a job and never repeat an existing line. At most 15 lines: when full, merge or replace the oldest. Format: `- YYYY-MM-DD: what went wrong, what was corrected, or what was faster.`
