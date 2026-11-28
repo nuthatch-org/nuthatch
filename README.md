@@ -5,7 +5,7 @@
 
 [![ci](https://github.com/nuthatch-org/nuthatch/actions/workflows/ci.yml/badge.svg)](https://github.com/nuthatch-org/nuthatch/actions/workflows/ci.yml)
 [![nuthatch-org/nuthatch MCP server](https://glama.ai/mcp/servers/nuthatch-org/nuthatch/badges/score.svg)](https://glama.ai/mcp/servers/nuthatch-org/nuthatch)
-· Website: [www.nuthatch-indexer.com](https://www.nuthatch-indexer.com)
+· Website: [nuthatch-indexer.com](https://nuthatch-indexer.com)
 
 **Measured** on one contract and range, each tool from an empty directory along its own quickstart
 (WETH, 1,000 blocks, 49,354 logs, one keyless RPC; method and caveats in the
@@ -126,7 +126,7 @@ chain, no telemetry unless you opt in, no account. The built-in MCP server lets 
   the live tip *and* sealed history, one surface.
 - **It's yours, and it's small.** ≤2 GB RAM for single-chain tip-following, CI-enforced. No telemetry by
   default, no mandatory API token, ever: the one opt-in is a head count at `init` (`nuthatch count`),
-  and [its totals are public](https://www.nuthatch-indexer.com/count). Most people say no or are never asked, so
+  and [its totals are public](https://nuthatch-indexer.com/count). Most people say no or are never asked, so
   they are floors.
 
 ---
@@ -144,7 +144,7 @@ CCTP built at ETHOnline 2026, read its indexed state from two nests on Ethereum 
 Testnet: its solver discovered intents there, its settlement agent tracked CCTP there, and its web
 console rendered from them. The nests were stopped on 2026-09-29.
 
-More at [nuthatch-indexer.com/stories](https://www.nuthatch-indexer.com/stories).
+More at [nuthatch-indexer.com/stories](https://nuthatch-indexer.com/stories).
 
 There is no hosted platform. We will run a nest for you on the stock binary, with no billing and no
 accounts: ask on the [Discord](https://discord.gg/p9Xc45txWa).
