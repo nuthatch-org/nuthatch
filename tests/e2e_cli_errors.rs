@@ -82,6 +82,12 @@ fn sql_in_a_directory_with_no_nest_is_no_nest() {
     let out = run_in(dir.path(), &["sql", "SELECT 1", "--json", "--url", &url]);
     assert_eq!(out.code, 3, "{}", out.stderr);
     assert_eq!(error_object(&out)["error"]["code"], "no_nest");
+    assert!(
+        out.stderr
+            .contains(&format!("nothing is listening at {url}")),
+        "{}",
+        out.stderr
+    );
 }
 
 /// Without `--json` the words are what they were; only the status is more specific.

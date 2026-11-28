@@ -464,10 +464,9 @@ pub(crate) fn mcp_diff(port: u16, args: serde_json::Value) -> String {
 }
 
 pub(crate) fn cli_over_http(port: u16, args: &[&str]) -> String {
-    // A store held open, as `dev` holds it, sends the CLI to HTTP; an empty directory is `no_nest`
-    // and no longer falls back (#3144).
+    // An empty directory with `--url` reaches the instance rather than failing `no_nest`
+    // before connecting (#3229).
     let held_dir = tempfile::tempdir().unwrap();
-    let _held = nuthatch::store::Store::open(&held_dir.path().join("nuthatch.redb")).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_nuthatch"))
         .arg("diff")
         .arg("--dir")

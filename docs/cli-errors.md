@@ -9,7 +9,7 @@ SQL" without reading the message.
 | 0 | | Success. |
 | 1 | `error` | Anything not classified below. |
 | 2 | `usage` | The command line was refused: an unknown flag, a missing argument. |
-| 3 | `no_nest` | There is no nest in the directory: no `nuthatch.toml` or `mounts.toml`, and for `sql` no store either; `sql` and `diff` then never fall back to a running instance. |
+| 3 | `no_nest` | There is no nest in the directory: no `nuthatch.toml` or `mounts.toml`, and for `sql` no store either. `sql` and `diff` try `--url` first (the default `http://127.0.0.1:8288` counts) and report `no_nest` only when nothing answers there. When the directory *is* a nest, an instance serving a different one is `nest_not_running`, never a silent fallback (#3144). |
 | 4 | `nest_not_running` | The command needs a running nest, and nothing answered at its `--url`, or what answered serves a different nest than the one in `--dir` (matched by `nid` or contract address). |
 | 5 | `sql_invalid` | The query was refused as written: an unknown table or column, a syntax error. |
 | 6 | `abi_not_found` | No ABI could be resolved for a contract. |

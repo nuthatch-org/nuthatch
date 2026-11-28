@@ -94,26 +94,28 @@ async fn run_sql(dir: &Path, url: &str, query: &str) -> (std::process::ExitStatu
     .unwrap()
 }
 
-/// **No nest here → `no_nest`, not :8288's answer** (#3144, superseding the #413 fallback for a
-/// directory with nothing in it). `--dir .` one level up from a nest used to fall through to whatever
-/// instance answered, with exit 0 and another contract's rows. Exit 3 is `no_nest`
-/// (`docs/cli-errors.md`); the instance must not be asked, and no store may be created.
+/// **Not a nest, but `--url` answers → the instance is queried** (#3229; #3144 stays covered by the
+/// nest-directory tests below). The documented second-terminal command runs with no `--dir`, so an
+/// empty directory plus an explicit `--url` must reach that instance. No store may be created.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn an_empty_directory_is_no_nest_and_never_asks_the_running_instance() {
+async fn an_empty_directory_queries_the_instance_at_url() {
     let instance = serving_instance().await;
     let empty = tempfile::tempdir().unwrap();
 
     let (status, output) = run_sql(empty.path(), &instance.url, "SELECT 1 AS n").await;
 
-    assert_eq!(status.code(), Some(3), "no_nest is exit 3, got:\n{output}");
-    assert!(
-        !output.contains(MARKER),
-        "the foreign instance's rows must not be printed, got:\n{output}"
-    );
     assert_eq!(
-        instance.hits.load(Ordering::SeqCst),
-        0,
-        "the instance must not have been asked"
+        status.code(),
+        Some(0),
+        "the instance answers, got:\n{output}"
+    );
+    assert!(
+        output.contains(MARKER),
+        "the answer is printed, got:\n{output}"
+    );
+    assert!(
+        instance.hits.load(Ordering::SeqCst) >= 1,
+        "the instance at --url must have been asked, got:\n{output}"
     );
     assert!(
         !empty.path().join("nuthatch.redb").exists(),
@@ -282,8 +284,8 @@ async fn a_store_held_by_another_process_falls_back_to_the_instance() {
 /// slow, without needing to race a listener's shutdown.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn no_local_store_and_no_instance_names_both_in_the_error() {
-    // A nest directory (it has a `nuthatch.toml`) whose store is missing; `--dir` with nothing at all
-    // is `no_nest` before any connection is tried (#3144).
+    // A nest directory (it has a `nuthatch.toml`) whose store is missing; a directory with no
+    // nest at all is `no_nest` only once `--url` has been tried too (#3229).
     let empty = tempfile::tempdir().unwrap();
     scaffold_nest(empty.path(), "usdc", USDC);
 

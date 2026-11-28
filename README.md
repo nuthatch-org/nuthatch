@@ -52,7 +52,7 @@ nuthatch dev --backfill 300
 Then, in a second terminal:
 
 ```sh
-nuthatch sql "SELECT count(*) FROM weth__transfer"
+nuthatch sql "SELECT count(*) FROM weth__transfer" --dir weth-nest
 ```
 
 The installer covers macOS Apple Silicon and Linux x86_64 and aarch64, and the `export` adds its
