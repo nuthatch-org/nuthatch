@@ -123,7 +123,7 @@ fn a_failed_sql_query_prints_the_hint_first_on_both_backends() {
         }
     });
     // A store held by another process, as `dev` holds it, sends the CLI to HTTP. An empty directory
-    // no longer does: it is `no_nest` (#3144).
+    // with nothing at `--url` is `no_nest`; with an instance there it reaches it (#3229).
     let held_dir = tempfile::tempdir().unwrap();
     let _held = nuthatch::store::Store::open(&held_dir.path().join("nuthatch.redb")).unwrap();
     let (code, _, err) = run(&[

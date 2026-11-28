@@ -284,8 +284,8 @@ async fn a_store_held_by_another_process_falls_back_to_the_instance() {
 /// slow, without needing to race a listener's shutdown.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn no_local_store_and_no_instance_names_both_in_the_error() {
-    // A nest directory (it has a `nuthatch.toml`) whose store is missing; `--dir` with nothing at all
-    // is `no_nest` before any connection is tried (#3144).
+    // A nest directory (it has a `nuthatch.toml`) whose store is missing; a directory with no
+    // nest at all is `no_nest` only once `--url` has been tried too (#3229).
     let empty = tempfile::tempdir().unwrap();
     scaffold_nest(empty.path(), "usdc", USDC);
 
