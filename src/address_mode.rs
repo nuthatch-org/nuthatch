@@ -5051,6 +5051,18 @@ pub fn poll_interval(flag: Option<Duration>, config: &AddressHistoryConfig) -> R
 /// `dev` flags that drive the event path. Accepting one here would start a healthy-looking nest that
 /// silently ignores it.
 fn refuse_event_flags(args: &crate::cli::DevArgs) -> Result<()> {
+    // An exported variable is ambient, not a request: ignore it, loudly, instead of blaming a flag
+    // the operator never passed (#3223).
+    if args.state_rpc_from_env && !args.state_rpc.is_empty() {
+        tracing::warn!(
+            "NUTHATCH_STATE_RPC ignored: address-history nests do not use an archive endpoint"
+        );
+    }
+    if args.history_source_from_env && args.history_source.is_some() {
+        tracing::warn!(
+            "NUTHATCH_HISTORY_SOURCE ignored: address-history nests do not use a history source"
+        );
+    }
     let set: Vec<&str> = [
         ("--backfill", args.backfill.is_some()),
         ("--seal-direct", args.seal_direct),
@@ -5059,10 +5071,16 @@ fn refuse_event_flags(args: &crate::cli::DevArgs) -> Result<()> {
         ("--finality-only", args.finality_only),
         ("--publish-target", args.publish_target.is_some()),
         ("--audit-rpc", args.audit_rpc.is_some()),
-        ("--state-rpc", !args.state_rpc.is_empty()),
+        (
+            "--state-rpc",
+            !args.state_rpc.is_empty() && !args.state_rpc_from_env,
+        ),
         ("--ipfs", !args.ipfs.is_empty()),
         ("--registry", args.registry.is_some()),
-        ("--history-source", args.history_source.is_some()),
+        (
+            "--history-source",
+            args.history_source.is_some() && !args.history_source_from_env,
+        ),
     ]
     .into_iter()
     .filter_map(|(flag, on)| on.then_some(flag))
@@ -9220,6 +9238,13 @@ mod tests {
             let err = refuse_event_flags(&parse(flag)).unwrap_err();
             assert!(err.to_string().contains(flag[0]), "{flag:?}: {err}");
         }
+        let err = refuse_event_flags(&parse(&["--state-rpc", "https://x"])).unwrap_err();
+        assert!(err.to_string().contains("--state-rpc"), "{err}");
+        // The same values arriving by the environment are ignored, not refused.
+        let mut env = parse(&["--state-rpc", "https://x", "--history-source", "xatu"]);
+        env.state_rpc_from_env = true;
+        env.history_source_from_env = true;
+        refuse_event_flags(&env).unwrap();
     }
 
     /// #2275: a sweeping nest's mirror pass read partitions for its whole set, and the coverage left

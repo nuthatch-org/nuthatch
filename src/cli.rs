@@ -1930,6 +1930,7 @@ pub struct DevArgs {
     /// A pinned `eth_call` needs historical state, which the ingestion endpoints usually cannot
     /// serve. Deliberately a flag rather than a `nuthatch.toml` field: an archive endpoint almost
     /// always carries an API key, and the config is pinned into the nest's content address.
+    /// Via `NUTHATCH_STATE_RPC` it is one URL; repeat the flag for more.
     #[arg(
         long = "state-rpc",
         value_name = "URL",
@@ -1937,6 +1938,10 @@ pub struct DevArgs {
         hide_env_values = true
     )]
     pub state_rpc: Vec<String>,
+
+    /// Set by `main` when `state_rpc` came from `NUTHATCH_STATE_RPC` rather than argv.
+    #[arg(skip)]
+    pub state_rpc_from_env: bool,
 
     /// Use only these `rpc_urls` at runtime without editing the config (repeatable). Point at your
     /// own node.
@@ -1956,6 +1961,10 @@ pub struct DevArgs {
     /// the nest is. Unreleased: on main only, so a 5.24.x binary rejects it.
     #[arg(long = "history-source", value_enum, env = "NUTHATCH_HISTORY_SOURCE")]
     pub history_source: Option<HistorySource>,
+
+    /// Set by `main` when `history_source` came from `NUTHATCH_HISTORY_SOURCE` rather than argv.
+    #[arg(skip)]
+    pub history_source_from_env: bool,
 
     /// Where the dataset's files are served from, to use a mirror. Needs `--history-source`.
     /// Unreleased: on main only, so a 5.24.x binary rejects it.
@@ -2164,4 +2173,21 @@ pub struct DoctorArgs {
     /// For stores whose ETag is the object's MD5 (AWS S3 without SSE-KMS or SSE-C, MinIO); use `publish verify --deep` otherwise.
     #[arg(long, requires = "publish")]
     pub publish_etag_md5: bool,
+}
+
+impl Cli {
+    /// `try_parse`, plus a record of which `dev` values came from the environment. An exported
+    /// `NUTHATCH_STATE_RPC` must not be blamed on a flag the operator never passed.
+    pub fn try_parse_marking_env(argv: &[String]) -> Result<Self, clap::Error> {
+        use clap::parser::ValueSource;
+        use clap::{CommandFactory, FromArgMatches};
+        let matches = Self::command().try_get_matches_from(argv)?;
+        let mut cli = Self::from_arg_matches(&matches)?;
+        if let (Command::Dev(args), Some(("dev", m))) = (&mut cli.command, matches.subcommand()) {
+            let from_env = |id: &str| m.value_source(id) == Some(ValueSource::EnvVariable);
+            args.state_rpc_from_env = from_env("state_rpc");
+            args.history_source_from_env = from_env("history_source");
+        }
+        Ok(cli)
+    }
 }

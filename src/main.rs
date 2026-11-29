@@ -31,7 +31,7 @@ use nuthatch::{
 };
 
 use anyhow::{Context, Result};
-use clap::{CommandFactory, Parser};
+use clap::CommandFactory;
 use nuthatch::cli_error::Code;
 use std::io::{IsTerminal as _, Write as _};
 
@@ -64,7 +64,7 @@ async fn main() -> Result<()> {
         std::process::exit(2);
     }
 
-    let cli = match cli::Cli::try_parse() {
+    let cli = match cli::Cli::try_parse_marking_env(&argv) {
         Ok(cli) => cli,
         Err(e) => nuthatch::cli_error::refuse_usage(e, &argv),
     };
