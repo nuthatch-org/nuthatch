@@ -81,3 +81,29 @@ fn an_address_history_nest_refuses_a_missing_short_or_pointless_token_at_startup
     assert!(out.contains("does nothing off a loopback bind"), "{out}");
     assert!(!out.contains(long), "the token was printed: {out}");
 }
+
+/// #3223: `NUTHATCH_STATE_RPC` exported for event nests must not stop an address-history nest, and
+/// must not be blamed on a flag the operator never passed; the flag itself is still refused.
+#[test]
+fn an_exported_state_rpc_or_history_source_does_not_stop_an_address_history_nest() {
+    let dir = tempfile::tempdir().unwrap();
+    address_nest(dir.path());
+    // A missing token stops startup right after flag validation, so reaching it proves the
+    // environment values were not refused.
+    let probe = ["--write-token-env", "NEST_TOKEN", "--listen", "127.0.0.1:0"];
+    let env = [
+        ("NUTHATCH_STATE_RPC", "https://archive.invalid"),
+        ("NUTHATCH_HISTORY_SOURCE", "xatu"),
+    ];
+    let (ok, out) = dev(dir.path(), &probe, &env);
+    assert!(!ok);
+    assert!(out.contains("NEST_TOKEN is unset or empty"), "{out}");
+    assert!(!out.contains("does not take"), "{out}");
+
+    let (ok, out) = dev(dir.path(), &["--state-rpc", "https://archive.invalid"], &[]);
+    assert!(!ok);
+    assert!(out.contains("does not take --state-rpc"), "{out}");
+    let (ok, out) = dev(dir.path(), &["--history-source", "xatu"], &[]);
+    assert!(!ok);
+    assert!(out.contains("does not take --history-source"), "{out}");
+}
