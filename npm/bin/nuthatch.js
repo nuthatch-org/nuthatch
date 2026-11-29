@@ -2,8 +2,8 @@
 "use strict";
 
 // Runs the nuthatch release binary matching this package's version. On first run it downloads the
-// release tarball from GitHub, checks it against the release's .sha256 (and against the digests
-// bundled at publish time, when present), and caches the binary. Nothing runs at install time.
+// release tarball from GitHub, checks it against the digests bundled at publish time (required: it
+// fails closed without them) and the release's .sha256, and caches the binary. Nothing runs at install time.
 //
 // Everything this script prints goes to stderr: under `nuthatch mcp`, stdout is the MCP channel.
 
@@ -62,18 +62,28 @@ async function get(url) {
   return Buffer.from(await res.arrayBuffer());
 }
 
+// The digest pinned in the package at publish time. This is the trust anchor: a checksum fetched from
+// the same place as the tarball proves nothing, so a missing, unreadable or malformed checksums.json
+// (or one with no valid entry for this asset) is fatal, before anything is downloaded.
 function bundledDigest(asset) {
+  let sums;
   try {
-    return require("../checksums.json")[asset];
-  } catch {
-    return undefined;
+    sums = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "checksums.json"), "utf8"));
+  } catch (e) {
+    fail(`this package's checksums.json is missing or unreadable (${e.message}); refusing to download or run a binary it cannot verify. Reinstall the package.`);
   }
+  const digest = sums && typeof sums === "object" ? sums[asset] : undefined;
+  if (typeof digest !== "string" || !/^[0-9a-f]{64}$/.test(digest)) {
+    fail(`this package's checksums.json has no valid SHA-256 for ${asset}; refusing to download or run it. Reinstall the package.`);
+  }
+  return digest;
 }
 
 async function install(version, triple, dest) {
   const base = process.env.NUTHATCH_NPM_RELEASE_URL || `${REPO}/releases/download`;
   const asset = `nuthatch-${triple}.tar.gz`;
   const url = `${base}/v${version}/${asset}`;
+  const bundled = bundledDigest(asset);
   process.stderr.write(`nuthatch (npm): downloading ${url}\n`);
 
   const [tarball, sidecar] = await Promise.all([get(url), get(`${url}.sha256`)]);
@@ -81,8 +91,7 @@ async function install(version, triple, dest) {
   const actual = crypto.createHash("sha256").update(tarball).digest("hex");
   if (!/^[0-9a-f]{64}$/.test(published)) fail(`${url}.sha256 holds no SHA-256 digest`);
   if (actual !== published) fail(`${asset} is ${actual}, but its .sha256 says ${published}; refusing to run it`);
-  const bundled = bundledDigest(asset);
-  if (bundled && bundled !== actual) {
+  if (bundled !== actual) {
     fail(`${asset} is ${actual}, but this npm package was published with ${bundled}; refusing to run it`);
   }
 
