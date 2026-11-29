@@ -260,6 +260,30 @@ mod tests {
         }
     }
 
+    /// A keyed archive URL can come by `NUTHATCH_STATE_RPC` (kept out of argv and `--help`) to `dev`
+    /// and `bench`, as `NUTHATCH_RPC` does for `--rpc`.
+    #[test]
+    fn dev_and_bench_read_the_state_rpc_url_from_the_environment() {
+        let cmd = Cli::command();
+        for path in [&["dev"][..], &["bench", "backfill"][..]] {
+            let sub = path.join(" ");
+            let mut found = &cmd;
+            for name in path {
+                found = found.find_subcommand(name).unwrap();
+            }
+            let arg = found
+                .get_arguments()
+                .find(|a| a.get_id() == "state_rpc")
+                .unwrap();
+            assert_eq!(
+                arg.get_env().and_then(|e| e.to_str()),
+                Some("NUTHATCH_STATE_RPC"),
+                "{sub}"
+            );
+            assert!(arg.is_hide_env_values_set(), "{sub}");
+        }
+    }
+
     /// #1399: the seal-direct document deadline takes `--poll-interval`'s durations, and `0` for none.
     #[test]
     fn dev_parses_an_ipfs_window_deadline() {
@@ -1219,7 +1243,12 @@ pub struct BackfillBenchArgs {
     /// Archive endpoint(s) for resolving declared `[[calls]]` (RFC-0023 tier 3), same flag and
     /// reasoning as `nuthatch dev --state-rpc`. Without it, a nest declaring `[[calls]]` is refused
     /// rather than silently benched with zero of them resolved (#725).
-    #[arg(long = "state-rpc", value_name = "URL")]
+    #[arg(
+        long = "state-rpc",
+        value_name = "URL",
+        env = "NUTHATCH_STATE_RPC",
+        hide_env_values = true
+    )]
     pub state_rpc: Vec<String>,
 
     /// Write the bench-report JSON here (e.g. `docs/bench/w1.json`). Prints to stdout regardless.
@@ -1901,7 +1930,12 @@ pub struct DevArgs {
     /// A pinned `eth_call` needs historical state, which the ingestion endpoints usually cannot
     /// serve. Deliberately a flag rather than a `nuthatch.toml` field: an archive endpoint almost
     /// always carries an API key, and the config is pinned into the nest's content address.
-    #[arg(long = "state-rpc", value_name = "URL")]
+    #[arg(
+        long = "state-rpc",
+        value_name = "URL",
+        env = "NUTHATCH_STATE_RPC",
+        hide_env_values = true
+    )]
     pub state_rpc: Vec<String>,
 
     /// Use only these `rpc_urls` at runtime without editing the config (repeatable). Point at your
