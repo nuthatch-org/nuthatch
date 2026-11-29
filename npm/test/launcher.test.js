@@ -21,6 +21,25 @@ function fakeRelease() {
   return { tarball, digest: crypto.createHash("sha256").update(tarball).digest("hex") };
 }
 
+const ASSETS = ["aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-unknown-linux-gnu", "x86_64-unknown-linux-musl", "aarch64-unknown-linux-gnu"];
+
+// A copy of the package as published. `sums` is the checksums.json content: an object (serialised),
+// a raw string (written verbatim) or null (no file at all).
+function publishedPkg(sums) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nuthatch-npm-pkg-"));
+  fs.mkdirSync(path.join(dir, "bin"));
+  fs.copyFileSync(path.join(PKG, "bin", "nuthatch.js"), path.join(dir, "bin", "nuthatch.js"));
+  fs.copyFileSync(path.join(PKG, "package.json"), path.join(dir, "package.json"));
+  if (sums !== null) {
+    fs.writeFileSync(path.join(dir, "checksums.json"), typeof sums === "string" ? sums : JSON.stringify(sums));
+  }
+  return dir;
+}
+
+function sumsFor(digest) {
+  return Object.fromEntries(ASSETS.map((t) => [`nuthatch-${t}.tar.gz`, digest]));
+}
+
 function serve(tarball, sidecar) {
   const hits = [];
   const server = http.createServer((req, res) => {
@@ -61,26 +80,27 @@ test("downloads once, verifies, runs the binary and passes its exit code through
   t.after(() => server.close());
   const cache = fs.mkdtempSync(path.join(os.tmpdir(), "nuthatch-npm-cache-"));
   const env = { NUTHATCH_NPM_RELEASE_URL: url, NUTHATCH_NPM_CACHE: cache };
+  const pkgDir = publishedPkg(sumsFor(digest));
 
-  const first = await run(PKG, env, ["mcp", "--url", "http://127.0.0.1:8288"]);
+  const first = await run(pkgDir, env, ["mcp", "--url", "http://127.0.0.1:8288"]);
   assert.equal(first.code, 3, first.stderr);
   assert.equal(first.stdout, "fake nuthatch mcp --url http://127.0.0.1:8288\n");
   assert.match(first.stderr, new RegExp(`verified sha256 ${digest}`));
   assert.equal(hits.length, 2);
 
-  const second = await run(PKG, env, ["--version"]);
+  const second = await run(pkgDir, env, ["--version"]);
   assert.equal(second.stdout, "fake nuthatch --version\n");
   assert.equal(second.stderr, "");
   assert.equal(hits.length, 2, "the cached binary is reused");
 });
 
 test("refuses a tarball that does not match its .sha256, and caches nothing", async (t) => {
-  const { tarball } = fakeRelease();
+  const { tarball, digest } = fakeRelease();
   const { server, url } = await serve(tarball, "0".repeat(64));
   t.after(() => server.close());
   const cache = fs.mkdtempSync(path.join(os.tmpdir(), "nuthatch-npm-cache-"));
 
-  const r = await run(PKG, { NUTHATCH_NPM_RELEASE_URL: url, NUTHATCH_NPM_CACHE: cache }, ["--version"]);
+  const r = await run(publishedPkg(sumsFor(digest)), { NUTHATCH_NPM_RELEASE_URL: url, NUTHATCH_NPM_CACHE: cache }, []);
   assert.equal(r.code, 1);
   assert.equal(r.stdout, "");
   assert.match(r.stderr, /refusing to run it/);
@@ -131,7 +151,30 @@ test("says plainly when the release is not there", async (t) => {
   t.after(() => server.close());
   const cache = fs.mkdtempSync(path.join(os.tmpdir(), "nuthatch-npm-cache-"));
 
-  const r = await run(PKG, { NUTHATCH_NPM_RELEASE_URL: `${url}/missing`, NUTHATCH_NPM_CACHE: cache }, []);
+  const r = await run(publishedPkg(sumsFor(digest)), { NUTHATCH_NPM_RELEASE_URL: `${url}/missing`, NUTHATCH_NPM_CACHE: cache }, []);
   assert.equal(r.code, 1);
   assert.match(r.stderr, /HTTP 404/);
 });
+
+for (const [name, sums] of [
+  ["is missing", null],
+  ["is not valid JSON", "{not json"],
+  ["is JSON null", "null"],
+  ["has no entry for the asset", {}],
+  ["has a non-SHA-256 entry", sumsFor("abc")],
+]) {
+  test(`fails closed, without downloading, when checksums.json ${name}`, async (t) => {
+    const { tarball, digest } = fakeRelease();
+    // The release publishes a matching .sha256 beside the tarball: that must not be trusted alone.
+    const { server, hits, url } = await serve(tarball, digest);
+    t.after(() => server.close());
+    const cache = fs.mkdtempSync(path.join(os.tmpdir(), "nuthatch-npm-cache-"));
+
+    const r = await run(publishedPkg(sums), { NUTHATCH_NPM_RELEASE_URL: url, NUTHATCH_NPM_CACHE: cache }, ["--version"]);
+    assert.equal(r.code, 1, r.stderr);
+    assert.equal(r.stdout, "");
+    assert.match(r.stderr, /checksums\.json/);
+    assert.deepEqual(hits, []);
+    assert.deepEqual(cachedBinaries(cache), []);
+  });
+}
