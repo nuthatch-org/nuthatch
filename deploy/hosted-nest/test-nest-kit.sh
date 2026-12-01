@@ -26,6 +26,12 @@ out=$("$new" demo base 'https://github.com/o/r_1.git' - 2>&1)
 check "new-nest clones a good https spec with --" grep -qF 'git clone -- https://github.com/o/r_1.git /var/lib/nuthatch-public/demo' <<<"$out"
 out=$("$new" demo base 'git@github.com:o/r.git' - 2>&1)
 check "new-nest accepts a git@ spec" grep -qF 'git clone -- git@github.com:o/r.git ' <<<"$out"
+# ---- #3220: a directory spec with shell metacharacters is one quoted word
+dsrc=$ROOT/'my dir;$(touch pwned)'
+mkdir -p "$dsrc"
+out=$("$new" demo base "$dsrc" - 2>&1)
+want="cp -a $(printf %q "$dsrc")/. /var/lib/nuthatch-public/demo/"
+check "new-nest quotes a directory spec" grep -qF -- "$want" <<<"$out"
 
 # ---- remove-nest.sh: shared units survive
 sys=$ROOT/etc/systemd/system

@@ -89,7 +89,7 @@ if [[ $spec =~ ^0x[0-9a-fA-F]{40}(,0x[0-9a-fA-F]{40})*$ ]]; then
 elif [[ $spec =~ ^(https://|git@)[A-Za-z0-9._~:/@+-]+$ ]]; then
   mode=git; nest_cmd="git clone -- $(printf %q "$spec") $nestdir"
 elif [ -d "$spec" ]; then
-  mode=dir; nest_cmd="cp -a $(cd "$spec" && pwd)/. $nestdir/"
+  mode=dir; nest_cmd="cp -a $(printf %q "$(cd "$spec" && pwd)")/. $nestdir/"
 else
   die "spec is not 0xAddr[,..], a git URL or an existing directory: $spec"
 fi
