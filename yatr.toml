@@ -70,6 +70,11 @@ desc = "No stale version in what a reader copies and pastes"
 run = ["scripts/version-check.sh"]
 sources = ["**/*"]
 
+[tasks.nest-kit]
+desc = "The hosted-nest kit's shell tests (new-nest.sh, remove-nest.sh)"
+run = ["bash deploy/hosted-nest/test-nest-kit.sh"]
+sources = ["deploy/hosted-nest/**/*"]
+
 # tests/parity_*.rs run scripts/lodestar-parity.sh, which runs this; .config/nextest.toml refuses
 # an archive without it, so every archive task depends on it.
 [tasks.parity-bin]

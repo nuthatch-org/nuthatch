@@ -66,6 +66,7 @@ This project's build, test and lint commands are [yatr](https://github.com/cargo
 | `fuzz-sql-parsers` | Fuzz IPFS CAR and subgraph manifest parsing, on fuzz-sql's build |  | always runs |
 | `lint` | Clippy with warnings denied |  | cached on its inputs |
 | `multinest-footprint` | Peak RSS at tip, 20 nests on one cursor |  | always runs |
+| `nest-kit` | The hosted-nest kit's shell tests (new-nest.sh, remove-nest.sh) |  | cached on its inputs |
 | `npm-launcher` | The npm launcher's tests, against a local stand-in release (needs node) |  | cached on its inputs |
 | `opfs-live` | OPFS and the live cursor in headless Chrome | `fixture-rpc` | always runs |
 | `parity-bin` | Build the parity comparison into target/parity-bin |  | always runs |
