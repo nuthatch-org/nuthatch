@@ -76,7 +76,9 @@ cleanup_3205() { rm -rf "$work"; }
 check_eval() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
 addr=0x$(printf 'a%.0s' $(seq 40))
 unit=nuthatch-public-acme-vault.service
-# Keep the ss stub on PATH so --apply does not abort.
+# --apply aborts without an 81xx/84xx listener in `ss`, and cleanup_3137 removed the stub above: make another.
+mkdir -p "$work/bin" && printf '#!/bin/sh\necho "LISTEN 0 0 127.0.0.1:8199 0.0.0.0:*"\n' > "$work/bin/ss" && chmod +x "$work/bin/ss"
+export PATH=$work/bin:$PATH
 r1=$work/r1
 env -i PATH="$PATH" "$here/new-nest.sh" --apply --root "$r1" --host-ip 192.0.2.7 --local-host 100.64.0.9 \
   acme-vault base "$addr" 100 >"$work/o1" 2>&1 || { cat "$work/o1"; cleanup_3205; exit 1; }
