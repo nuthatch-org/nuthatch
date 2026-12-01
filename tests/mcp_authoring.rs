@@ -163,7 +163,12 @@ fn an_mcp_client_goes_from_no_nest_to_rows_with_no_shell() {
     assert!(!failed, "{text}");
     assert!(nest.join("nuthatch.toml").exists(), "{text}");
 
-    let (failed, text) = client.call("start_indexing", json!({ "poll_interval": 1 }));
+    let (failed, text) = client.call(
+        "start_indexing",
+        // #3248: `init_nest` hands its RPC to `init` through NUTHATCH_RPC, which never writes it to
+        // nuthatch.toml, so the URL is given again here.
+        json!({ "poll_interval": 1, "rpc": rpc_url }),
+    );
     assert!(!failed, "{text}");
 
     let deadline = Instant::now() + Duration::from_secs(120);

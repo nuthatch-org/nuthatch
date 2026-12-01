@@ -250,12 +250,36 @@ async fn scaffold(args: InitArgs) -> Result<Scaffolded> {
     // An explicit `--rpc` is the whole endpoint pool, both for first-run resolution and in the
     // persisted config. Otherwise use the chain defaults.
     let rpc_urls = crate::rpc::select_rpcs(&args.rpc, chain.rpc_urls.iter().map(|s| s.to_string()));
+    let persisted_rpcs = persistable_rpcs(
+        &args.rpc,
+        &chain
+            .rpc_urls
+            .iter()
+            .map(|s| s.to_string())
+            .collect::<Vec<_>>(),
+    );
 
     // One RPC client for best-effort deployment-block detection. Verified first, which cools an
     // endpoint that does not answer before its 20 s timeout lands on the tip lookup.
     let rpc = RpcClient::new(rpc_urls.clone())?;
     rpc.verify_chain_ids(chain.chain_id).await?;
-    let tip = rpc.block_number().await.ok();
+    let tip = match rpc.block_number().await {
+        Ok(t) => Some(t),
+        // #3248: credentials the operator supplied were refused. Scaffolding on would end with exit 0
+        // and a hint about the bundled public RPCs, which this run is not using.
+        Err(e)
+            if !args.rpc.is_empty()
+                && matches!(
+                    crate::rpc::class_of(&e),
+                    Some(crate::rpc::FailureClass::Terminal)
+                ) =>
+        {
+            return Err(e)
+                .context("the supplied RPC endpoint refused us (HTTP 401/403); check its credentials or plan")
+                .code(Code::RpcRefused);
+        }
+        Err(_) => None,
+    };
 
     let overrides = resolve_abi_overrides(&args.abi, addresses.len())?;
     let start_blocks = resolve_start_blocks(&args.start_block, addresses.len())?;
@@ -327,7 +351,7 @@ async fn scaffold(args: InitArgs) -> Result<Scaffolded> {
         name: nest_name(&dir),
         chain: chain.name.clone(),
         chain_id: chain.chain_id,
-        rpc_urls,
+        rpc_urls: persisted_rpcs,
         block_timestamps: !args.no_timestamps,
         null_timestamps: args.null_timestamps,
         contracts,
@@ -1014,7 +1038,14 @@ async fn init_from_subgraph(source: &str, args: &InitArgs) -> Result<()> {
         })
         .collect();
 
-    let rpc_urls = crate::rpc::select_rpcs(&args.rpc, chain.rpc_urls.iter().map(|s| s.to_string()));
+    let rpc_urls = persistable_rpcs(
+        &args.rpc,
+        &chain
+            .rpc_urls
+            .iter()
+            .map(|s| s.to_string())
+            .collect::<Vec<_>>(),
+    );
     let config = Config {
         state_rpc_urls: Vec::new(),
         read_only_role: false,
@@ -2687,6 +2718,49 @@ struct NextStep {
     note: Option<String>,
 }
 
+/// #3248: `NUTHATCH_RPC` exists to keep a keyed URL out of argv, and `nuthatch.toml` is not
+/// gitignored, so a URL that came from the environment is never persisted. `dev` and `start` read the
+/// variable at run time. Returns the URLs to write to the nest's `rpc_urls`: the chain defaults when
+/// every supplied URL came from the environment, and a loud warning for a keyed `--rpc` URL.
+fn persistable_rpcs(supplied: &[String], defaults: &[String]) -> Vec<String> {
+    persistable_rpcs_with(
+        std::env::var("NUTHATCH_RPC").ok().as_deref(),
+        supplied,
+        defaults,
+    )
+}
+
+fn persistable_rpcs_with(
+    env: Option<&str>,
+    supplied: &[String],
+    defaults: &[String],
+) -> Vec<String> {
+    let (from_env, from_flag): (Vec<&String>, Vec<&String>) =
+        supplied.iter().partition(|u| env == Some(u.as_str()));
+    if !from_env.is_empty() {
+        say!("note:  the NUTHATCH_RPC URL was left in the environment, not written to nuthatch.toml; set NUTHATCH_RPC again for `nuthatch dev`");
+    }
+    for u in &from_flag {
+        if crate::blob::url_carries_credential(u) {
+            say!(
+                "warn:  --rpc URL {} looks like it carries a credential and is written to nuthatch.toml, which is not gitignored. Keep it out of git, or use NUTHATCH_RPC instead",
+                crate::rpc::redact_url(u)
+            );
+        }
+    }
+    if from_flag.is_empty() {
+        return if from_env.is_empty() {
+            defaults.to_vec()
+        } else {
+            Vec::new()
+        };
+    }
+    crate::rpc::select_rpcs(
+        &from_flag.into_iter().cloned().collect::<Vec<_>>(),
+        defaults.iter().cloned(),
+    )
+}
+
 fn next_step(dir: &str, start: Option<u64>, tip: Option<u64>, window: u64) -> NextStep {
     let dev = format!("nuthatch dev --detach --wait-rows{}", dir_hint(dir));
     let recent = crate::indexer::TRY_OUT_BACKFILL;
@@ -3174,6 +3248,32 @@ mod tests {
     }
 
     /// #2685: `add` grew an indexed nest and promised a backfill, and `dev` then refused the store.
+    /// #3248: a URL that came from `NUTHATCH_RPC` is never written to `nuthatch.toml`, whatever it looks like.
+    #[test]
+    fn an_env_sourced_rpc_url_is_not_persisted() {
+        let keyed = "https://example.invalid/v2/FAKEKEY123456".to_string();
+        let defaults = vec!["https://public.example".to_string()];
+        let out = persistable_rpcs_with(Some(&keyed), std::slice::from_ref(&keyed), &defaults);
+        assert!(out.is_empty(), "{out:?}");
+        assert!(!format!("{out:?}").contains("FAKEKEY"));
+    }
+
+    /// An explicit flag URL is still written; no URL at all keeps the chain defaults.
+    #[test]
+    fn flag_and_default_rpc_urls_are_persisted() {
+        let flag = "https://rpc.example".to_string();
+        let defaults = vec!["https://public.example".to_string()];
+        assert_eq!(
+            persistable_rpcs_with(
+                Some("https://other.example"),
+                std::slice::from_ref(&flag),
+                &defaults
+            ),
+            vec![flag]
+        );
+        assert_eq!(persistable_rpcs_with(None, &[], &defaults), defaults);
+    }
+
     #[tokio::test]
     async fn add_refuses_a_nest_that_has_indexed_and_writes_nothing() {
         let dir = tempfile::tempdir().unwrap();
@@ -4473,6 +4573,51 @@ abi = "abis/tok.json"
         );
         hs.abort();
         hg.abort();
+    }
+
+    /// #3248: an endpoint the operator supplied that answers HTTP 401 on `eth_blockNumber` fails `init`.
+    #[tokio::test]
+    async fn init_exits_non_zero_when_the_supplied_rpc_answers_401() {
+        use axum::{http::StatusCode, routing::post, Json, Router};
+        use serde_json::{json, Value};
+
+        async fn handler(Json(req): Json<Value>) -> (StatusCode, Json<Value>) {
+            match req["method"].as_str() {
+                Some("eth_chainId") => (
+                    StatusCode::OK,
+                    Json(json!({"jsonrpc": "2.0", "id": 1, "result": "0x1"})),
+                ),
+                _ => (StatusCode::UNAUTHORIZED, Json(json!({}))),
+            }
+        }
+        let app = Router::new().route("/", post(handler));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let abi = dir.path().join("pool.json");
+        std::fs::write(&abi, POOL_ABI).unwrap();
+        let args = InitArgs {
+            explorer: None,
+            addresses: vec!["0x00000000000000000000000000000000000000aa".into()],
+            from: None,
+            from_subgraph: None,
+            ipfs: vec![],
+            alias: vec!["pool".into()],
+            abi: vec![abi.to_string_lossy().into_owned()],
+            start_block: vec!["1".into()],
+            chain: Some("mainnet".into()),
+            rpc: vec![url],
+            dir: dir.path().join("nest").to_string_lossy().into_owned(),
+            no_timestamps: false,
+            null_timestamps: false,
+            json: false,
+        };
+        let err = init(args).await.unwrap_err();
+        assert!(format!("{err:#}").contains("refused us"), "{err:#}");
+        server.abort();
     }
 
     const BSC_MANIFEST: &str = r#"
