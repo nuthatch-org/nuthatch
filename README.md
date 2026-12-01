@@ -19,7 +19,7 @@
 
 **Your own contract:** [its event history as SQL, and over MCP to your agent, in 10 minutes](docs/quickstart-your-contract.md), with the RPC choice in plain words.
 **No install?** `npx -y nuthatch-indexer` downloads the release for your platform and runs it.
-**Headless:** `nuthatch dev --backfill 300 --detach` returns once `/ready` reports a first poll, and
+**Headless:** `nuthatch dev --detach --wait-rows --backfill 300` returns once the first row is indexed, and
 `nuthatch stop` stops it. Exit codes: [docs/cli-errors.md](docs/cli-errors.md).
 
 Got here from an `eth_getLogs` error? Each has a page: [`query returned more than 10000 results`](https://nuthatch-indexer.com/docs/errors/query-returned-more-than-10000-results/),
@@ -45,18 +45,17 @@ Base and BNB Chain, plus Gnosis, on your own RPC (Base and BNB Chain need an arc
 curl -fsSL https://nuthatch-indexer.com/install.sh | sh
 export PATH="$HOME/.local/bin:$PATH"
 mkdir weth-nest && cd weth-nest
-nuthatch init 0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2 --alias weth
-nuthatch dev --backfill 300
+nuthatch init 0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2 --chain mainnet --alias weth
+nuthatch dev --detach --wait-rows --backfill 300
+nuthatch sql "SELECT count(*) FROM weth__transfer"
 ```
 
-Then, in a second terminal:
-
-```sh
-nuthatch sql "SELECT count(*) FROM weth__transfer" --dir weth-nest
-```
+`dev --detach` runs in the background and returns once the first row is indexed, so the query works in
+the same terminal. In a second terminal, run it from inside `weth-nest` (or add `--dir weth-nest`).
+`nuthatch stop` stops it.
 
 The installer covers macOS Apple Silicon and Linux x86_64 and aarch64, and the `export` adds its
-directory, which a fresh macOS shell lacks. `init` indexes WETH and detects its chain. The block
+directory, which a fresh macOS shell lacks. `init` indexes WETH on mainnet. The block
 carries no `#` comments because zsh, the macOS default, does not treat a pasted `#` as one: it
 passes the rest of the line on as arguments.
 
@@ -495,7 +494,7 @@ and wait for a first row (it exits non-zero if `dev` died or the port is taken b
 then query:
 
 ```sh
-nuthatch dev --backfill 300 --detach --wait-rows
+nuthatch dev --detach --wait-rows --backfill 300
 nuthatch sql "SELECT count(*) FROM weth__transfer" --json
 ```
 
