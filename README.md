@@ -95,8 +95,11 @@ process-list output (`ps`). Typing `export NUTHATCH_RPC=...` at the prompt still
 history, like any other command. `--rpc https://your-endpoint.example` does the same job as an
 explicit flag, but it also puts the URL on the command line.
 
-The same URL can live in `nuthatch.toml` as `rpc_urls` instead. More, including how to
-probe an endpoint first, is under [Bring your own RPC endpoint](#bring-your-own-rpc-endpoint).
+`init` never writes the `NUTHATCH_RPC` URL into `nuthatch.toml` (the file is not gitignored, so a keyed
+URL there would be published by `git add -A`); `dev` and `start` read the variable each run. A URL
+you want kept in the file goes in `rpc_urls` by hand, and `init --rpc` warns when it writes one that
+looks keyed. `init` exits non-zero when the endpoint you supplied answers HTTP 401 or 403. More,
+including how to probe an endpoint first, is under [Bring your own RPC endpoint](#bring-your-own-rpc-endpoint).
 
 | | Needs a subgraph | Needs handler code | Data comes from | What you run | Query with |
 |---|---|---|---|---|---|
@@ -264,7 +267,7 @@ nuthatch init 0xADDR --chain arbitrum-one
 nuthatch dev
 ```
 
-`init` and `dev` read `NUTHATCH_RPC` from 5.24.2. The same URL can live in `nuthatch.toml` as `rpc_urls` instead.
+`init` and `dev` read `NUTHATCH_RPC` from 5.24.2. `init` leaves that URL out of `nuthatch.toml`, which is not gitignored; set the variable again for `dev`. A URL you put in `rpc_urls` yourself stays in the file.
 
 The explicit flag still works, and puts the URL in `ps` and shell history:
 

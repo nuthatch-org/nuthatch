@@ -38,7 +38,7 @@ pub fn tool_specs() -> Vec<Value> {
             "address": { "type": "string", "description": "The contract address, 0x and 40 hex digits." },
             "chain": { "type": "string", "description": "The chain, e.g. mainnet, base, arbitrum-one. Omit to have nuthatch find the chain the contract is deployed on." },
             "alias": { "type": "string", "description": "The table prefix, e.g. `usdc` gives `usdc__transfer`. Defaults to the contract's name." },
-            "rpc": { "type": "string", "description": "An RPC URL to use instead of the chain's public endpoints." },
+            "rpc": { "type": "string", "description": "An RPC URL to use instead of the chain's public endpoints. It is not written to nuthatch.toml; pass it to start_indexing too." },
             "abi": { "type": "string", "description": "A local ABI JSON file to use instead of resolving one, e.g. a proxy's implementation ABI." },
             "start_block": { "type": "integer", "description": "The deployment block, to skip probing for it." } },
             "required": ["address"] },
@@ -47,7 +47,7 @@ pub fn tool_specs() -> Vec<Value> {
           "description": "Start indexing the EVM contract events of the nest `init_nest` created: runs `nuthatch dev` on it, serving the query tools at this server's URL, for as long as this server runs. Returns once the API answers; follow progress with `index_status`.",
           "inputSchema": { "type": "object", "properties": {
             "backfill": { "type": "integer", "description": "Index only this many blocks back from the tip, instead of from deployment." },
-            "rpc": { "type": "string", "description": "An RPC URL to index from instead of the nest's own." },
+            "rpc": { "type": "string", "description": "An RPC URL to index from instead of the nest's own. Required when init_nest was given an rpc, which is not saved in the nest." },
             "poll_interval": { "type": "integer", "description": "Seconds between polls for new blocks once caught up (default 300)." } } },
           "annotations": { "title": "Start indexing", "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": true } }),
         json!({ "name": "index_status", "title": "Indexing progress",
