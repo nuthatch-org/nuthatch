@@ -155,7 +155,7 @@ sha2 = "0.10"
 # the tree via object_store at this version; MIT OR Apache-2.0.
 md-5 = "0.10"
 arc-swap = "1"
-ed25519-dalek = "2"
+ed25519-dalek = "3"
 getrandom = "0.3"
 axum = "0.8"
 tower = { version = "0.5", features = ["util"] }
