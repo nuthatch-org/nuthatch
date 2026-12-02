@@ -28,5 +28,4 @@ token and prints the supply check? It is read-only and does not touch the Worker
 patch is ready (one script, one test, a short doc, the argv policy line). If the answer is no, that is
 fine, and the script lives happily outside your repo.
 
-Try it without any code from us (include this paragraph only if the hosted nest is live when posting): NEST_URL (hosted nest, https://nuthatch-indexer.com/nests/pharos-eth)
-has the same two tokens and answers SQL.
+(The pharos-eth demo is no longer hosted.)

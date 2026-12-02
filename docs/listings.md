@@ -98,7 +98,7 @@ Most forms ask for the same few things. Use these.
    Verified, a local stdio MCP server and any file that is not Markdown, text, JSON, YAML or an image
    (#3013). `plugin-directory/` is generated from `plugin/` by `scripts/build-directory-plugin.sh`
    (CI runs it with `--check`); it has no local MCP server, only the public read-only demo nest
-   `https://arc.nuthatch-indexer.com/mcp`, and its version is the release's but never below the
+   `https://nuthatch-indexer.com/nests/sablier-xdc/mcp`, and its version is the release's but never below the
    script's `listing_floor` (5.24.1: the directory refused the 5.24.0 edition on 2026-11-27 and refuses
    a version string it has refused before), so rerun the script when the version changes. The script
    also pins the skills' `npx -y nuthatch-indexer` to the release, writes `LICENSE` (MIT OR Apache-2.0)

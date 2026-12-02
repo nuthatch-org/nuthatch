@@ -10,18 +10,18 @@ This plugin gives Claude two things:
 - **Skills** that teach Claude to use nuthatch: `evm-indexing` (index a contract and query it),
   `nuthatch-builder` (the CLI, config and SQL views of a nuthatch project) and
   `nuthatch-subgraph-port` (move a subgraph to nuthatch).
-- **An MCP server, `nuthatch-demo`**, which is a **public, read-only demo**: one nest indexing USDC
-  on Arc testnet, at https://arc.nuthatch-indexer.com/mcp. Its tools (`status`, `schema`,
-  `tables`, `sql`, `balance`, `top_balances` and others) only read that public demo data. It is
-  not your data, and it cannot index anything new.
+- **An MCP server, `nuthatch-demo`**, which is a **public, read-only demo**: one nest indexing the
+  Sablier contracts on XDC, at https://nuthatch-indexer.com/nests/sablier-xdc/mcp. Its tools
+  (`status`, `schema`, `tables`, `table`, `sql`, `explain`) only read that public demo data. It
+  is not your data, and it cannot index anything new.
 
 ## How to use it
 
 Add the plugin, then ask Claude in plain words. With the demo server:
 
-- "Using nuthatch-demo, how many USDC transfers has the Arc testnet demo indexed, and up to which block?"
-- "Who are the ten largest USDC holders on the nuthatch demo nest?"
-- "Show me the five most recent USDC transfers on the demo, with sender, receiver and amount."
+- "Using nuthatch-demo, how many Sablier v2.0 linear streams were created on XDC, and up to which block is that?"
+- "On the nuthatch demo nest, compare the number of v2.0 Lockup withdrawals and cancels."
+- "Show me the five most recent v2.0 linear streams on the demo, with stream id, block and transaction."
 
 With the skills, to index your own contract on your own machine:
 
@@ -36,9 +36,9 @@ verified release download, or `cargo install`) and run it locally; then point Cl
 
 **The demo MCP server** is the one remote service this plugin connects to, and we run it:
 
-- **https://arc.nuthatch-indexer.com/mcp**, named in `.claude-plugin/plugin.json`. Claude sends it
+- **https://nuthatch-indexer.com/nests/sablier-xdc/mcp**, named in `.claude-plugin/plugin.json`. Claude sends it
   each MCP call, the tool name and its arguments (including any SQL), over HTTPS, with ordinary HTTP
-  headers. Our proxy access log keeps the caller's IP address and the request line, not the POST body.
+  headers, by way of Vercel, which hosts our website. Our proxy access log keeps the caller's IP address and the request line, not the POST body.
   Details: https://nuthatch-indexer.com/privacy
 
 **When a skill runs nuthatch on your machine**, at your request, these are what it fetches, and
