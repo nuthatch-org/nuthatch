@@ -176,7 +176,7 @@ Run the indexer: poll logs, store entities, and serve the API
 - `--publish-target <PUBLISH_TARGET>` - Mirror sealed segments to this prefix as they seal (RFC-0052): a directory, or `s3://bucket/prefix` with the usual `AWS_*` env. Absent, nothing is published and no client is built. A flag rather than a `nuthatch.toml` field, because a target is not the nest's identity
 - `--publish-interval <PUBLISH_INTERVAL>` - How often the mirror reconciles when no seal has woken it
 - `--publish-parallelism <PUBLISH_PARALLELISM>` - Objects the mirror uploads at once
-- `--audit-rpc <AUDIT_RPC>` - Audit sealed history against this endpoint in the background (#1786): re-fetch sampled sealed ranges, compare them row by row, and report a difference on `/metrics` and in the log. Off when absent. One the nest indexes from is refused. A flag, since a keyed URL does not belong in the nest
+- `--audit-rpc <AUDIT_RPC>` - Audit sealed history against this endpoint in the background (#1786): re-fetch sampled sealed ranges, compare them row by row, and report a difference on `/metrics` and in the log. Off when absent. One the nest indexes from is refused. Not config, since a keyed URL does not belong in the nest; give a keyed one by `NUTHATCH_AUDIT_RPC`, which stays out of argv
 - `--audit-per-day <AUDIT_PER_DAY>` - Ranges the background audit samples a day, spread evenly
 - `--audit-span <AUDIT_SPAN>` - Blocks in each range the background audit samples
 - `--audit-seed <AUDIT_SEED>` - Seed for the background audit's samples. Defaults to the start time; it is logged with every sample, as is the range, which `nuthatch audit sealed --from --to` re-checks
