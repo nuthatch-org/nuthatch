@@ -235,9 +235,9 @@ async fn a_logs_file_of_another_chunk_is_refused() {
 /// than by a bug. Most flips decode cleanly into different logs (the files carry no page checksums
 /// this reader checks, and a log's content is the dataset's word, like its completeness), so a
 /// damaged file is served as the chain's logs. Kept as the reproducer for that limit, tracked in
-/// #3102: un-ignore it (or delete it, if the limit is accepted) when that issue is closed.
+/// #3102: the limit is accepted and documented (docs/history-from-xatu.md), so it stays ignored.
 #[tokio::test]
-#[ignore = "known limit of the trust model, tracked in #3102"]
+#[ignore = "accepted limit (#3102): no page checksum or per-file digest is checked, a file that still decodes is served; kept as the reproducer"]
 async fn flipped_bytes_in_a_logs_file() {
     let rpc = Recorded::load();
     let f = filter(&[USDC, USDT]);

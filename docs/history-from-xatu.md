@@ -89,6 +89,15 @@ dataset's word too, checked only to rise block by block, as the chain requires.
 
 ### Log content: the trust model
 
+> **Read this before turning it on.** nuthatch checks no checksum on the logs files: there is no
+> per-file digest to check (ethPandaOps publish none for Xatu), and the reader does not verify Parquet
+> page CRCs. A damaged or tampered logs file that still decodes is served as the chain's logs, with no
+> error and no fallback to the RPC. This is an accepted limit of the opt-in source (#3102), not a bug
+> to be fixed here. The one defence against it is the RPC spot check below: **always on whenever
+> `--history-source xatu` is** (there is no separate flag and no way to turn it off), **two blocks per
+> file** per filter, and only a sample. It is not a proof. For rows you must be able to prove, run
+> `nuthatch audit chain` (#3096) or backfill without the flag.
+
 The checks above vouch for blocks, not for the logs in them. The dataset carries no receipts root
 and no logs bloom, so no file can prove its own logs. What is done instead (#3091):
 

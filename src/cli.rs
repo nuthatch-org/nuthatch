@@ -1956,8 +1956,10 @@ pub struct DevArgs {
     /// Backfill old history from a public dataset instead of `eth_getLogs` and per-block header
     /// calls (`xatu`: ethPandaOps' Parquet files, Ethereum mainnet only). The RPC still serves
     /// the tail, which the dataset lags by 9 to 13 hours, and anything the dataset cannot. Off
-    /// unless named. A flag rather than config: where history is read from does not change what
-    /// the nest is. Since 5.24.2.
+    /// unless named. No checksum is checked on the files: a damaged or tampered logs file that
+    /// still decodes is served as the chain's logs. Two blocks per file are spot-checked against
+    /// the RPC (always on with this flag, only a sample; #3102). A flag rather than config: where
+    /// history is read from does not change what the nest is. Since 5.24.2.
     #[arg(long = "history-source", value_enum, env = "NUTHATCH_HISTORY_SOURCE")]
     pub history_source: Option<HistorySource>,
 
