@@ -66,13 +66,21 @@ field() { printf '%s' "$2" | sed -n "s/.*\"$1\" *: *\"\{0,1\}\([0-9A-Za-z.+-]*\)
 
 ready() { curl -fsS -m 10 -A nuthatch-gate-export "$url/ready" || true; }
 
+# Print the first symlink under $1, outside the directories a snapshot never copies.
+first_link() { (cd "$1" && find . \( -path ./.git -o -path ./.spill \) -prune -o -type l -print) | sed -n 1p; }
+refuse_links() {
+  local l
+  l=$(first_link "$1")
+  [ -z "$l" ] || die "refused: symlink in $2: ${l:0:200}"
+}
+
 # Hardlink every file under $1 into $2. A file that vanishes mid-walk was unnamed by the manifest
 # (a manifest change would fail the copy anyway); any other failure to link is fatal.
 link_tree() {
   local src=$1 dst=$2 f
   (cd "$src" && find . -type d) | while IFS= read -r f; do mkdir -p "$dst/$f"; done
   (cd "$src" && find . -type f) | while IFS= read -r f; do
-    ln "$src/$f" "$dst/$f" 2>/dev/null || [ ! -e "$src/$f" ] || exit 1
+    ln -P "$src/$f" "$dst/$f" 2>/dev/null || [ ! -e "$src/$f" ] || exit 1
   done
 }
 
@@ -93,6 +101,8 @@ snapshot() {
   local i=0 ok=0 r0 r1 b0 b1 h0 h1 hc m0 m1 mc e
   while [ "$i" -lt "$attempts" ]; do
     i=$((i + 1))
+    # A symlink would carry whatever it points at into the stage (#3221).
+    refuse_links "$nest" "the nest"
     rm -rf "$new"
     mkdir -p "$new/segments"
     r0=$(ready)
@@ -104,9 +114,11 @@ snapshot() {
     for e in "$nest"/* "$nest"/.[!.]*; do
       [ -e "$e" ] || continue
       case "${e##*/}" in segments | nuthatch.redb* | .git | .spill) continue ;; esac
-      cp -Rp "$e" "$new/"
+      cp -RPp "$e" "$new/"
     done
-    cp -p "$nest/nuthatch.redb" "$new/nuthatch.redb"
+    cp -Pp "$nest/nuthatch.redb" "$new/nuthatch.redb"
+    # Again on the copy: a link planted after the check above is copied as a link, never followed.
+    refuse_links "$new" "the copy"
     hc=$(sha "$new/nuthatch.redb")
     mc=$(sha "$new/segments/manifest.json")
     h1=$(sha "$nest/nuthatch.redb")
@@ -158,11 +170,13 @@ pull() {
   for f in $flags; do
     case "$f" in
       -*[!A-Za-z0-9.]*) refuse "$1" ;;
-      -?*) ;;
+      # Short flags may be bundled; from the first `e` on is that option's value, not flags.
+      -?*) case "${f%%e*}" in *[Lk]*) refuse "$1" ;; esac ;;
       *) refuse "$1" ;;
     esac
   done
   [ -f "$stage/PROVENANCE" ] || die "nothing is staged at $stage; ask for a snapshot first"
+  refuse_links "$stage" "the stage"
   # shellcheck disable=SC2086
   exec rsync --server --sender $flags . "$stage/"
 }

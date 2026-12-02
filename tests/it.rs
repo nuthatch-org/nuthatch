@@ -7,6 +7,10 @@
 mod abi_floors_documented;
 #[path = "actions_are_pinned.rs"]
 mod actions_are_pinned;
+#[path = "audit_enable_script.rs"]
+mod audit_enable_script;
+#[path = "audit_rpc_env.rs"]
+mod audit_rpc_env;
 #[path = "authoring_eval_board.rs"]
 mod authoring_eval_board;
 #[path = "bench_citations.rs"]

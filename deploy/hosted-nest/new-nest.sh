@@ -46,6 +46,8 @@ name=$1 chain=$2 spec=$3 start=$4 rpc_file=${5:-}
 
 die() { echo "error: $*" >&2; exit 1; }
 [[ $name =~ ^[a-z][a-z0-9-]{1,30}[a-z0-9]$ ]] || die "name must be lowercase letters, digits and dashes (3-32): $name"
+# The XDC shim's own config is nginx-xdc-rpc.conf (#3221).
+case $name in proxy|*-proxy|*-nest|xdc-rpc|xdc-rpc-ua) die "name is taken by a shared unit or its config: $name";; esac
 [[ $chain =~ ^[a-z0-9-]+$ ]] || die "bad chain name: $chain"
 [[ $start =~ ^(-|[0-9]+(,[0-9]+)*)$ ]] || die "start-block must be numbers (comma separated) or -: $start"
 

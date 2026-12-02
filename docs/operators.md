@@ -1895,6 +1895,9 @@ nuthatch audit sealed --dir . --rpc https://another-provider.example/KEY --from 
 nuthatch dev --dir . --audit-rpc https://another-provider.example/KEY
 ```
 
+A keyed URL can come by `NUTHATCH_AUDIT_RPC` instead, which keeps it out of the unit file and `ps`; under systemd,
+set it in a 0600 `EnvironmentFile` (`deploy/audit/enable-from-mac.sh` does).
+
 - **Sampling.** Each sample is `--span` (`--audit-span`) blocks, 1,000 by default, between the
   first block a compared table covers (or the contracts' `start_block`) and the nest's
   `sealed_through`, the one boundary the indexer cuts every table at. A stretch past the last
