@@ -27,5 +27,3 @@ Ask: would you take a small opt-in script (`npm run scan:permanent-liquidity`) t
 token and prints the supply check? It is read-only and does not touch the Worker, D1 or scoring. The
 patch is ready (one script, one test, a short doc, the argv policy line). If the answer is no, that is
 fine, and the script lives happily outside your repo.
-
-(The pharos-eth demo is no longer hosted.)

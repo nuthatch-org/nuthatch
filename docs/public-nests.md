@@ -314,10 +314,11 @@ nest repo's README with `<PUBLIC_URL>` replaced.
 - **Stop it.** `sudo systemctl disable --now nuthatch-public-proxy nuthatch-public-arc-testnet`, and remove
   the Caddy site. The data is in `/var/lib/nuthatch-public/arc-usdc-nest/data`; `nuthatch prune` or `rm -r`
   reclaims it.
-- **Monitoring.** Each hosted nest has a line in `deploy/monitoring/targets/nests.yml` (the Arc and Base units
-  came out when they stopped being hosted), and the tailnet-only Caddy site maps `/<port>/metrics`. A nest on a
-  loopback bind refuses a `Host` it was not told, and
-  Prometheus reaches it by the tailnet address, so each unit also passes `--local-host 100.82.188.91`.
+- **Monitoring.** `deploy/monitoring/targets/nests.yml` is the Prometheus target list, and not every hosted nest
+  is in it: `sablier-xdc` has no line, because its unit passes no `--local-host` and its `/metrics` answers 403
+  through the tailnet-only Caddy site (checked 2026-12-02). A nest on a loopback bind refuses a `Host` it was not
+  told, and Prometheus reaches it by the tailnet address. To scrape one, pass `--local-host 100.82.188.91` in its
+  unit, restart it, then add its line. The Arc and Base lines came out when those nests stopped being hosted.
 - **Raising a limit** is one line in `nginx.conf` or the env file, then `systemctl reload
   nuthatch-public-proxy` or `restart nuthatch-public-arc-testnet`. Change the table above with it.
 
