@@ -2070,9 +2070,14 @@ pub struct DevArgs {
 
     /// Audit sealed history against this endpoint in the background (#1786): re-fetch sampled
     /// sealed ranges, compare them row by row, and report a difference on `/metrics` and in the log.
-    /// Off when absent. One the nest indexes from is refused. A flag, since a keyed URL does not
-    /// belong in the nest.
-    #[arg(long = "audit-rpc", value_name = "URL")]
+    /// Off when absent. One the nest indexes from is refused. Not config, since a keyed URL does not
+    /// belong in the nest; give a keyed one by `NUTHATCH_AUDIT_RPC`, which stays out of argv.
+    #[arg(
+        long = "audit-rpc",
+        value_name = "URL",
+        env = "NUTHATCH_AUDIT_RPC",
+        hide_env_values = true
+    )]
     pub audit_rpc: Option<String>,
 
     /// Ranges the background audit samples a day, spread evenly.

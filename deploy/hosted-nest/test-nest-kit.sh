@@ -109,5 +109,23 @@ env -i PATH="$PATH" "$here/remove-nest.sh" --apply --root "$r1" acme-vault >"$wo
 check_eval "remove --root deletes the unit" "[ ! -e $u ]"
 cleanup_3205
 
+# ---- #3221: the XDC shim's config name, and its upstream verification under a real nginx
+work=$(mktemp -d)
+for s in new-nest remove-nest; do
+  if [ $s = new-nest ]; then out=$("$new" --root "$work/r" xdc-rpc base 0x$(printf 'a%.0s' $(seq 40)) 100 2>&1); rc=$?
+  else mkdir -p "$work/r/etc/systemd/system" "$work/r/etc/caddy" "$work/r/etc/nuthatch-public"
+    echo "# Made by deploy/hosted-nest/new-nest.sh" > "$work/r/etc/systemd/system/nuthatch-public-xdc-rpc.service"
+    printf '# BEGIN nuthatch-public xdc-rpc\n# END nuthatch-public xdc-rpc\n' > "$work/r/etc/caddy/Caddyfile"
+    echo shim > "$work/r/etc/nuthatch-public/nginx-xdc-rpc.conf"
+    out=$("$rm" --apply --root "$work/r" xdc-rpc 2>&1); rc=$?; fi
+  check "$s refuses xdc-rpc" test $rc -ne 0 -a -n "$(grep -F 'shared unit' <<<"$out")"
+done
+check "the shim's config survives" test -f "$work/r/etc/nuthatch-public/nginx-xdc-rpc.conf"
+if command -v nginx >/dev/null && command -v openssl >/dev/null; then
+  bash "$here/test-xdc-shim-tls.sh" "$work/tls" || fail=1
+elif [ -n "${CI:-}" ]; then bad "CI has no nginx or openssl for the XDC shim TLS test"
+else echo "skip XDC shim TLS test: no nginx here"; fi
+rm -rf "$work"
+
 [ $fail = 0 ] && echo "all ok"
 exit $fail

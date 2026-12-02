@@ -778,3 +778,67 @@ fn a_real_snapshot_passes_the_refresh_checks() {
     assert_eq!(read(&t.nest.join("nuthatch.redb")), "redb-bytes");
     assert!(text.contains("sealed_through 100 -> 900"), "{text}");
 }
+
+#[test]
+fn a_symlink_in_the_nest_is_refused_and_never_followed() {
+    for name in [
+        "nuthatch.redb",
+        "semantic.toml",
+        "views/s.sql",
+        "segments/s",
+    ] {
+        let h = helsinki();
+        let secret = h.state.join("secret");
+        std::fs::write(&secret, "outside-the-nest").unwrap();
+        let link = h.nest.join(name);
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(&secret, &link).unwrap();
+        let (code, text) = export(&h, "snapshot");
+        assert_eq!(code, 1, "{name}: {text}");
+        assert!(text.contains("symlink in the nest"), "{name}: {text}");
+        assert!(!h.stage.exists(), "{name} was staged");
+    }
+}
+
+#[test]
+fn a_pull_of_a_stage_holding_a_symlink_is_refused() {
+    let h = helsinki();
+    assert_eq!(export(&h, "snapshot").0, 0);
+    std::os::unix::fs::symlink("/etc/hosts", h.stage.join("views/s.sql")).unwrap();
+    let (code, text) = export(
+        &h,
+        &format!(
+            "rsync --server --sender -logDtpre.iLsfxCIvu . {}/",
+            h.stage.display()
+        ),
+    );
+    assert_eq!(code, 1, "{text}");
+    assert!(!h.state.join("rsync-args").exists(), "{text}");
+}
+
+/// `the_pull_is_a_read_only_rsync_of_the_stage` covers the `L` that follows `e`, which is not a flag.
+#[test]
+fn a_pull_that_would_follow_links_is_refused() {
+    let h = helsinki();
+    assert_eq!(export(&h, "snapshot").0, 0);
+    for flags in [
+        "-L",
+        "-k",
+        "-logDtprLe.iLsfxCIvu",
+        "-LlogDtpre.iLsfxCIvu",
+        "-logDtpre.iLsfxCIvu -L",
+        "-logDtpre.iLsfxCIvu -vk",
+        "-logDtpre.iLsfxCIvu --copy-links",
+        "-logDtpre.iLsfxCIvu --copy-unsafe-links",
+        "-logDtpre.iLsfxCIvu --copy-dirlinks",
+    ] {
+        let cmd = format!("rsync --server --sender {flags} . {}/", h.stage.display());
+        let (code, text) = export(&h, &cmd);
+        assert_eq!(code, 1, "{flags} was not refused:\n{text}");
+        assert!(text.contains("refused"), "{flags}: {text}");
+        assert!(
+            !h.state.join("rsync-args").exists(),
+            "{flags} reached rsync"
+        );
+    }
+}

@@ -11,7 +11,7 @@ name=${1:?usage: remove-nest.sh [--apply] [--purge-data] [--root DIR] <name>}
 [[ $name =~ ^[a-z][a-z0-9-]{1,30}[a-z0-9]$ ]] || { echo "bad name" >&2; exit 2; }
 case $name in
   arc-usdc|base-usdc|arc-testnet) echo "refusing: $name is one of the permanent demo nests (deploy/public-nests)" >&2; exit 2;;
-  proxy|*-proxy|*-nest|xdc-rpc-ua) echo "refusing: $name would name a shared unit (nuthatch-public-$name*), not a nest made by new-nest.sh" >&2; exit 2;;
+  proxy|*-proxy|*-nest|xdc-rpc|xdc-rpc-ua) echo "refusing: $name would name a shared unit or its config (nuthatch-public-$name*, nginx-$name.conf), not a nest made by new-nest.sh" >&2; exit 2;;
 esac
 ROOT=${f_root:-${NEST_ROOT:-}}
 unit=nuthatch-public-$name

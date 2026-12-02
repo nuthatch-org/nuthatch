@@ -133,6 +133,13 @@ started on a real host or run through `test-proxy.sh` in this change.
   request with no `User-Agent`, and nuthatch sends none (nuthatch#3068). From the host the nest never starts
   (`initial_poll_failed`). `deploy/hosted-nest/xdc-rpc-ua/` is a loopback nginx that adds one; set the nest's
   `rpc_urls = ["http://127.0.0.1:18550"]`. Not needed once #3068 is fixed.
+- **The shim verifies the upstream's certificate** against the host's CA bundle (`/etc/ssl/certs/ca-certificates.crt`)
+  and the name `rpc.xinfin.network`. Nothing is pinned, so a renewal, or a move to another public CA the bundle
+  trusts, needs no action. Otherwise it answers 502 and its journal says `upstream SSL certificate verify error` or
+  `upstream SSL certificate does not match`: check the new chain (`openssl s_client -connect rpc.xinfin.network:443
+  -servername rpc.xinfin.network -verify_return_error`), update the `ca-certificates` package and restart the shim.
+  Never turn `proxy_ssl_verify` off. The shim's config is `/etc/nuthatch-public/nginx-xdc-rpc.conf`, so `new-nest.sh`
+  and `remove-nest.sh` refuse `xdc-rpc` as a nest name.
 - **A finished nest is copied without its data.** Copy `nuthatch.toml`, `abis/`, `views/` and `semantic.toml`, point
   `rpc_urls` at keyless endpoints (a measured config often points at a local counting proxy), and let the unit backfill.
 - **`/ready` says `ready: true` and `lag_blocks: 0` while `--seal-direct` backfill runs.** Read `sealed_through`
