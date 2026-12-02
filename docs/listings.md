@@ -99,8 +99,8 @@ Most forms ask for the same few things. Use these.
    (#3013). `plugin-directory/` is generated from `plugin/` by `scripts/build-directory-plugin.sh`
    (CI runs it with `--check`); it has no local MCP server, only the public read-only demo nest
    `https://nuthatch-indexer.com/nests/sablier-xdc/mcp`, and its version is the release's but never below the
-   script's `listing_floor` (5.24.1: the directory refused the 5.24.0 edition on 2026-11-27 and refuses
-   a version string it has refused before), so rerun the script when the version changes. The script
+   script's `listing_floor` (5.25.2+1, so that installed 5.25.2 copies update off the stopped Arc demo;
+   an installed copy updates only when the string changes), so rerun the script when the version changes. The script
    also pins the skills' `npx -y nuthatch-indexer` to the release, writes `LICENSE` (MIT OR Apache-2.0)
    and a README that names every service the plugin or a skill reaches, and sets the listing fields
    `icon`, `documentationUrl`, `supportUrl` and `privacyPolicyUrl`. Check it with

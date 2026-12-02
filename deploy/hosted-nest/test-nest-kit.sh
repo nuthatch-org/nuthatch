@@ -40,7 +40,10 @@ mkdir -p "$sys" "$ROOT/etc/nuthatch-public" "$ROOT/etc/caddy" "$var/base-usdc"
 for u in nuthatch-public-proxy nuthatch-public-base-usdc-proxy nuthatch-public-xdc-rpc-ua nuthatch-public-base-usdc-nest; do echo "[Unit]" > "$sys/$u.service"; done
 echo "backfill" > "$var/base-usdc/data"
 printf '# BEGIN nuthatch-public proxy\nsite {}\n# END nuthatch-public proxy\n' > "$ROOT/etc/caddy/Caddyfile"
-for n in proxy base-usdc-proxy xdc-rpc-ua base-usdc-nest base-usdc; do
+# a removable-looking sablier-xdc, so only the name check can refuse it
+echo "# Made by deploy/hosted-nest/new-nest.sh" > "$sys/nuthatch-public-sablier-xdc.service"
+printf '# BEGIN nuthatch-public sablier-xdc\nsite {}\n# END nuthatch-public sablier-xdc\n' >> "$ROOT/etc/caddy/Caddyfile"
+for n in proxy base-usdc-proxy xdc-rpc-ua base-usdc-nest base-usdc sablier-xdc; do
   "$rm" --apply --purge-data "$n" >/dev/null 2>&1; rc=$?
   check "remove-nest refuses $n" test $rc -ne 0
 done

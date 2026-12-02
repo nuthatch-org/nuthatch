@@ -27,11 +27,10 @@ case "$release" in
     release=$(sed -n 's/^  "version": "\([^"]*\)".*/\1/p' server.json | head -1)
     [ -n "$release" ] || { echo "no version in server.json" >&2; exit 2; } ;;
 esac
-# The listing's version is the release's, but never below listing_floor. The directory refused the
-# 5.24.0 edition on 2026-11-27 and refuses the same version string again, so this edition (with the
-# fixes for that refusal) is listed as 5.24.1 while Cargo.toml still says 5.24.0. Once a release passes
-# the floor its own version is used again. If a listing version is refused, raise the floor past it.
-listing_floor=5.24.1
+# The listing's version is the release's, but never below listing_floor. Claude Code updates an
+# installed copy only when this string changes, and the directory refuses a string it has refused.
+# 5.25.2+1 moves installed 5.25.2 copies off the stopped Arc demo; the next release passes it.
+listing_floor=5.25.2+1
 # Python, not GNU sort -V: this script already needs python3, and stock macOS sort has no -V.
 version=$(python3 -I -c '
 import re, sys
