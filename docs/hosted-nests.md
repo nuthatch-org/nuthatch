@@ -112,7 +112,7 @@ sudo deploy/hosted-nest/remove-nest.sh --apply --purge-data acme-vault   # and d
 ```
 
 Without `--purge-data` the data is kept, so putting the nest back is the same `new-nest.sh --apply` and a
-start. It refuses the permanent demo nests. Then reload Caddy, delete the nest's rewrite and entry from
+start. It refuses the kit's own demo nest names. Then reload Caddy, delete the nest's rewrite and entry from
 nuthatch-frontend (and its showcase config), `vercel --prod`, and tell the prospect.
 
 ## Limits worth telling a prospect
@@ -128,6 +128,8 @@ remove; `test-nest-kit.sh` repeats it with the environment cleared). The generat
 started on a real host or run through `test-proxy.sh` in this change.
 
 ## Notes from hosting the lead nests (gooddollar-xdc, sablier-xdc, pharos-eth)
+
+The gooddollar-xdc and pharos-eth demos are no longer hosted.
 
 - **XDC needs a User-Agent.** `rpc.xinfin.network`, `erpc.` and `rpc1.` sit behind Cloudflare, which answers 403 to a
   request with no `User-Agent`, and nuthatch sends none (nuthatch#3068). From the host the nest never starts

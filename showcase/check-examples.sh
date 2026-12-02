@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run every example query in configs/<name>.json against a live nest and fail if one errors.
 # Usage: showcase/check-examples.sh <nest-url> [config.json]
-#   showcase/check-examples.sh https://nuthatch-indexer.com/nests/arc-usdc
+#   showcase/check-examples.sh https://nuthatch-indexer.com/nests/sablier-xdc
 set -euo pipefail
 url=${1:?usage: check-examples.sh <nest-url> [config.json]}; url=${url%/}
 cfg=${2:-$(dirname "$0")/configs/${url##*/}.json}

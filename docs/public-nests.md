@@ -21,34 +21,24 @@ its own: [see below](#the-public-url-is-a-path-not-a-subdomain). A new nest need
 
 ## Live
 
-The Arc testnet USDC nest has been live since 2026-11-19 at **https://nuthatch-indexer.com/nests/arc-usdc**, and
-still at https://arc.nuthatch-indexer.com (helsinki-nests,
-unit `nuthatch-public-arc-testnet` behind `nuthatch-public-proxy` and Caddy, nuthatch 5.23.0, Arc's keyless
-public RPCs). Cold backfill from block 72,550,000 took 35 min 52 s (3,253,137 events, about 1,500 events a
-second, 221 MB on disk, 423 MB peak memory), then it follows the tip at `lag_blocks` 0. Smoke-tested from
-outside: `/sql` and `/mcp` `tools/list` answer `200` with no key, `check-proxy.sh` passes including
-`--burst`, `/_admin` and `/metrics` answer `403`.
+[Sablier on XDC](https://nuthatch-indexer.com/nests/sablier-xdc) is one that is up:
 
 ```sh
-curl -sG "https://nuthatch-indexer.com/nests/arc-usdc/sql" --data-urlencode \
-  'q=SELECT block_number, tx_hash, "from", "to", value_dec FROM usdc__transfer ORDER BY block_number DESC, log_index DESC LIMIT 3'
+curl -sG "https://nuthatch-indexer.com/nests/sablier-xdc/sql" --data-urlencode \
+  'q=SELECT block_number, tx_hash, "streamId_dec" FROM lockup_v2_0__create_lockup_linear_stream ORDER BY block_number DESC, log_index DESC LIMIT 3'
 ```
 
-The Base USDC nest is the second one, at **https://nuthatch-indexer.com/nests/base-usdc** (it has no name of its
-own; helsinki-nests, unit `nuthatch-public-base-usdc` behind `nuthatch-public-base-usdc-proxy` and Caddy, nuthatch
-5.23.0, the GraphOps RPC; see [the section below](#the-second-nest-base-usdc-on-the-graphops-rpc)).
+For an agent it speaks MCP over HTTP, with no key. With Claude Code:
 
 ```sh
-curl -sG "https://nuthatch-indexer.com/nests/base-usdc/sql" --data-urlencode \
-  'q=SELECT block_number, tx_hash, "from", "to", value_dec FROM usdc__transfer ORDER BY block_number DESC, log_index DESC LIMIT 3'
+claude mcp add --transport http sablier-xdc https://nuthatch-indexer.com/nests/sablier-xdc/mcp
 ```
 
-For an agent, either nest speaks MCP over HTTP, with no key. With Claude Code:
-
-```sh
-claude mcp add --transport http arc-usdc https://nuthatch-indexer.com/nests/arc-usdc/mcp
-claude mcp add --transport http base-usdc https://nuthatch-indexer.com/nests/base-usdc/mcp
-```
+The two nests this kit was first run on, Arc testnet USDC (live from 2026-11-19, unit
+`nuthatch-public-arc-testnet` behind `nuthatch-public-proxy` and Caddy) and
+[Base USDC](#the-second-nest-base-usdc-on-the-graphops-rpc), are **no longer hosted** (2026-12-02). They stay below
+as the worked example. Arc's cold backfill from block 72,550,000 took 35 min 52 s (3,253,137 events, about
+1,500 events a second, 221 MB on disk, 423 MB peak memory) on nuthatch 5.23.0.
 
 On the host, `nginx` was already installed and in use, so step 5's `apt-get install`, `policy-rc.d` and
 `systemctl disable nginx` were skipped, as the note under step 5 says. The Caddyfile was backed up to
@@ -57,7 +47,7 @@ On the host, `nginx` was already installed and in use, so step 5's `apt-get inst
 ## The public URL is a path, not a subdomain
 
 `https://nuthatch-indexer.com/nests/<name>` is what people are given, as it is for the other hosted nests
-(`bounty-nest`, `irmarket`, ...). Two pieces make it work, and neither is a DNS record:
+(`bounty-nest`, `sablier-xdc`, ...). Two pieces make it work, and neither is a DNS record:
 
 1. **nuthatch-frontend**, `vercel.json`: `/nests/<name>/:path*` rewrites to `https://<name>.89.167.109.4.sslip.io/:path*`,
    and `src/data/public-nests.ts` has an entry, which renders the page at `/nests/<name>` (status, query it,
@@ -324,10 +314,11 @@ nest repo's README with `<PUBLIC_URL>` replaced.
 - **Stop it.** `sudo systemctl disable --now nuthatch-public-proxy nuthatch-public-arc-testnet`, and remove
   the Caddy site. The data is in `/var/lib/nuthatch-public/arc-usdc-nest/data`; `nuthatch prune` or `rm -r`
   reclaims it.
-- **Monitoring.** Both public units are in `deploy/monitoring/targets/nests.yml`
-  (`nuthatch-public-arc-testnet` on 8120, `nuthatch-public-base-usdc` on 8121); the tailnet-only Caddy site
-  maps `/8120/metrics` and `/8121/metrics`. A nest on a loopback bind refuses a `Host` it was not told, and
-  Prometheus reaches it by the tailnet address, so each unit also passes `--local-host 100.82.188.91`.
+- **Monitoring.** `deploy/monitoring/targets/nests.yml` is the Prometheus target list, and not every hosted nest
+  is in it: `sablier-xdc` has no line, because its unit passes no `--local-host` and its `/metrics` answers 403
+  through the tailnet-only Caddy site (checked 2026-12-02). A nest on a loopback bind refuses a `Host` it was not
+  told, and Prometheus reaches it by the tailnet address. To scrape one, pass `--local-host 100.82.188.91` in its
+  unit, restart it, then add its line. The Arc and Base lines came out when those nests stopped being hosted.
 - **Raising a limit** is one line in `nginx.conf` or the env file, then `systemctl reload
   nuthatch-public-proxy` or `restart nuthatch-public-arc-testnet`. Change the table above with it.
 
@@ -340,7 +331,7 @@ Everything above applies; this is what differs, and the files are `*-base-usdc*`
 
 | | Arc testnet USDC | Base USDC |
 |---|---|---|
-| Public URL | `https://nuthatch-indexer.com/nests/arc-usdc` (and `arc.nuthatch-indexer.com`) | `https://nuthatch-indexer.com/nests/base-usdc` |
+| Public URL | none: no longer hosted | none: no longer hosted |
 | Unit, port | `nuthatch-public-arc-testnet`, 8120 | `nuthatch-public-base-usdc`, 8121 |
 | Proxy | `nuthatch-public-proxy`, `nginx.conf`, 8480 | `nuthatch-public-base-usdc-proxy`, `nginx-base-usdc.conf`, 8481 |
 | Env file | `arc-testnet.env` | `base-usdc.env` |

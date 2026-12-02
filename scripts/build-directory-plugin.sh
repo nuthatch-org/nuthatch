@@ -27,11 +27,10 @@ case "$release" in
     release=$(sed -n 's/^  "version": "\([^"]*\)".*/\1/p' server.json | head -1)
     [ -n "$release" ] || { echo "no version in server.json" >&2; exit 2; } ;;
 esac
-# The listing's version is the release's, but never below listing_floor. The directory refused the
-# 5.24.0 edition on 2026-11-27 and refuses the same version string again, so this edition (with the
-# fixes for that refusal) is listed as 5.24.1 while Cargo.toml still says 5.24.0. Once a release passes
-# the floor its own version is used again. If a listing version is refused, raise the floor past it.
-listing_floor=5.24.1
+# The listing's version is the release's, but never below listing_floor. Claude Code updates an
+# installed copy only when this string changes, and the directory refuses a string it has refused.
+# 5.25.2+1 moves installed 5.25.2 copies off the stopped Arc demo; the next release passes it.
+listing_floor=5.25.2+1
 # Python, not GNU sort -V: this script already needs python3, and stock macOS sort has no -V.
 version=$(python3 -I -c '
 import re, sys
@@ -111,7 +110,7 @@ cat > "$out/.claude-plugin/plugin.json" <<JSON
   "name": "nuthatch",
   "displayName": "nuthatch",
   "version": "$version",
-  "description": "Skills for indexing an EVM contract's events into a local SQL database with nuthatch, a self-hosted indexer, and for porting a subgraph to it. The bundled MCP server is a public read-only demo nest on Arc testnet; run nuthatch locally to index your own contracts.",
+  "description": "Skills for indexing an EVM contract's events into a local SQL database with nuthatch, a self-hosted indexer, and for porting a subgraph to it. The bundled MCP server is a public read-only demo nest of Sablier on XDC; run nuthatch locally to index your own contracts.",
   "author": {
     "name": "nuthatch",
     "url": "https://www.nuthatch-indexer.com"
@@ -127,7 +126,7 @@ cat > "$out/.claude-plugin/plugin.json" <<JSON
   "mcpServers": {
     "nuthatch-demo": {
       "type": "http",
-      "url": "https://arc.nuthatch-indexer.com/mcp"
+      "url": "https://nuthatch-indexer.com/nests/sablier-xdc/mcp"
     }
   }
 }
@@ -148,18 +147,18 @@ This plugin gives Claude two things:
 - **Skills** that teach Claude to use nuthatch: \`evm-indexing\` (index a contract and query it),
   \`nuthatch-builder\` (the CLI, config and SQL views of a nuthatch project) and
   \`nuthatch-subgraph-port\` (move a subgraph to nuthatch).
-- **An MCP server, \`nuthatch-demo\`**, which is a **public, read-only demo**: one nest indexing USDC
-  on Arc testnet, at https://arc.nuthatch-indexer.com/mcp. Its tools (\`status\`, \`schema\`,
-  \`tables\`, \`sql\`, \`balance\`, \`top_balances\` and others) only read that public demo data. It is
-  not your data, and it cannot index anything new.
+- **An MCP server, \`nuthatch-demo\`**, which is a **public, read-only demo**: one nest indexing the
+  Sablier contracts on XDC, at https://nuthatch-indexer.com/nests/sablier-xdc/mcp. Its tools
+  (\`status\`, \`schema\`, \`tables\`, \`table\`, \`sql\`, \`explain\`) only read that public demo data. It
+  is not your data, and it cannot index anything new.
 
 ## How to use it
 
 Add the plugin, then ask Claude in plain words. With the demo server:
 
-- "Using nuthatch-demo, how many USDC transfers has the Arc testnet demo indexed, and up to which block?"
-- "Who are the ten largest USDC holders on the nuthatch demo nest?"
-- "Show me the five most recent USDC transfers on the demo, with sender, receiver and amount."
+- "Using nuthatch-demo, how many Sablier v2.0 linear streams were created on XDC, and up to which block is that?"
+- "On the nuthatch demo nest, compare the number of v2.0 Lockup withdrawals and cancels."
+- "Show me the five most recent v2.0 linear streams on the demo, with stream id, block and transaction."
 
 With the skills, to index your own contract on your own machine:
 
@@ -174,9 +173,9 @@ verified release download, or \`cargo install\`) and run it locally; then point 
 
 **The demo MCP server** is the one remote service this plugin connects to, and we run it:
 
-- **https://arc.nuthatch-indexer.com/mcp**, named in \`.claude-plugin/plugin.json\`. Claude sends it
+- **https://nuthatch-indexer.com/nests/sablier-xdc/mcp**, named in \`.claude-plugin/plugin.json\`. Claude sends it
   each MCP call, the tool name and its arguments (including any SQL), over HTTPS, with ordinary HTTP
-  headers. Our proxy access log keeps the caller's IP address and the request line, not the POST body.
+  headers, by way of Vercel, which hosts our website. Our proxy access log keeps the caller's IP address and the request line, not the POST body.
   Details: https://nuthatch-indexer.com/privacy
 
 **When a skill runs nuthatch on your machine**, at your request, these are what it fetches, and
