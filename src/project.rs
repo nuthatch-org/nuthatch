@@ -231,8 +231,6 @@ async fn scaffold(args: InitArgs) -> Result<Scaffolded> {
         None => detect_chain_on_rpc(&args.addresses, &args.rpc).await?,
     };
     let dir = PathBuf::from(&args.dir);
-    std::fs::create_dir_all(dir.join("abis"))
-        .with_context(|| format!("cannot create {}", dir.display()))?;
 
     let addresses: Vec<String> = args
         .addresses
@@ -347,6 +345,8 @@ async fn scaffold(args: InitArgs) -> Result<Scaffolded> {
         });
     }
 
+    std::fs::create_dir_all(dir.join("abis"))
+        .with_context(|| format!("cannot create {}", dir.display()))?;
     let nest = nuthatch_scaffold::Nest {
         name: nest_name(&dir),
         chain: chain.name.clone(),
@@ -4581,14 +4581,8 @@ abi = "abis/tok.json"
         use axum::{http::StatusCode, routing::post, Json, Router};
         use serde_json::{json, Value};
 
-        async fn handler(Json(req): Json<Value>) -> (StatusCode, Json<Value>) {
-            match req["method"].as_str() {
-                Some("eth_chainId") => (
-                    StatusCode::OK,
-                    Json(json!({"jsonrpc": "2.0", "id": 1, "result": "0x1"})),
-                ),
-                _ => (StatusCode::UNAUTHORIZED, Json(json!({}))),
-            }
+        async fn handler() -> (StatusCode, Json<Value>) {
+            (StatusCode::UNAUTHORIZED, Json(json!({})))
         }
         let app = Router::new().route("/", post(handler));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -4597,8 +4591,6 @@ abi = "abis/tok.json"
             let _ = axum::serve(listener, app).await;
         });
         let dir = tempfile::tempdir().unwrap();
-        let abi = dir.path().join("pool.json");
-        std::fs::write(&abi, POOL_ABI).unwrap();
         let args = InitArgs {
             explorer: None,
             addresses: vec!["0x00000000000000000000000000000000000000aa".into()],
@@ -4606,18 +4598,37 @@ abi = "abis/tok.json"
             from_subgraph: None,
             ipfs: vec![],
             alias: vec!["pool".into()],
-            abi: vec![abi.to_string_lossy().into_owned()],
+            abi: vec![],
             start_block: vec!["1".into()],
             chain: Some("mainnet".into()),
             rpc: vec![url],
-            dir: dir.path().join("nest").to_string_lossy().into_owned(),
+            dir: dir.path().to_string_lossy().into_owned(),
             no_timestamps: false,
             null_timestamps: false,
             json: false,
         };
         let err = init(args).await.unwrap_err();
-        assert!(format!("{err:#}").contains("refused us"), "{err:#}");
+        assert!(format!("{err:#}").contains("401"), "{err:#}");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
         server.abort();
+    }
+
+    #[tokio::test]
+    async fn init_leaves_no_abis_when_a_local_abi_cannot_be_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let args = parsed_init(&[
+            "0x00000000000000000000000000000000000000aa",
+            "--chain",
+            "mainnet",
+            "--rpc",
+            "http://127.0.0.1:1",
+            "--abi",
+            "missing.json",
+            "--dir",
+            dir.path().to_str().unwrap(),
+        ]);
+        scaffold(args).await.unwrap_err();
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 
     const BSC_MANIFEST: &str = r#"
