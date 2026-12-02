@@ -2754,7 +2754,33 @@ mod tests {
         assert!(parse_allowed_tools(Some("")).unwrap().is_empty());
     }
 
-    /// The public nests' env files name real tools and none of the four the proxy withholds.
+    /// The env file `new-nest.sh` renders, from a dry run against an empty root.
+    fn new_nest_env() -> String {
+        let root = tempfile::tempdir().unwrap();
+        // The script scans `ss` for taken ports and aborts with no listener; macOS has no `ss` at all.
+        let stub =
+            r#"ss() { echo "LISTEN 0 0 127.0.0.1:8199"; }; export -f ss; exec bash "$0" "$@""#;
+        let script = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/deploy/hosted-nest/new-nest.sh"
+        );
+        let out = std::process::Command::new("bash")
+            .args(["-c", stub, script, "--root"])
+            .arg(root.path())
+            .args(["demo", "base"])
+            .args(["0x0000000000000000000000000000000000000001", "1"])
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "new-nest.sh: {err}");
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        let (_, env) = stdout
+            .split_once("===== /etc/nuthatch-public/demo.env")
+            .unwrap();
+        env.split("\n=====").next().unwrap().to_string()
+    }
+
+    /// The public nests' env files, committed or generated, name real tools and none the proxy withholds.
     #[test]
     fn the_public_nest_env_files_allow_only_tools_that_exist_and_are_public() {
         let offered: Vec<String> = query_tools(&Shape {
@@ -2768,7 +2794,9 @@ mod tests {
         .iter()
         .filter_map(|t| t["name"].as_str().map(String::from))
         .collect();
+        let rendered = new_nest_env();
         for (file, env) in [
+            ("new-nest.sh", rendered.as_str()),
             (
                 "arc-testnet",
                 include_str!("../deploy/public-nests/arc-testnet.env.example"),

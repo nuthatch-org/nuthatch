@@ -135,6 +135,8 @@ EOT
 NUTHATCH_SQL_TIMEOUT_MS=10000
 NUTHATCH_SQL_MAX_ROWS=5000
 NUTHATCH_SQL_MAX_RESULT_BYTES=8388608
+# /mcp calls routes in process, past nginx: list only tools whose route the proxy serves (#3138).
+NUTHATCH_MCP_TOOLS=status,schema,tables,table,sql,explain
 NUTHATCH_NO_COUNT=1
 EOT
 }
