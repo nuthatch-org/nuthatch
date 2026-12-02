@@ -259,7 +259,7 @@ fi
 # ---- the two lines for nuthatch-frontend, and the checklist
 cat <<EOT
 
-===== nuthatch-frontend: vercel.json, in "rewrites" next to /nests/arc-usdc
+===== nuthatch-frontend: vercel.json, in "rewrites" next to /nests/sablier-xdc
     {
       "source": "/nests/$name/:path*",
       "destination": "https://$site/:path*"

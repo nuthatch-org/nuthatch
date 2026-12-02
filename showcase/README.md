@@ -6,7 +6,7 @@ agent" section with the MCP one-liners and five prompts. Everything comes from t
 (`/ready`, `/tables`, `/sql`), so it only ever shows what any visitor could already query.
 
 ```
-showcase/?nest=arc-usdc        reads /nests/arc-usdc/{ready,tables,sql}
+showcase/?nest=sablier-xdc        reads /nests/sablier-xdc/{ready,tables,sql}
 showcase/?nest=/nests/foo      a path on the same origin
 ```
 
@@ -25,7 +25,7 @@ queries with `check-examples.sh https://nuthatch-indexer.com/nests/<name>`.
 ## Preview
 
 ```sh
-python3 showcase/serve.py            # http://localhost:8099/?nest=arc-usdc, proxying /nests/* to the live site
+python3 showcase/serve.py            # http://localhost:8099/?nest=sablier-xdc, proxying /nests/* to the live site
 python3 showcase/serve.py --upstream http://127.0.0.1:8480    # or to a nest's nginx on this machine
 ```
 

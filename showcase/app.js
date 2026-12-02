@@ -11,8 +11,8 @@ const el = (tag, props = {}, ...kids) => {
 const q = new URLSearchParams(location.search);
 // Same-origin only: a bare name (-> /nests/NAME) or a relative path starting with a single "/". Anything else
 // (absolute, protocol-relative, backslashes) falls back to the default nest.
-const rawNest = (q.get("nest") || "arc-usdc").replace(/\/+$/, "");
-const nestParam = /^[A-Za-z0-9._-]+$/.test(rawNest) || /^\/(?!\/)[A-Za-z0-9._\/-]*$/.test(rawNest) ? rawNest : "arc-usdc";
+const rawNest = (q.get("nest") || "sablier-xdc").replace(/\/+$/, "");
+const nestParam = /^[A-Za-z0-9._-]+$/.test(rawNest) || /^\/(?!\/)[A-Za-z0-9._\/-]*$/.test(rawNest) ? rawNest : "sablier-xdc";
 const base = nestParam.startsWith("/") ? nestParam : "/nests/" + nestParam;
 const nestName = base.split("/").pop();
 const absBase = new URL(base, location.href).href;
