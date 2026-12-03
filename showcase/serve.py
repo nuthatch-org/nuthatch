@@ -37,7 +37,15 @@ class H(http.server.SimpleHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
-        self._proxy() if self.path.startswith("/nests/") else super().do_GET()
+        if self.path.startswith("/nests/"):
+            self._proxy()
+        else:
+            path, sep, query = self.path.partition("?")
+            if path == "/showcase":
+                self.path = "/" + sep + query
+            elif path.startswith("/showcase/"):
+                self.path = path[len("/showcase"):] + sep + query
+            super().do_GET()
 
     def do_POST(self):
         self._proxy() if self.path.startswith("/nests/") else self.send_error(405)
