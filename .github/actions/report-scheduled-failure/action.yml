@@ -30,16 +30,11 @@ runs:
         set -uo pipefail
         title="Scheduled check is failing: ${WORKFLOW}"
 
-        # `gh issue list --label` has returned zero for every label on this repository while REST
-        # returned the real rows, so this goes to the API directly.
-        #
-        # **`-X GET` is load-bearing and its absence is not a style nit.** `gh api` switches the
-        # method to POST as soon as any `-f` is present, so this same line without it sends `state`
-        # and `per_page` to *create-an-issue*. Both traps are recorded at length in
-        # `sprint-landed.yml`, where the second one shipped and survived only because the call 422'd.
-        rows="$(gh api --paginate -X GET "repos/${REPO}/issues" \
-                  -f state=open -f per_page=100 \
-                  --jq '.[] | select(.pull_request == null) | "\(.number)\t\(.title)"' 2>/dev/null)"
+        # Only an issue filed by this action's bot suppresses a new report. Filter by author on the
+        # server as well as in jq so outsider issues cannot crowd the bot's issue out of the limit.
+        rows="$(gh issue list --repo "${REPO}" --state open --author app/github-actions --limit 100 \
+                  --json number,title,author \
+                  --jq '.[] | select(.author.login == "app/github-actions") | "\(.number)\t\(.title)"' 2>/dev/null)"
         listed=$?
 
         # The workflow name is arbitrary text, so the title is matched in awk rather than
