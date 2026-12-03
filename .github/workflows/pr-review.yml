@@ -3,7 +3,8 @@
 # response, or failed review is red until a fix is pushed or a maintainer asks for `/re-review`.
 #
 # `pull_request_target` runs this trusted default-branch workflow with the App key, but PR code is
-# never checked out or executed. The diff is fetched as data, so forks can be reviewed safely too.
+# never checked out or executed. Only same-repository PRs by trusted authors are reviewed; others
+# get an explicit neutral required check rather than spending model tokens or waiting forever.
 name: Jules review
 
 on:
@@ -42,15 +43,43 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  review:
-    name: Jules workflow
+  authorize:
+    name: Check review eligibility
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 5
     if: >-
       github.event_name != 'merge_group' &&
       (github.event_name != 'issue_comment' ||
        (github.event.issue.pull_request && contains(github.event.comment.body, '/re-review') &&
         contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)))
+    outputs:
+      allowed: ${{ steps.target.outputs.allowed }}
+      head_sha: ${{ steps.target.outputs.head_sha }}
+    steps:
+      - name: resolve and authorize the pull request
+        id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number || inputs.pr }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          case "$PR_NUMBER" in ''|*[!0-9]*) echo "invalid PR number" >&2; exit 1;; esac
+          gh api "repos/$REPO/pulls/$PR_NUMBER" > target.json
+          allowed="$(jq -r --arg repo "$REPO" '
+            (.head.repo.full_name == $repo) and
+            ((.author_association as $a | ["OWNER", "MEMBER", "COLLABORATOR"] | index($a) != null) or
+             .user.login == "dependabot[bot]")
+          ' target.json)"
+          echo "allowed=$allowed" >> "$GITHUB_OUTPUT"
+          jq -r '.head.sha | "head_sha=\(.)"' target.json >> "$GITHUB_OUTPUT"
+
+  review:
+    name: Jules workflow
+    needs: authorize
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    if: needs.authorize.outputs.allowed == 'true'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -301,6 +330,34 @@ jobs:
             '{status:"completed",conclusion:$conclusion,output:{title:$title,summary:$summary}}')"
           GH_TOKEN="$JULES_TOKEN" gh api --method PATCH "repos/$REPO/check-runs/$CHECK_ID" --input - <<<"$payload"
           [ "$conclusion" = success ]
+
+  # A skipped job creates no check-run, which would leave the required App check pending forever.
+  # Give an excluded PR an explicit neutral verdict instead. This path never calls the model.
+  untrusted:
+    name: Jules not run for untrusted author
+    needs: authorize
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: github.event_name == 'pull_request_target' && needs.authorize.outputs.allowed != 'true'
+    steps:
+      - name: mint Jules App token
+        id: jules
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.JULES_APP_ID }}
+          private-key: ${{ secrets.JULES_PRIVATE_KEY }}
+          permission-checks: write
+
+      - name: record a neutral required check
+        env:
+          GH_TOKEN: ${{ steps.jules.outputs.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ needs.authorize.outputs.head_sha }}
+        run: |
+          set -euo pipefail
+          jq -n --arg sha "$HEAD_SHA" '{name:"Jules approval",head_sha:$sha,status:"completed",conclusion:"neutral",
+            output:{title:"Jules review not available",summary:"Reviews are limited to same-repository pull requests by trusted authors."}}' |
+            gh api --method POST "repos/$REPO/check-runs" --input - > /dev/null
 
   # A merge-queue commit is never a PR head, so no review is ever posted on it. Every PR entered the
   # queue with its own `Jules approval` green; this carries the named PR's verdict onto the queue
