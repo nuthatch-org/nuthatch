@@ -1,7 +1,7 @@
 # Agent prompt verification: arc-usdc
 
 Nest: `https://nuthatch-indexer.com/nests/arc-usdc` (nuthatch 5.23.0), run 2026-11-19.
-Prompts are the five in `showcase/configs/arc-usdc.json`.
+Prompts are the five in `arc-usdc.json`, since removed from `showcase/configs/` with the stopped nest.
 
 ## Status: NOT verified with `claude -p`
 

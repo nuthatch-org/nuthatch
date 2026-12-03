@@ -279,6 +279,8 @@ jobs:
       # Before the disk reclaim below, which removes the toolcache.
       - name: npm launcher
         run: yatr npm-launcher
+      - name: showcase page tests
+        run: yatr showcase
       # #733 moved the other feature sets onto their own runners. This job holds clippy + test for
       # the default feature set, plus the decode crate's own checks. Two compiles, one `target/`.
       #

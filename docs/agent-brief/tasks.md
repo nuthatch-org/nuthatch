@@ -23,7 +23,7 @@ This project's build, test and lint commands are [yatr](https://github.com/cargo
 | `backfill-throughput` | Backfill events/sec (tracked, not gated) |  | always runs |
 | `build` | Build the release binary |  | cached on its inputs |
 | `build-scaled` | Build the release binary with the scaled backend |  | always runs |
-| `ci` | What CI runs (fmt-check, lint, test, decode, crates, features, deny, npm-launcher) and agents-check | `fmt-check`, `lint`, `test`, `decode`, `crates`, `features`, `deny`, `npm-launcher`, `agents-check` | runs its dependencies only |
+| `ci` | What CI runs (fmt-check, lint, test, decode, crates, features, deny, npm-launcher, showcase) and agents-check | `fmt-check`, `lint`, `test`, `decode`, `crates`, `features`, `deny`, `npm-launcher`, `showcase`, `agents-check` | runs its dependencies only |
 | `clippy-counter` |  |  | cached on its inputs |
 | `clippy-crash-points` |  |  | cached on its inputs |
 | `clippy-flight` |  |  | cached on its inputs |
@@ -78,6 +78,7 @@ This project's build, test and lint commands are [yatr](https://github.com/cargo
 | `rolling-upgrade` | Replace followers, then the writer, with a query answered at every step (binary in NUTHATCH_BIN) |  | always runs |
 | `rss-spread` | RUNS (default 7) sequential runs of the dense multi-nest scenario, and their spread | `build` | always runs |
 | `s3-suites` | Publish, registry, seed and remote follower suites against a real S3 server (needs NUTHATCH_MINIO_*) |  | always runs |
+| `showcase` | The showcase page's tests, against a stand-in DOM and nest (needs node) |  | cached on its inputs |
 | `skill-refs` | Regenerate the skill's CLI reference from the binary |  | always runs |
 | `tab-answers` | RFC-0075 S5: the query routes in Node, byte for byte against the node's pin | `tab-module`, `fixture-rpc` | always runs |
 | `tab-budget` | RFC-0075 S6: the 600 MiB and 2 GiB ceilings in Node | `tab-module`, `fixture-rpc` | always runs |

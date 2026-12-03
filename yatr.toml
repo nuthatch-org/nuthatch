@@ -65,6 +65,11 @@ desc = "The npm launcher's tests, against a local stand-in release (needs node)"
 run = ["node --test npm/test/launcher.test.js"]
 sources = ["npm/**/*"]
 
+[tasks.showcase]
+desc = "The showcase page's tests, against a stand-in DOM and nest (needs node)"
+run = ["node --test scripts/showcase.test.mjs"]
+sources = ["showcase/**/*", "scripts/showcase.test.mjs"]
+
 [tasks.version-check]
 desc = "No stale version in what a reader copies and pastes"
 run = ["scripts/version-check.sh"]
@@ -605,6 +610,6 @@ sources = ["yatr.toml", "docs/agent-brief/tasks.md"]
 tool_inputs = ["yatr --version"]
 
 [tasks.ci]
-desc = "What CI runs (fmt-check, lint, test, decode, crates, features, deny, npm-launcher) and agents-check"
-depends = ["fmt-check", "lint", "test", "decode", "crates", "features", "deny", "npm-launcher", "agents-check"]
+desc = "What CI runs (fmt-check, lint, test, decode, crates, features, deny, npm-launcher, showcase) and agents-check"
+depends = ["fmt-check", "lint", "test", "decode", "crates", "features", "deny", "npm-launcher", "showcase", "agents-check"]
 run = []
