@@ -17,6 +17,8 @@ const base = nestParam.startsWith("/") ? nestParam : "/nests/" + nestParam;
 const nestName = base.split("/").pop();
 const absBase = new URL(base, location.href).href;
 const qi = (id) => '"' + id.replace(/"/g, '""') + '"';
+// only integers wider than 64 bits (word16/word32 storage) get a *_dec column
+const numCol = (cols, name) => qi(cols.some((c) => c.name === name && /^word/.test(c.storage)) ? name + "_dec" : name);
 
 // ---- theme
 const root = document.documentElement;
@@ -66,7 +68,7 @@ function ago(ts) {
 // ---- config: configs/<name>.json overrides what is inferred from /tables
 async function loadConfig() {
   try {
-    const r = await fetch("configs/" + encodeURIComponent(nestName) + ".json");
+    const r = await fetch("/showcase/configs/" + encodeURIComponent(nestName) + ".json");
     if (r.ok) return await r.json();
   } catch {}
   return {};
@@ -78,7 +80,8 @@ function infer(cfg, tables) {
   let t = explicit(ev.table) || tables.find((x) => /transfer/i.test(x.table)) || tables[0];
   const user = t.columns.filter((c) => c.sol_type !== "implicit");
   const addrs = user.filter((c) => c.sol_type === "address").map((c) => c.name);
-  const amt = user.find((c) => /^u?int/.test(c.sol_type) && !c.indexed);
+  // narrower integers are times, ticks and counters; scaling one printed cliffTime as 0.00
+  const amt = user.find((c) => /^u?int/.test(c.sol_type) && /^word/.test(c.storage) && !c.indexed);
   ev.table = t.table;
   ev.from = ev.from || addrs[0];
   ev.to = ev.to || addrs[1];
@@ -91,7 +94,7 @@ function infer(cfg, tables) {
 }
 
 function defaults(cfg, ev, tables) {
-  const T = qi(ev.table), amountDec = ev.amount && qi(ev.amount + "_dec");
+  const T = qi(ev.table), amountDec = ev.amount && numCol(ev.userCols, ev.amount);
   const out = Object.assign({}, cfg);
   out.title = cfg.title || nestName;
   out.tagline = cfg.tagline || "A live, queryable index of this nest's contracts.";
@@ -251,14 +254,16 @@ async function renderCharts(ev) {
   $("#activity-sub").textContent = `${ev.table} events per hour (UTC)`;
   barChart($("#chart-activity"), act.rows.map((r) => ({ t: r.t.replace("T", " ").replace(":00:00Z", ":00 UTC"), x: r.t.slice(11, 13) + "h", v: Number(r.n) })), "Events per hour");
   if (!ev.from) { $("#chart-top").textContent = "No address column in this table."; return; }
-  const dec = ev.amount ? qi(ev.amount + "_dec") : null;
+  const dec = ev.amount ? numCol(ev.userCols, ev.amount) : null;
   const top = await sql(`SELECT ${qi(ev.from)} AS a, count(*) AS n${dec ? `, sum(${dec}) AS v` : ""} FROM ${T} WHERE block_timestamp > extract(epoch from now()) - 86400 GROUP BY 1 ORDER BY ${dec ? "v" : "n"} DESC LIMIT 8`);
   $("#top-sub").textContent = dec ? `by total ${ev.symbol || "amount"} sent` : "by number of events";
   hbars($("#chart-top"), top.rows.map((r) => {
     const zero = /^0x0+$/.test(r.a);
-    const sum = BigInt(String(r.v).split(".")[0]);
-    const v = dec ? (ev.decimals >= 2 ? Number(sum / 10n ** BigInt(ev.decimals - 2)) / 100 : Number(sum) / 10 ** ev.decimals) : Number(r.n);
-    return { label: zero ? "mint (0x0)" : shortHex(r.a), full: r.a, v, text: dec ? fmtCompact(v) + " " + ev.symbol : fmtInt(v) };
+    // no sum is queried without an amount column, and a queried one can come back null
+    const sum = dec && r.v != null ? BigInt(String(r.v).split(".")[0]) : null;
+    const v = !dec ? Number(r.n) : sum == null ? 0 : ev.decimals >= 2 ? Number(sum / 10n ** BigInt(ev.decimals - 2)) / 100 : Number(sum) / 10 ** ev.decimals;
+    const text = !dec ? fmtInt(v) : sum == null ? "n/a" : fmtCompact(v) + " " + ev.symbol;
+    return { label: zero ? "mint (0x0)" : shortHex(r.a), full: r.a, v, text };
   }), "Top senders");
 }
 
@@ -266,7 +271,7 @@ async function renderEvents(ev) {
   const cols = ["block_number"].concat(ev.hasTs ? ["block_timestamp"] : []).concat(ev.userCols.map((c) => c.name), ["tx_hash"]);
   const sel = cols.map((c) => {
     const uc = ev.userCols.find((u) => u.name === c);
-    return uc && /^u?int/.test(uc.sol_type) ? qi(c + "_dec") + " AS " + qi(c) : qi(c);
+    return uc && /^u?int/.test(uc.sol_type) ? numCol(ev.userCols, c) + " AS " + qi(c) : qi(c);
   });
   const res = await sql(`SELECT ${sel.join(", ")} FROM ${qi(ev.table)} ORDER BY block_number DESC, log_index DESC LIMIT 15`);
   const fmt = { block_number: { num: true, fn: (v) => fmtInt(v) }, block_timestamp: { fn: (v) => ago(v) }, tx_hash: { fn: shortHex } };
