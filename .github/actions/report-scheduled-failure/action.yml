@@ -38,8 +38,8 @@ runs:
         # and `per_page` to *create-an-issue*. Both traps are recorded at length in
         # `sprint-landed.yml`, where the second one shipped and survived only because the call 422'd.
         rows="$(gh api --paginate -X GET "repos/${REPO}/issues" \
-                  -f state=open -f per_page=100 \
-                  --jq '.[] | select(.pull_request == null) | "\(.number)\t\(.title)"' 2>/dev/null)"
+                  -f state=open -f creator='github-actions[bot]' -f per_page=100 \
+                  --jq '.[] | select(.pull_request == null and .user.login == "github-actions[bot]") | "\(.number)\t\(.title)"' 2>/dev/null)"
         listed=$?
 
         # The workflow name is arbitrary text, so the title is matched in awk rather than
