@@ -230,6 +230,8 @@ mod roll_helsinki_script;
 mod rpc_pool_rate_limit;
 #[path = "scheduled_workflow_failure_is_reported.rs"]
 mod scheduled_workflow_failure_is_reported;
+#[path = "seal_fold_props.rs"]
+mod seal_fold_props;
 #[path = "sealed_audit.rs"]
 mod sealed_audit;
 #[path = "secret_isolation.rs"]
