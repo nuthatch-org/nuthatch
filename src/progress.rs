@@ -207,17 +207,39 @@ fn fmt_dur(secs: f64) -> String {
 /// reads the same under `--log-format json`.
 pub struct TipHeartbeat {
     last_log: Instant,
+    /// Blocks behind the tip at the previous heartbeat, to tell a nest that is closing the gap from
+    /// one that is not.
+    prev_behind: Option<u64>,
+    /// The public-RPC hint is said once per run.
+    hinted: bool,
 }
 
 /// Slow enough not to spam a quiet tip loop, frequent enough that "is it stuck?" never waits long
 /// for an answer.
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(60);
 
+/// Behind the tip by more than this many blocks, and not closing the gap between two heartbeats, the
+/// nest is not catching up. Under it, a few blocks of lag is ordinary tip-following.
+const NOT_CATCHING_UP_BLOCKS: u64 = 50;
+
+/// What to say when a nest is not catching up. The bundled public endpoints are shared and
+/// rate-limited, and on a busy contract or a fast chain (Base) they cannot keep pace with the tip.
+fn rpc_hint(behind: u64) -> String {
+    format!(
+        "not catching up: still {behind} blocks behind the tip after a minute. If this nest is using \
+         the bundled public RPC endpoints, they are shared and rate-limited: pass your own with \
+         `--rpc <url>` or `export NUTHATCH_RPC=<url>` (`nuthatch doctor` measures an endpoint). \
+         See https://github.com/nuthatch-org/nuthatch#bring-your-own-rpc-for-real-backfills"
+    )
+}
+
 impl TipHeartbeat {
     pub fn new() -> Self {
         // Back-dated so the first call logs immediately rather than waiting a full interval.
         Self {
             last_log: Instant::now() - HEARTBEAT_INTERVAL,
+            prev_behind: None,
+            hinted: false,
         }
     }
 
@@ -234,6 +256,22 @@ impl TipHeartbeat {
         } else {
             tracing::info!(block, tip, blocks_behind, "following, behind tip");
         }
+        if let Some(hint) = self.hint_for(blocks_behind) {
+            tracing::warn!("{hint}");
+        }
+    }
+
+    /// The hint to log at this heartbeat, if any: once, when the lag is over the threshold and did not
+    /// shrink since the last heartbeat. Split out so it is testable without a `tracing` subscriber.
+    fn hint_for(&mut self, blocks_behind: u64) -> Option<String> {
+        let stuck = blocks_behind > NOT_CATCHING_UP_BLOCKS
+            && self.prev_behind.is_some_and(|prev| blocks_behind >= prev);
+        self.prev_behind = Some(blocks_behind);
+        if stuck && !self.hinted {
+            self.hinted = true;
+            return Some(rpc_hint(blocks_behind));
+        }
+        None
     }
 
     /// `(last block processed, how far behind tip that leaves us)`. Split out from `maybe_log` so the
@@ -279,6 +317,32 @@ mod tests {
         let b = Backfill::new("backfilling", 0, 1000);
         // No blocks done yet → no rate → no estimate.
         assert_eq!(b.eta(0), "-");
+    }
+
+    #[test]
+    fn a_nest_that_is_not_closing_the_gap_is_pointed_at_its_own_rpc_once() {
+        let mut h = TipHeartbeat::new();
+        assert_eq!(
+            h.hint_for(301),
+            None,
+            "the first heartbeat has nothing to compare"
+        );
+        assert_eq!(h.hint_for(120), None, "closing the gap is quiet");
+        let msg = h.hint_for(150).expect("lag grew over the threshold");
+        assert!(msg.contains("150 blocks behind"), "{msg}");
+        assert!(
+            msg.contains("--rpc <url>") && msg.contains("NUTHATCH_RPC"),
+            "{msg}"
+        );
+        assert_eq!(h.hint_for(400), None, "said once per run");
+    }
+
+    #[test]
+    fn ordinary_tip_following_never_hints() {
+        let mut h = TipHeartbeat::new();
+        for behind in [0, 3, 3, 12, 12, 50, 50] {
+            assert_eq!(h.hint_for(behind), None, "{behind} behind is not a problem");
+        }
     }
 
     #[test]
