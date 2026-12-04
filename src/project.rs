@@ -2337,6 +2337,9 @@ async fn resolve_contract_start(
         return Some(b);
     }
     let tip = tip?;
+    // The probe is a binary search over the RPC and takes 20 s or more on the bundled public
+    // endpoints; say so, or a first run looks hung.
+    say!("  · finding the deployment block (a search over the RPC; can take 30 s on public endpoints, or pass --start-block <n>)");
     match detect_deploy_block(rpc, address, tip).await {
         Ok(b) => {
             say!("  ✓ deployed at block {b}");
