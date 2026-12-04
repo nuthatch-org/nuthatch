@@ -9748,6 +9748,9 @@ fn take_fold_failure() -> Result<()> {
 
 /// The next `process_window` commits and then fails, with the fold left in place.
 #[cfg(test)]
+mod seal_props;
+
+#[cfg(test)]
 fn fail_the_next_commit() {
     FAIL_AFTER_COMMIT.with(|fail| fail.set(true));
 }
