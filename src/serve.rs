@@ -18445,4 +18445,47 @@ type Signer @entity {
             "a nest without graph/schema.graphql must say so, got {body}"
         );
     }
+
+    /// Property form of #2861: a value under a key path the allowlist does not name is never
+    /// shown, whatever the key spells, dots, `*` and quotes included.
+    mod config_properties {
+        use super::*;
+        use proptest::prelude::*;
+
+        fn key() -> impl Strategy<Value = String> {
+            prop_oneof![
+                "[a-z_*.]{1,10}",
+                Just("*".to_string()),
+                Just("nest.name".to_string()),
+                Just("name".to_string()),
+                Just("where".to_string()),
+                Just("webhooks.*.where".to_string()),
+                "[ -~]{1,8}",
+            ]
+        }
+
+        fn quoted(k: &str) -> String {
+            format!("\"{}\"", k.replace('\\', "\\\\").replace('"', "\\\""))
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(128))]
+            #[test]
+            fn a_key_cannot_spell_its_way_into_the_allowlist(k in key(), j in key()) {
+                // Every allowlisted path has two or more segments and a `*` only stands for an
+                // array element, so none of these is one.
+                let docs = [
+                    format!("{} = \"LEAKMARK\"\n", quoted(&k)),
+                    format!("[webhooks.{}]\nwhere = \"LEAKMARK\"\n", quoted(&k)),
+                    format!("[contracts.{}]\nalias = \"LEAKMARK\"\n", quoted(&k)),
+                    format!("[{}.{}]\nx = \"LEAKMARK\"\n", quoted(&k), quoted(&j)),
+                    format!("webhooks = {{ {} = {{ name = \"LEAKMARK\" }} }}\n", quoted(&k)),
+                ];
+                for text in &docs {
+                    let shown = redact_config_text("nuthatch.toml", text);
+                    prop_assert!(!shown.contains("LEAKMARK"), "{:?} showed {:?}", text, shown);
+                }
+            }
+        }
+    }
 }
