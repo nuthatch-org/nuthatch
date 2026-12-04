@@ -51,7 +51,9 @@ nuthatch sql "SELECT count(*) FROM weth__transfer"
 ```
 
 `dev --detach` runs in the background and returns once the first row is indexed, so the query works in
-the same terminal. In a second terminal, run it from inside `weth-nest` (or add `--dir weth-nest`).
+the same terminal. It does not wait for the 300-block backfill to finish: the count you see first is
+partial and keeps rising while the backfill runs (longer on a slow or rate-limited endpoint), and
+`nuthatch watch` shows how far behind the tip the nest is. In a second terminal, run it from inside `weth-nest` (or add `--dir weth-nest`).
 `nuthatch stop` stops it.
 
 The installer covers macOS Apple Silicon and Linux x86_64 and aarch64, and the `export` adds its
@@ -190,7 +192,11 @@ gh attestation verify nuthatch-x86_64-unknown-linux-gnu.tar.gz --repo nuthatch-o
   --signer-workflow nuthatch-org/nuthatch/.github/workflows/release.yml --source-ref refs/tags/v<version>
 ```
 
-**From source**, which is the only route on a platform we do not publish a binary for:
+**From source**, which is the only route on a platform we do not publish a binary for. Unlike the
+installer above, this one **does** need a C toolchain: the allocator (`tikv-jemalloc-sys`) is built from
+C source with `make`, and without it the build stops with `failed to execute command: No such file or
+directory`. On Debian or Ubuntu run `sudo apt install build-essential`, on Fedora or RHEL
+`sudo dnf groupinstall "Development Tools"`, on macOS `xcode-select --install`.
 
 ```sh
 rustup toolchain install 1.95.0
