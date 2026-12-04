@@ -99,27 +99,47 @@ fn template() -> &'static (tempfile::TempDir, String) {
             String::from_utf8_lossy(&init.stderr)
         );
 
-        let port = free_port();
-        let mut dev = Reaped(
-            Command::new(env!("CARGO_BIN_EXE_nuthatch"))
-                .args(["dev", "--dir"])
-                .arg(&nest)
-                .args(["--listen", &format!("127.0.0.1:{port}"), "--seal-direct"])
-                // The fixture chain advances while the nest runs; the 5-minute default would sit it out.
-                .args(["--poll-interval", "1s"])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .expect("spawn dev"),
-        );
-        let api = format!("http://127.0.0.1:{port}");
-        poll("the nest to seal the fixture history", 120, || {
-            let body = get(&format!("{api}/sql?q=SELECT%201"))?;
-            let v: serde_json::Value = serde_json::from_str(&body).ok()?;
-            v["provenance"]["sealed_through"]
-                .as_u64()
-                .filter(|&n| n >= FINALIZED)
-        });
+        // `free_port` frees the port before `dev` binds it, and under a loaded runner another
+        // process can take it in between (a merge-queue run: `dev` died on "Address already in use" and the
+        // poll waited out its 120s on a dead process). A `dev` that has exited is not waited for;
+        // the whole start is retried on a fresh port.
+        let (api, mut dev) = (1..=5)
+            .find_map(|attempt| {
+                let port = free_port();
+                let mut dev = Reaped(
+                    Command::new(env!("CARGO_BIN_EXE_nuthatch"))
+                        .args(["dev", "--dir"])
+                        .arg(&nest)
+                        .args(["--listen", &format!("127.0.0.1:{port}"), "--seal-direct"])
+                        // The fixture chain advances while the nest runs; the 5-minute default would sit it out.
+                        .args(["--poll-interval", "1s"])
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .spawn()
+                        .expect("spawn dev"),
+                );
+                let api = format!("http://127.0.0.1:{port}");
+                let deadline = Instant::now() + Duration::from_secs(120);
+                loop {
+                    let sealed = get(&format!("{api}/sql?q=SELECT%201"))
+                        .and_then(|body| serde_json::from_str::<serde_json::Value>(&body).ok())
+                        .and_then(|v| v["provenance"]["sealed_through"].as_u64())
+                        .is_some_and(|n| n >= FINALIZED);
+                    if sealed {
+                        return Some((api, dev));
+                    }
+                    if let Ok(Some(status)) = dev.0.try_wait() {
+                        assert!(attempt < 5, "dev kept exiting before sealing ({status})");
+                        return None;
+                    }
+                    assert!(
+                        Instant::now() < deadline,
+                        "timed out after 120s waiting for the nest to seal the fixture history"
+                    );
+                    std::thread::sleep(Duration::from_millis(250));
+                }
+            })
+            .expect("a dev that sealed");
         let tables: serde_json::Value =
             serde_json::from_str(&poll("the tables listing", 30, || {
                 get(&format!("{api}/tables"))
