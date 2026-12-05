@@ -17,12 +17,11 @@ macOS Apple Silicon and Linux x86_64/aarch64. Elsewhere, build from source with 
 ## Index a contract
 
 ```sh
-mkdir weth-nest && cd weth-nest
-nuthatch init 0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2 --chain mainnet --alias weth
+nuthatch init 0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2 --chain mainnet --alias weth --dir weth-nest
 ```
 
-- `init` resolves the ABI, detects the chain and writes the nest into the current directory
-  (`--dir` to choose), so run it in a directory of its own, never `$HOME`. In a git repository that
+- `init` resolves the ABI, detects the chain and writes the nest into `--dir` (default: the current
+  directory), so give it a directory of its own, never `$HOME`. In a git repository that
   already has an `AGENTS.md` or `.gitignore` it writes to `./nest` instead and says so; an existing
   `AGENTS.md` or `.gitignore` in the target gets a delimited nuthatch section appended once, and
   `--json` lists `files_skipped` and `files_appended`. `--chain` is detected when omitted; the quickstart names it so it is explicit. It runs without a prompt when
@@ -41,7 +40,7 @@ It exits non-zero if this `dev` died or the port was taken by something else (ex
 so do not query after a failure.
 
 ```sh
-nuthatch dev --backfill 300 --detach --wait-rows
+nuthatch dev --dir weth-nest --detach --wait-rows --backfill 300
 nuthatch sql "SELECT count(*) FROM weth__transfer" --json
 ```
 
@@ -50,7 +49,7 @@ nuthatch sql "SELECT count(*) FROM weth__transfer" --json
   for WETH is 21 million blocks of history.
 - `--wait-timeout SECS` (default 300) bounds the wait; on timeout exit 11 (`rows_timeout`) leaves it
   running and the printed log tail says why.
-- Stop it with `nuthatch stop`.
+- Stop it with `nuthatch stop --dir weth-nest`.
 - Exit codes and `--json`: `docs/cli-errors.md`.
 
 ## Query

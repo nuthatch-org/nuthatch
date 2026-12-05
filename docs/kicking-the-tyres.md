@@ -65,7 +65,7 @@ stopwatch.
 ```sh
 mkdir my-nest && cd my-nest
 nuthatch init 0xYourContract --chain mainnet
-nuthatch dev --backfill 300        # without it, dev backfills from the deployment block
+nuthatch dev --detach --wait-rows --backfill 300  # without --backfill, from the deployment block
 nuthatch sql "SELECT count(*) FROM <alias>__<event>"
 ```
 

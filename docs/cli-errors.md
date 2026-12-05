@@ -102,6 +102,6 @@ second `--detach`. When `dev` is not serving in time, `--detach` stops it the sa
 SIGKILL only if it has not exited ten seconds after SIGTERM.
 
 ```sh
-nuthatch dev --backfill 300 --detach && nuthatch sql "SELECT count(*) FROM weth__transfer" --json
+nuthatch dev --detach --wait-rows --backfill 300 && nuthatch sql "SELECT count(*) FROM weth__transfer" --json
 nuthatch stop
 ```

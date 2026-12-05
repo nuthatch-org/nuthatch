@@ -411,7 +411,7 @@ pub fn agents_md(chain: &str, contracts: &[(&str, &str)], schema: &[TableSchema]
          `/ready` reports a row is indexed, so the `sql` below sees data:\n\
          \n\
          ```sh\n\
-         nuthatch dev --backfill 300 --detach --wait-rows\n\
+         nuthatch dev --detach --wait-rows --backfill 300\n\
          ```\n\
          \n\
          It exits 0 only when this `dev` is serving with rows. Exit 10 (`port_in_use`) means another\n\
@@ -458,7 +458,7 @@ mod tests {
             &[],
         );
         assert!(
-            md.contains("nuthatch dev --backfill 300 --detach --wait-rows\n"),
+            md.contains("nuthatch dev --detach --wait-rows --backfill 300\n"),
             "{md}"
         );
         assert!(!md.contains("127.0.0.1:8288/ready"), "{md}");

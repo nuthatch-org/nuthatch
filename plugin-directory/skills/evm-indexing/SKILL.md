@@ -12,13 +12,13 @@ indexed events are queryable with SQL a couple of minutes later.
 ```sh
 # nothing installed but Node: run it through npx (or install it, then `export PATH="$HOME/.local/bin:$PATH"`)
 npx -y nuthatch-indexer@5.25.3 init 0xA0b86991c6218b36c1D19D4a2e9Eb0cE3606eB48 --alias usdc --dir nest
-npx -y nuthatch-indexer@5.25.3 dev --dir nest --detach --backfill 300
+npx -y nuthatch-indexer@5.25.3 dev --dir nest --detach --wait-rows --backfill 300
 npx -y nuthatch-indexer@5.25.3 sql "SELECT count(*) FROM usdc__transfer" --dir nest
 ```
 
-Run these in order. `dev --detach` returns once the API answers, so the shell is never blocked;
-never run `dev` in the foreground from an agent shell. The `sql` count is 0 until the first blocks
-land: repeat the `sql` line every few seconds until it is above zero. Stop it with
+Run these in order. `dev --detach --wait-rows` returns once the first row is indexed, so the shell is
+never blocked; never run `dev` in the foreground from an agent shell. The first row may be in another
+table: if the count is 0, repeat the `sql` line after a few seconds. Stop it with
 `npx -y nuthatch-indexer@5.25.3 stop --dir nest`.
 
 To install instead of using `npx`: download the release archive for your platform from
