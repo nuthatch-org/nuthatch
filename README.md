@@ -85,8 +85,8 @@ the recent window. The second backfills from the deployment block:
 
 ```sh
 export NUTHATCH_RPC=https://your-endpoint.example
-nuthatch dev --backfill 300
-nuthatch dev
+nuthatch dev --dir weth-nest --backfill 300
+nuthatch dev --dir weth-nest
 ```
 
 From 5.24.2 both `init` and `dev` read `NUTHATCH_RPC`, so the URL stays out of argv and ordinary
