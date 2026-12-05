@@ -3485,7 +3485,8 @@ start_block = 6082465
         .unwrap();
         let long = next_step_for_config("n", &config, Some(26_096_175));
         assert!(
-            long.command.ends_with("--dir n --detach --wait-rows --backfill 300"),
+            long.command
+                .ends_with("--dir n --detach --wait-rows --backfill 300"),
             "{}",
             long.command
         );
