@@ -3,14 +3,13 @@ import { spawnSync } from "node:child_process";
 const nestUrl = process.env.NUTHATCH_URL ?? "http://127.0.0.1:8288";
 const result = spawnSync(
   "npx",
-  ["-y", "nuthatch-indexer", "dev", "--dir", "nest", "--backfill", "300", "--detach"],
+  ["-y", "nuthatch-indexer", "dev", "--dir", "nest", "--detach", "--wait-rows", "--backfill", "300"],
   { stdio: "inherit" },
 );
 if (result.error) throw result.error;
 if (result.status !== 0) process.exit(result.status ?? 1);
 
-// This nuthatch version has no --wait-rows flag. --detach waits for the first
-// chain poll; query /sql until a decoded Transfer is available as well.
+// --wait-rows returns on the first row of any table; query /sql until a decoded Transfer is there.
 const deadline = Date.now() + 120_000;
 let lastError = "the nest did not answer";
 while (Date.now() < deadline) {
