@@ -19,8 +19,8 @@
 
 **Your own contract:** [its event history as SQL, and over MCP to your agent, in 10 minutes](docs/quickstart-your-contract.md), with the RPC choice in plain words.
 **No install?** `npx -y nuthatch-indexer` downloads the release for your platform and runs it.
-**Headless:** `nuthatch dev --detach --wait-rows --backfill 300` returns once the first row is indexed, and
-`nuthatch stop` stops it. Exit codes: [docs/cli-errors.md](docs/cli-errors.md).
+**Headless:** `nuthatch dev --dir weth-nest --detach --wait-rows --backfill 300` returns once the first row is
+indexed, and `nuthatch stop --dir weth-nest` stops it. Exit codes: [docs/cli-errors.md](docs/cli-errors.md).
 
 Got here from an `eth_getLogs` error? Each has a page: [`query returned more than 10000 results`](https://nuthatch-indexer.com/docs/errors/query-returned-more-than-10000-results/),
 [`Log response size exceeded`](https://nuthatch-indexer.com/docs/errors/log-response-size-exceeded/),
@@ -44,15 +44,14 @@ Base and BNB Chain, plus Gnosis, on your own RPC (Base and BNB Chain need an arc
 ```sh
 curl -fsSL https://nuthatch-indexer.com/install.sh | sh
 export PATH="$HOME/.local/bin:$PATH"
-mkdir weth-nest && cd weth-nest
-nuthatch init 0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2 --chain mainnet --alias weth
-nuthatch dev --detach --wait-rows --backfill 300
+nuthatch init 0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2 --chain mainnet --alias weth --dir weth-nest
+nuthatch dev --dir weth-nest --detach --wait-rows --backfill 300
 nuthatch sql "SELECT count(*) FROM weth__transfer"
 ```
 
 `dev --detach` runs in the background and returns once the first row is indexed, so the query works in
-the same terminal. In a second terminal, run it from inside `weth-nest` (or add `--dir weth-nest`).
-`nuthatch stop` stops it.
+the same terminal. `sql` asks the running instance on `127.0.0.1:8288`.
+`nuthatch stop --dir weth-nest` stops it.
 
 The installer covers macOS Apple Silicon and Linux x86_64 and aarch64, and the `export` adds its
 directory, which a fresh macOS shell lacks. `init` indexes WETH on mainnet. The block
@@ -63,8 +62,8 @@ The Linux binary needs glibc 2.35 or newer to run from 4.1.0, which is also what
 4.0.x ran on 2.34; older systems and Alpine have a static x86_64 build. On other platforms, build
 from source with Rust 1.95.0 ([docs/install.md](docs/install.md)).
 
-`mkdir weth-nest` is where the nest goes. `init` writes `nuthatch.toml`, `abis/` and the rest into
-the current directory, and an empty one keeps a home directory clear of them. `init` creates a
+`--dir weth-nest` is where the nest goes. Without it `init` writes `nuthatch.toml`, `abis/` and the
+rest into the current directory, and a home directory is better left clear of them. `init` creates a
 **nest**: the directory, holding the contract's ABI, its config and, once `dev` runs, its indexed
 data. `--backfill 300` starts 300 blocks behind the tip, about an hour of mainnet, so there
 are rows to query within seconds on the bundled public endpoints. Without it, `dev` backfills from the
@@ -86,8 +85,8 @@ the recent window. The second backfills from the deployment block:
 
 ```sh
 export NUTHATCH_RPC=https://your-endpoint.example
-nuthatch dev --backfill 300
-nuthatch dev
+nuthatch dev --dir weth-nest --backfill 300
+nuthatch dev --dir weth-nest
 ```
 
 From 5.24.2 both `init` and `dev` read `NUTHATCH_RPC`, so the URL stays out of argv and ordinary
@@ -157,12 +156,13 @@ accounts: ask on the [Discord](https://discord.gg/p9Xc45txWa).
 
 ```sh
 curl -fsSL https://nuthatch-indexer.com/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
 ```
 
 That downloads the prebuilt binary for your platform from the latest release, verifies its SHA-256,
 and installs it to `~/.local/bin` (override with `NUTHATCH_INSTALL_DIR`). **No compiler is
-involved.** A stock macOS shell does not have `~/.local/bin` on its `PATH`, which is why the quickstart
-above exports it; add the same line to `~/.zshrc` (or `~/.bashrc`) to keep it for new terminals. Prebuilt binaries cover macOS on Apple Silicon and Intel and Linux x86_64 and aarch64 (aarch64 from the release after 4.11.0, Intel Mac from the release after 5.16.0) and are attached to every
+involved.** A stock macOS shell does not have `~/.local/bin` on its `PATH`, which is why the block
+exports it; add the same line to `~/.zshrc` (or `~/.bashrc`) to keep it for new terminals. Prebuilt binaries cover macOS on Apple Silicon and Intel and Linux x86_64 and aarch64 (aarch64 from the release after 4.11.0, Intel Mac from the release after 5.16.0) and are attached to every
 release with their checksums, if you would rather fetch one by hand. The Intel Mac binary is the
 default build only and has not yet been run on Intel hardware.
 
@@ -497,7 +497,7 @@ and wait for a first row (it exits non-zero if `dev` died or the port is taken b
 then query:
 
 ```sh
-nuthatch dev --detach --wait-rows --backfill 300
+nuthatch dev --dir weth-nest --detach --wait-rows --backfill 300
 nuthatch sql "SELECT count(*) FROM weth__transfer" --json
 ```
 
