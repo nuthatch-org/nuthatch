@@ -1,0 +1,77 @@
+{
+ "B": 26562766,
+ "addresses": 3916,
+ "delegates_discovered": 3916,
+ "nonzero_at_B": 415,
+ "votes_sum_at_B": 2063,
+ "nuthatch_mismatches": [],
+ "subgraph_mismatches": [],
+ "event_counts_to_B": [
+  {
+   "t": "delegate_changed",
+   "n": 6379
+  },
+  {
+   "t": "delegate_votes_changed",
+   "n": 17819
+  },
+  {
+   "t": "transfer",
+   "n": 11033
+  },
+  {
+   "t": "noun_created",
+   "n": 2089
+  },
+  {
+   "t": "approval",
+   "n": 7042
+  },
+  {
+   "t": "approval_for_all",
+   "n": 1823
+  }
+ ],
+ "nest_ready": {
+  "version": "5.25.3",
+  "ready": true,
+  "stalled": false,
+  "wedged": false,
+  "initial_poll_failed": false,
+  "tip": null,
+  "last_block": 26562848,
+  "has_rows": true,
+  "first_block_indexed": 12985438,
+  "lag_blocks": null,
+  "cursorless": false,
+  "freshness": {
+   "mode": "tip",
+   "poll_interval_secs": 300,
+   "poll_interval_source": "flag"
+  },
+  "sealed_through": 26562784,
+  "seal_lag_blocks": 64,
+  "last_poll_unixtime": 0,
+  "seconds_since_poll": null,
+  "seal_direct_active": false,
+  "seal_direct_origin": 0,
+  "seal_direct_completed": 0,
+  "seal_direct_fetched": 0,
+  "fetch_window_blocks": 0,
+  "seal_direct_target": 0,
+  "seal_direct_concurrency": null,
+  "ipfs_gave_up_documents": 0,
+  "seal_direct_ipfs_window_deadline_secs": 300,
+  "seal_direct_stalled": false,
+  "tip_seal_stalled": false,
+  "seal_faulted": false,
+  "seconds_since_seal_progress": 0,
+  "entities": [],
+  "entities_stalled": false,
+  "views_failed": [],
+  "undecoded": {
+   "total": 0,
+   "top": []
+  }
+ }
+}
