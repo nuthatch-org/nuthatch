@@ -78,7 +78,7 @@ timed here).
 | events to B | 46,185 (17,819 `DelegateVotesChanged`, 6,379 `DelegateChanged`, 11,033 `Transfer`, 2,089 `NounCreated`, 7,042 `Approval`, 1,823 `ApprovalForAll`, the six tables counted) |
 | wall time | 147.3 s |
 | peak RSS | 166,460 kB (`VmHWM`; `/usr/bin/time` is not installed on the host) |
-| disk | 74 MB of segments (8,527 parquet files) plus 2 MB hot store, `du -sm` |
+| disk | 73 MB for the whole nest (`nest_disk_mb 73` in `raw/backfill.out`); 42,011,803 bytes of sealed segments (`nuthatch_sealed_segments_bytes` in `raw/metrics-at-B.prom`) |
 | RPC requests | 1,438: 1,427 `eth_getLogs`, 7 `eth_getBlockByNumber`, 3 `eth_blockNumber`, 1 `eth_chainId` |
 | endpoint failures counted | 84, with 0 retries counted and no WARN or ERROR line in the log; cause not established |
 
@@ -96,7 +96,7 @@ Addresses are the seven from the issue comment, then every other delegate seen i
 | 7 | 564 | 108 | 293 | 301 | 11 |
 | 100 | 7,078 | 138 | 280 | 284 | 10 |
 | 500 | 35,455 | 341 | 644 | 237 * | 14 * |
-| 3,916 (all) | not run | 2,573 | 3,620 | 247 * | 13 * |
+| 3,916 (all) | not run | 2,573 | 3,620 | 247 * | 14 * |
 
 \* Not an address list. A `/sql` statement is capped at 16,384 bytes, so 500 addresses (22,641
 bytes) are refused with `query too long` (`raw/sql-length-limit.json`; 360 fit). These rows are one
@@ -134,7 +134,7 @@ it. The total of 2,063 was not compared with `totalSupply`.
 - You run it: a process, a disk, an RPC that serves old logs, upgrades and monitoring.
 - Freshness: with the 5 minute poll interval used here (the default) answers can be about 25 blocks
   old (from the interval, not measured). A shorter interval costs more requests. The subgraph's
-  `_meta` showed block 26562839 about two minutes after the pin.
+  freshness was not measured.
 - No GraphQL in this setup: SQL over HTTP, the CLI or MCP.
 - The 16 KB statement cap above.
 
