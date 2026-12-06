@@ -3636,7 +3636,9 @@ async fn admit(
     match classify(rule.0, &rule.1, req.headers()) {
         Ok(caller) => {
             req.extensions_mut().insert(caller);
-            next.run(req).await
+            let r = next.run(req).await;
+            eprintln!("INSTR admit next.run returned @{}", ts());
+            r
         }
         Err(why) => failed(StatusCode::FORBIDDEN, why).into_response(),
     }
@@ -3648,7 +3650,11 @@ async fn api(
     Query(q): Query<HashMap<String, String>>,
 ) -> Json<Value> {
     match api_params(q, HashMap::new()) {
-        Ok(q) => serve_api(s, q, &caller).await,
+        Ok(q) => {
+            let r = serve_api(s, q, &caller).await;
+            eprintln!("INSTR api handler done @{}", ts());
+            r
+        }
         Err(refused) => Json(refused),
     }
 }
@@ -3717,6 +3723,7 @@ async fn serve_api(s: Arc<ModeState>, q: HashMap<String, String>, caller: &Calle
     let tokentx = q.get("module").map(String::as_str) == Some("account")
         && q.get("action").map(String::as_str) == Some("tokentx");
     let (state, Json(mut answer)) = (s.clone(), serve_api_rows(s, q, caller).await);
+    eprintln!("INSTR serve_api got rows @{}", ts());
     if !tokentx || answer["status"] != "1" {
         return Json(answer);
     }
@@ -3737,6 +3744,7 @@ async fn serve_api_rows(
     q: HashMap<String, String>,
     caller: &Caller,
 ) -> Json<Value> {
+    eprintln!("INSTR serve_api_rows enter @{}", ts());
     let caller = &caller.on(&s);
     let conflict = |s: &ModeState| s.conflicted();
     if let Some(why) = conflict(&s) {
@@ -3755,7 +3763,10 @@ async fn serve_api_rows(
         ))),
     };
     // A conflict found while this request was answered may concern what it read.
-    match conflict(&s) {
+    eprintln!("INSTR serve_api_rows answered @{}", ts());
+    let cf = conflict(&s);
+    eprintln!("INSTR conflict checked @{}", ts());
+    match cf {
         Some(why) => Json(crate::address_history::incomplete(&why)),
         None => answer,
     }
@@ -3862,19 +3873,28 @@ async fn answer(
     }
     // An answer is served only under the generation it was read in: a reorg taken back between the
     // read and the checks below would otherwise let the replaced rows out.
+    let tz = std::time::Instant::now();
     let mut answer = respond(&s, &q).await;
+    eprintln!("INSTR respond#1 {:?}", tz.elapsed());
     let mut want = None;
     for _ in 0..3 {
-        match wanted(&s, &q, &answer).await {
+        let tw = std::time::Instant::now();
+        let wv = wanted(&s, &q, &answer).await;
+        eprintln!("INSTR wanted {:?} at {:?}", tw.elapsed(), tz.elapsed());
+        match wv {
             Want::Serve => return Json(answer),
             Want::Cover(w) => {
                 // Rows already cover the range: only a reorg could change them, and the lowest
                 // tracked hash at or above its end standing proves nothing under it moved.
                 if w.1 != Need::Produced && answer["status"] == "1" {
-                    match stands(&s, w.3, &answer, deadline).await {
+                    let ts = std::time::Instant::now();
+                    let sv = stands(&s, w.3, &answer, deadline).await;
+                    eprintln!("INSTR stands {:?} -> {:?} at {:?}", ts.elapsed(), sv, tz.elapsed());
+                    match sv {
                         Some(true) => return Json(answer),
                         Some(false) => {
                             answer = respond(&s, &q).await;
+                            eprintln!("INSTR respond#2 at {:?}", tz.elapsed());
                             continue;
                         }
                         None => {}
@@ -4143,6 +4163,8 @@ async fn stands(s: &Arc<ModeState>, to: u64, answer: &Value, deadline: Instant) 
     let generation = blocking(s, |h| h.generation()).await.ok()?;
     Some(generation == read_at)
 }
+
+fn ts() -> u128 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros() % 100_000_000 }
 
 async fn respond(s: &Arc<ModeState>, q: &HashMap<String, String>) -> Value {
     let q = q.clone();
@@ -6564,6 +6586,7 @@ mod tests {
             None => axum::body::Body::empty(),
         };
         let resp = app.oneshot(req.body(body).unwrap()).await.unwrap();
+        eprintln!("INSTR oneshot returned @{}", ts());
         let status = resp.status();
         let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
             .await
@@ -7386,6 +7409,7 @@ mod tests {
                         record: row,
                     }];
                     let g = h.generation().unwrap();
+                    let t0 = std::time::Instant::now();
                     h.apply_reask(
                         150,
                         Some(&record),
@@ -7395,6 +7419,7 @@ mod tests {
                         g,
                     )
                     .unwrap();
+                    eprintln!("INSTR apply_reask {:?}", t0.elapsed());
                 }
                 Box::pin(async move { Ok([7; 32]) })
             })
@@ -7405,7 +7430,12 @@ mod tests {
                 .with_deadline(Duration::from_millis(300))
                 .with_hash_at(racing),
         );
-        let (_, v) = call(router(s), "GET", &path, None).await;
+        let t3 = std::time::Instant::now();
+        eprintln!("INSTR t3 start @{}", ts());
+        let app = router(s);
+        eprintln!("INSTR router() {:?}", t3.elapsed());
+        let (_, v) = call(app, "GET", &path, None).await;
+        eprintln!("INSTR third request {:?} done @{}", t3.elapsed(), ts());
         assert_eq!(v["status"], "1", "{v}");
         assert_eq!(
             asked.load(Ordering::Relaxed),
