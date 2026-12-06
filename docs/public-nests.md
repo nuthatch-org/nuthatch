@@ -89,8 +89,12 @@ admin surface.
 - **`/mcp` offers only the tools whose routes the proxy serves.** The env file sets
   `NUTHATCH_MCP_TOOLS=status,schema,tables,table,sql,explain`, so `tools/list` returns those and a
   `tools/call` for any other (`entity`, `diff`, `at`, `balance`, `top_balances`) is refused as unknown.
-  The prompts that name a withheld tool are withheld too. Unset, a nest offers every query tool; set but
-  empty, none. The authoring tools (`init_nest`, `start_indexing`, ...) stay on stdio. A request carrying a non-loopback `Origin` is refused,
+  The prompts that name a withheld tool are withheld too. **Unset, a nest offers every query tool** (11 on
+  a nest with an entity layer, 9 without); set but empty, none. Every public nest's env must set it: the
+  proxy cannot, because `/mcp` is forwarded to the nest and its tools run in process, so the public tool
+  list is whatever the nest process offers. A nest that is not restarted with the variable keeps listing,
+  and answering, `entity`, `diff`, `at`, `balance` and `top_balances` through `/mcp` while their HTTP routes
+  answer `404` (#3138). The authoring tools (`init_nest`, `start_indexing`, ...) stay on stdio. A request carrying a non-loopback `Origin` is refused,
   so a web page cannot use it; `curl` and MCP clients send none.
 - **A loopback bind checks `Host`** (#3002), so the unit names the public name with `--public-host`.
 - **`/metrics` is a read route** and shows operator-side counters. It is not public here: the proxy refuses it.
@@ -100,6 +104,30 @@ future route would otherwise decide what the internet sees; the allowlist in `ng
 decision in one place. The tool calls `/mcp` makes run in process and are not
 affected by it, which is why the tool list is cut at the nest (`NUTHATCH_MCP_TOOLS`) and not only here;
 `test-proxy.sh` fails if the list names a tool whose route the proxy 404s.
+
+## Measured live state of `/mcp` (2026-12-06)
+
+Read-only, from outside: `POST https://nuthatch-indexer.com/nests/<name>/mcp` with a `tools/list` body, and
+`GET .../ready`. Raw responses are in the job's artifacts. The rollout of 2026-12-02 listed 7 of 13 nests
+at 6 tools and six not rolled (unhealthy, `/ready` 503: beefy-hyperevm, ens-registrar, maverick-v1-bsc,
+mpamm-monad, pharos-eth, poh-registry, [#3138](https://github.com/nuthatch-org/nuthatch/issues/3138)).
+
+| Nest | `/mcp` | Tools | `/ready` |
+|---|---|---|---|
+| sablier-xdc | 200 | 6 | 200 |
+| ponsfamily-v3 | 200 | 6 | 200 |
+| spendshield-aevum | 200 | 6 | 200 |
+| maverick-v1-bsc | 200 | 6 | 200 |
+| mpamm-monad | 200 | 6 | 200 |
+| bounty-nest | 405 | none (no MCP exposed) | 200 |
+| arc-usdc, base-usdc | 404 | not hosted (2026-12-02) | 404 |
+| gmechain-exchange, gooddollar-xdc | 404 | not on the public URL | 404 |
+| beefy-hyperevm, ens-registrar, pharos-eth, poh-registry | 404 | not on the public URL | 404 |
+
+The six listed tools are `status, schema, tables, table, sql, explain`. No nest answered with 11 tools, so
+none still lists the withheld five. Of the six not rolled on 2 December, maverick-v1-bsc and mpamm-monad
+now answer `/ready` 200 with 6 tools; the other four return 404. The 404s are Vercel's own page, so the nest may
+still run behind the host with no path to it: those were not measured.
 
 ## Arc testnet: what was verified
 
@@ -209,7 +237,7 @@ sudo install -m 0640 -o root -g nests-public deploy/public-nests/arc-testnet.env
      /etc/nuthatch-public/arc-testnet.env
 sudo sed -i "s/^PUBLIC_HOST=.*/PUBLIC_HOST=$PUBLIC_HOST/" /etc/nuthatch-public/arc-testnet.env
 sudoedit /etc/nuthatch-public/arc-testnet.env       # RPC URLs, if you are using a keyed one
-sudo grep -n '^PUBLIC_HOST\|^ARC_RPC' /etc/nuthatch-public/arc-testnet.env   # read it back; "example.org" must be gone
+sudo grep -n '^PUBLIC_HOST\|^ARC_RPC\|^NUTHATCH_MCP_TOOLS' /etc/nuthatch-public/arc-testnet.env   # read it back; "example.org" must be gone, and the tool list must be set
 ```
 
 **5. Install the proxy config and both units.**
