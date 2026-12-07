@@ -106,12 +106,14 @@ decision in one place. The tool calls `/mcp` makes run in process and are not
 affected by it, which is why the tool list is cut at the nest (`NUTHATCH_MCP_TOOLS`) and not only here;
 `test-proxy.sh` fails if the list names a tool whose route the proxy 404s.
 
-## Measured live state of `/mcp` (2026-12-06)
+## Measured live state of `/mcp` (2026-12-07)
 
-Read-only, from outside: `POST https://nuthatch-indexer.com/nests/<name>/mcp` with a `tools/list` body, and
-`GET .../ready`. The rollout of 2026-12-02 listed 7 of 13 nests
-at 6 tools and six not rolled (unhealthy, `/ready` 503: beefy-hyperevm, ens-registrar, maverick-v1-bsc,
-mpamm-monad, pharos-eth, poh-registry, [#3138](https://github.com/nuthatch-org/nuthatch/issues/3138)).
+Read-only, from outside, measured 2026-12-07 00:10 UTC: `POST https://nuthatch-indexer.com/nests/<name>/mcp`
+with a `tools/list` body, and `GET .../ready`. The rollout of 2026-12-02 rolled 13 nests
+([#3138](https://github.com/nuthatch-org/nuthatch/issues/3138)). Seven listed 6 tools afterwards: base-usdc,
+arc-usdc, gmechain-exchange, gooddollar-xdc, ponsfamily-v3, sablier-xdc, spendshield-aevum. Six were not
+rolled, being unhealthy beforehand: beefy-hyperevm, ens-registrar, maverick-v1-bsc, mpamm-monad, pharos-eth,
+poh-registry. bounty-nest is a 14th row, probed separately, not one of the 13.
 
 | Nest | `/mcp` | Tools | `/ready` |
 |---|---|---|---|
@@ -121,14 +123,20 @@ mpamm-monad, pharos-eth, poh-registry, [#3138](https://github.com/nuthatch-org/n
 | maverick-v1-bsc | 200 | 6 | 200 |
 | mpamm-monad | 200 | 6 | 200 |
 | bounty-nest | 405 | none (no MCP exposed) | 200 |
-| arc-usdc, base-usdc | 404 | not hosted (2026-12-02) | 404 |
-| gmechain-exchange, gooddollar-xdc | 404 | not on the public URL | 404 |
-| beefy-hyperevm, ens-registrar, pharos-eth, poh-registry | 404 | not on the public URL | 404 |
+| arc-usdc, base-usdc | 404 | rolled 2026-12-02, now 404 | 404 |
+| gmechain-exchange, gooddollar-xdc | 404 | rolled 2026-12-02, now 404 | 404 |
+| beefy-hyperevm, ens-registrar, pharos-eth, poh-registry | 404 | not rolled; not on the public URL | 404 |
+
+Four of the seven rolled nests (arc-usdc, base-usdc, gmechain-exchange, gooddollar-xdc) now return 404.
+Of the six not rolled, maverick-v1-bsc and mpamm-monad, unhealthy on 2 December, now answer 200 with 6 tools;
+the other four return 404.
 
 The six listed tools are `status, schema, tables, table, sql, explain`. No nest answered with 11 tools, so
-none still lists the withheld five. Of the six not rolled on 2 December, maverick-v1-bsc and mpamm-monad
-now answer `/ready` 200 with 6 tools; the other four return 404. The 404s are Vercel's own page, so the nest may
-still run behind the host with no path to it: those were not measured.
+none still lists the withheld five. The 404s are Vercel's own page, so the nest may still run behind the host
+with no path to it: those were not measured.
+
+Reproduce: `curl -s -o /dev/null -w '%{http_code}\n' -X POST https://nuthatch-indexer.com/nests/sablier-xdc/mcp -H 'content-type: application/json' -H 'accept: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'`
+(drop `-o /dev/null -w ...` to see the tool names; swap `/mcp` for `/ready` and `-X POST`/`-d` for a plain GET to read readiness).
 
 ## Arc testnet: what was verified
 
