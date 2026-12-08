@@ -47,6 +47,6 @@ followed the tip. Rows at block 133,218,437:
 Cross-check: `usdg__transfer` over blocks 133192864..133193351 holds 1,579 rows; a direct
 `eth_getLogs` over that range returns 1,579 Transfer logs.
 
-Only the ABI's `Transfer` and `Approval` events are indexed. The stock tokens and USDG also emit
-other topics (for example `0x37e7f0db...` beside every stock Transfer, and `0x8c5be1e5...`, which is
-`Approval`-shaped on WETH); those are not in `abis/erc20.json`.
+Only the ABI's `Transfer` and `Approval` events are indexed. Every stock-token Transfer is paired
+with a second event, topic0 `0x37e7f0db...` (about 1,000 per 4,096 blocks on NVDA and SPY), which
+`abis/erc20.json` does not cover; its meaning was not checked.
