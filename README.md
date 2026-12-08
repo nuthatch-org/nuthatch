@@ -165,7 +165,8 @@ and installs it to `~/.local/bin` (override with `NUTHATCH_INSTALL_DIR`). **No c
 involved.** A stock macOS shell does not have `~/.local/bin` on its `PATH`, which is why the block
 exports it; add the same line to `~/.zshrc` (or `~/.bashrc`) to keep it for new terminals. Prebuilt binaries cover macOS on Apple Silicon and Intel and Linux x86_64 and aarch64 (aarch64 from the release after 4.11.0, Intel Mac from the release after 5.16.0) and are attached to every
 release with their checksums, if you would rather fetch one by hand. The Intel Mac binary is the
-default build only and has not yet been run on Intel hardware.
+default build only. It is cross-compiled on Apple Silicon, and the weekly live smoke runs it on an
+Intel CI runner.
 
 **The Linux binary is dynamically linked and needs one thing**, measured off the published
 artifact with `objdump -T` rather than inferred:

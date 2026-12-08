@@ -31,7 +31,8 @@ Prebuilt binaries are published for five targets, attached to every release with
 | anything else | - | **no** - build from source |
 
 The Intel Mac binary is cross-compiled on an Apple Silicon runner and needs macOS 10.12 or newer.
-No CI job runs it, and it has not yet been run on Intel hardware.
+The weekly live smoke (`live-smoke.yml`) runs the published binary on an Intel CI runner
+(`macos-15-intel`), from `init` to a first row on mainnet.
 
 On a platform without a prebuilt binary the installer stops and prints the source-build command
 below rather than installing something that will not run.
@@ -120,8 +121,8 @@ in a temporary directory of its own. Without `+1.95.0`, a 1.97 default toolchain
 dependency build with `error: could not compile dbsp` and installs nothing
 ([#534](https://github.com/nuthatch-org/nuthatch/issues/534)).
 
-The Intel Mac build is not in CI and has not been verified on Intel hardware. If it fails, an issue
-with the error is welcome.
+The Intel Mac source build is not in CI; only the published binary is run, weekly, by the live smoke.
+If a build fails, an issue with the error is welcome.
 
 ## Container images
 
