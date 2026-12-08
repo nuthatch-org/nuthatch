@@ -2732,7 +2732,7 @@ impl<T: Transport> RpcClient<T> {
         }
         filter.insert("fromBlock".into(), json!(format!("0x{from:x}")));
         filter.insert("toBlock".into(), json!(format!("0x{to:x}")));
-        let (result, _) = self
+        let (result, answered_by) = self
             .call_holding_capped(
                 "eth_getLogs",
                 json!([Value::Object(filter)]),
@@ -2765,14 +2765,38 @@ impl<T: Transport> RpcClient<T> {
             .filter(|l| l.get("removed").and_then(Value::as_bool) != Some(true))
             .map(Log::from_rpc)
             .collect::<Result<_>>()?;
-        // A log past the range or the filter would be stored again by the window that does ask for
-        // it, and its deltas folded twice (#2695).
+        // A log outside `[from, to]` means this provider answered some other range. Dropping the
+        // stray and taking the rest would read as "no logs in the range" and move the cursor past
+        // blocks nobody validated (a provider answered `[m, m]` with block m-1's logs). Refuse the
+        // answer instead: the endpoint cools down, the next one is asked, and the caller backs off.
+        if let Some(l) = logs
+            .iter()
+            .find(|l| !(from..=to).contains(&l.block_number))
+        {
+            let who = redact_url(&self.urls[answered_by]);
+            let err = anyhow::Error::new(ClassifiedError {
+                class: FailureClass::Transient,
+                detail: format!(
+                    "provider {who} answered eth_getLogs for {from}..={to} with a log from block {} \
+                     (outside the range); refusing the answer",
+                    l.block_number
+                ),
+            });
+            static SEEN: AtomicU64 = AtomicU64::new(0);
+            let n = SEEN.fetch_add(1, Ordering::Relaxed) + 1;
+            if n == 1 || n.is_multiple_of(crate::window::REPEAT_WARN_EVERY) {
+                tracing::warn!("{err:#} ({n} answer(s) so far); retrying");
+            }
+            self.mark_unhealthy(answered_by);
+            return Err(err);
+        }
+        // A log the filter does not match would be stored again by the window that does ask for it,
+        // and its deltas folded twice (#2695). That one is dropped: it is not a range lie.
         let filter = crate::source::LogFilter::new(addresses, topic0s)
             .map(|f| f.with_topics(topics.clone()));
-        let asked = |l: &Log| {
-            (from..=to).contains(&l.block_number) && filter.as_ref().is_none_or(|f| f.matches(l))
-        };
-        let (kept, strays): (Vec<Log>, Vec<Log>) = logs.into_iter().partition(asked);
+        let (kept, strays): (Vec<Log>, Vec<Log>) = logs
+            .into_iter()
+            .partition(|l| filter.as_ref().is_none_or(|f| f.matches(l)));
         if let Some(l) = strays.first() {
             static SEEN: AtomicU64 = AtomicU64::new(0);
             let n = SEEN.fetch_add(1, Ordering::Relaxed) + 1;
