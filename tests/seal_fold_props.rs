@@ -118,10 +118,8 @@ proptest! {
     }
 
     /// The same, over rows that share a `(block_number, log_index)` but not their columns. The tie
-    /// is broken on `Value::to_string`, which orders keys as the row was built when fresh and
-    /// alphabetically once a segment has read it back, so a fold can order the pair the other way.
+    /// is broken independently of key order (#3268, fixed by #3282).
     #[test]
-    #[ignore = "#3268"]
     fn a_fold_over_rows_sharing_a_key_has_the_bytes_of_a_single_seal(
         (rows, k, _) in rows(true)
     ) {
