@@ -195,10 +195,12 @@ gh attestation verify nuthatch-x86_64-unknown-linux-gnu.tar.gz --repo nuthatch-o
 ```
 
 **From source**, which is the only route on a platform we do not publish a binary for. Unlike the
-installer above, this one **does** need a C toolchain: the allocator (`tikv-jemalloc-sys`) is built from
-C source with `make`, and without it the build stops with `failed to execute command: No such file or
-directory`. On Debian or Ubuntu run `sudo apt install build-essential`, on Fedora or RHEL
-`sudo dnf groupinstall "Development Tools"`, on macOS `xcode-select --install`.
+installer above, this one needs a C compiler on every platform (several dependencies compile C, such as
+`ring` and `zstd-sys`), and on Linux with glibc it also needs `make`, because the allocator
+(`tikv-jemalloc-sys`, used only there) builds jemalloc with it. Without `make` that build stops with
+`failed to execute command: No such file or directory`. On Debian or Ubuntu run
+`sudo apt install build-essential`, on Fedora or RHEL `sudo dnf groupinstall "Development Tools"`. On
+macOS `xcode-select --install` supplies the compiler (not verified on macOS).
 
 ```sh
 rustup toolchain install 1.95.0

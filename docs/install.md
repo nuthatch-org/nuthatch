@@ -109,13 +109,19 @@ installed or fetched. To produce one for a build of your own, run
 This is the only route on a platform without a prebuilt binary, and for the `scaled`, `graph` and
 `flight` variants on an Intel Mac.
 
-**A C toolchain is required**, which the prebuilt route does not need. The allocator crate
-`tikv-jemalloc-sys` compiles jemalloc from C source with `make` and a C compiler. A minimal system
-(a slim container, a fresh cloud image) has neither, and the build stops after about two minutes with
-a panic in that crate's `build.rs`, `failed to execute command: No such file or directory`, which
-names neither tool. Install them first: `sudo apt install build-essential` on Debian and Ubuntu,
-`sudo dnf groupinstall "Development Tools"` on Fedora and RHEL, `xcode-select --install` on macOS.
-Reproduced on Debian 13 with `cc` present and `make` absent (5.25.3, 2026-12-04).
+**A C compiler is required** on every platform, which the prebuilt route does not need: several
+dependencies (`ring`, `zstd-sys`, `blst`) compile C through the `cc` crate. **On Linux with glibc,
+`make` is required too**: only there is the allocator crate `tikv-jemalloc-sys` used (see the
+`cfg(all(target_os = "linux", not(target_env = "musl")))` block in `Cargo.toml`), and it builds jemalloc
+from C source with `make`. A minimal system (a slim container, a fresh cloud image) may have neither;
+without `make` the build stops with a panic in that crate's `build.rs`, `failed to execute command: No
+such file or directory`, which names neither tool. Install them first: `sudo apt install
+build-essential` on Debian and Ubuntu, `sudo dnf groupinstall "Development Tools"` on Fedora and RHEL.
+On macOS the allocator crate is not built, so `make` is not needed for it; `xcode-select --install`
+supplies the C compiler. That macOS part is read from `Cargo.toml`/`Cargo.lock` and **not verified on
+macOS**.
+Reproduced on Debian 13 with `cc` present and `make` absent: jemalloc's configure step passes and
+`make` then fails to spawn (a scratch crate depending on `tikv-jemalloc-sys` 0.6, 2026-12-08).
 
 ```sh
 rustup toolchain install 1.95.0
