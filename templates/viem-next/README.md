@@ -22,10 +22,9 @@ Open http://localhost:3000. `NUTHATCH_URL` defaults to `http://127.0.0.1:8288`; 
 (or `.env.local`) if the nest is elsewhere. When using `.env.local` for the RPC, also export that
 value for `npm run index`: the indexing script intentionally inherits the shell environment.
 
-`npm run index` runs `npx -y nuthatch-indexer dev --dir nest --backfill 300 --detach`, then polls
-`/sql` until a USDC Transfer row is available. **The nuthatch version in this repository has no
-`--wait-rows` flag**; `--detach` itself waits only for the first chain poll, so the script implements
-the row wait with the documented HTTP API. The initial backfill can take time on a rate-limited RPC.
+`npm run index` runs `npx -y nuthatch-indexer dev --dir nest --detach --wait-rows --backfill 300`, then
+polls `/sql` until a USDC Transfer row is available, because `--wait-rows` returns on the first row of
+any table. The initial backfill can take time on a rate-limited RPC.
 Stop the detached nest with `npm run stop:index` from this directory.
 
 To start the web app without restarting the nest, run `npm run dev` in another terminal. In
