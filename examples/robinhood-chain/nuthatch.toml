@@ -1,0 +1,42 @@
+[nest]
+name = "robinhood-chain"
+chain = "robinhood"
+chain_id = 4663
+rpc_urls = []
+schema_version = 1
+block_timestamps = true
+
+# The five busiest ERC-20s on Robinhood Chain by swap count in HoodScan's public trade feed
+# (2026-12-08). `start_block` pins the window to ~120,000 blocks at ~9 blocks/s (about 3.5 hours)
+# so a backfill finishes in minutes; lower it for more history. Alchemy caps eth_getLogs at 5,000
+# blocks, so the registry's per-chain window applies.
+
+[[contracts]]
+alias = "usdg"
+address = "0x5fc5360d0400a0fd4f2af552add042d716f1d168"
+start_block = 133100000
+abi = "abis/erc20.json"
+
+[[contracts]]
+alias = "weth"
+address = "0x0bd7d308f8e1639fab988df18a8011f41eacad73"
+start_block = 133100000
+abi = "abis/erc20.json"
+
+[[contracts]]
+alias = "spy"
+address = "0x117cc2133c37b721f49de2a7a74833232b3b4c0c"
+start_block = 133100000
+abi = "abis/erc20.json"
+
+[[contracts]]
+alias = "nvda"
+address = "0xd0601ce157db5bdc3162bbac2a2c8af5320d9eec"
+start_block = 133100000
+abi = "abis/erc20.json"
+
+[[contracts]]
+alias = "amd"
+address = "0x86923f96303d656e4aa86d9d42d1e57ad2023fdc"
+start_block = 133100000
+abi = "abis/erc20.json"
