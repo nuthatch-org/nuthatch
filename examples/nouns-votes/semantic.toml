@@ -1,0 +1,155 @@
+# semantic.toml - what this nest's data *means* (RFC-0016). Read by the MCP `schema`
+# tool, the admin UI, and the scaffolded skill. Edit descriptions freely; the
+# `[table.*.footguns]` are DERIVED from the ABI and regenerated - leave them be.
+
+schema_version = 1
+
+[nest]
+description = "The `nouns-votes` nest on mainnet. (seeded from the ABI - edit semantic.toml to improve this)"
+
+[table.nouns_token__approval]
+description = "`Approval(address,address,uint256)` events emitted by the `nouns_token` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per Approval(address,address,uint256) event"
+
+[table.nouns_token__approval.columns]
+approved = "The `approved` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+owner = "The `owner` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+tokenId = "The `tokenId` uint256 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+
+[table.nouns_token__approval.footguns]
+big_ints = ["tokenId"]
+overflows_dec = ["tokenId"]
+
+[table.nouns_token__approval_for_all]
+description = "`ApprovalForAll(address,address,bool)` events emitted by the `nouns_token` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per ApprovalForAll(address,address,bool) event"
+
+[table.nouns_token__approval_for_all.columns]
+approved = "The `approved` bool parameter - stored as exact text `'true'`/`'false'`, not a SQL boolean. `approved = true` and `AND`/`NOT` implicitly cast and work; `COALESCE`, `CASE`, `bool_and`/`bool_or` and `UNION` do not. Write `approved = 'true'` or `CAST(approved AS BOOLEAN)`. (seeded from the ABI - edit semantic.toml to improve this)"
+operator = "The `operator` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+owner = "The `owner` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+
+[table.nouns_token__approval_for_all.footguns]
+bools = ["approved"]
+
+[table.nouns_token__delegate_changed]
+description = "`DelegateChanged(address,address,address)` events emitted by the `nouns_token` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per DelegateChanged(address,address,address) event"
+
+[table.nouns_token__delegate_changed.columns]
+delegator = "The `delegator` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+fromDelegate = "The `fromDelegate` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+toDelegate = "The `toDelegate` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+
+[table.nouns_token__delegate_votes_changed]
+description = "`DelegateVotesChanged(address,uint256,uint256)` events emitted by the `nouns_token` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per DelegateVotesChanged(address,uint256,uint256) event"
+
+[table.nouns_token__delegate_votes_changed.columns]
+delegate = "The `delegate` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+newBalance = "The `newBalance` uint256 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+previousBalance = "The `previousBalance` uint256 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+
+[table.nouns_token__delegate_votes_changed.footguns]
+big_ints = [
+    "previousBalance",
+    "newBalance",
+]
+overflows_dec = [
+    "previousBalance",
+    "newBalance",
+]
+
+[table.nouns_token__descriptor_locked]
+description = "`DescriptorLocked()` events emitted by the `nouns_token` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per DescriptorLocked() event"
+
+[table.nouns_token__descriptor_updated]
+description = "`DescriptorUpdated(address)` events emitted by the `nouns_token` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per DescriptorUpdated(address) event"
+
+[table.nouns_token__descriptor_updated.columns]
+descriptor = "The `descriptor` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+
+[table.nouns_token__minter_locked]
+description = "`MinterLocked()` events emitted by the `nouns_token` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per MinterLocked() event"
+
+[table.nouns_token__minter_updated]
+description = "`MinterUpdated(address)` events emitted by the `nouns_token` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per MinterUpdated(address) event"
+
+[table.nouns_token__minter_updated.columns]
+minter = "The `minter` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+
+[table.nouns_token__noun_burned]
+description = "`NounBurned(uint256)` events emitted by the `nouns_token` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per NounBurned(uint256) event"
+
+[table.nouns_token__noun_burned.columns]
+tokenId = "The `tokenId` uint256 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+
+[table.nouns_token__noun_burned.footguns]
+big_ints = ["tokenId"]
+overflows_dec = ["tokenId"]
+
+[table.nouns_token__noun_created]
+description = "`NounCreated(uint256,(uint48,uint48,uint48,uint48,uint48))` events emitted by the `nouns_token` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per NounCreated(uint256,(uint48,uint48,uint48,uint48,uint48)) event"
+
+[table.nouns_token__noun_created.columns]
+seed = "The `seed` tuple parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+tokenId = "The `tokenId` uint256 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+
+[table.nouns_token__noun_created.footguns]
+big_ints = ["tokenId"]
+overflows_dec = ["tokenId"]
+
+[table.nouns_token__nounders_d_a_o_updated]
+description = "`NoundersDAOUpdated(address)` events emitted by the `nouns_token` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per NoundersDAOUpdated(address) event"
+
+[table.nouns_token__nounders_d_a_o_updated.columns]
+noundersDAO = "The `noundersDAO` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+
+[table.nouns_token__ownership_transferred]
+description = "`OwnershipTransferred(address,address)` events emitted by the `nouns_token` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per OwnershipTransferred(address,address) event"
+
+[table.nouns_token__ownership_transferred.columns]
+newOwner = "The `newOwner` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+previousOwner = "The `previousOwner` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+
+[table.nouns_token__seeder_locked]
+description = "`SeederLocked()` events emitted by the `nouns_token` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per SeederLocked() event"
+
+[table.nouns_token__seeder_updated]
+description = "`SeederUpdated(address)` events emitted by the `nouns_token` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per SeederUpdated(address) event"
+
+[table.nouns_token__seeder_updated.columns]
+seeder = "The `seeder` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+
+[table.nouns_token__transfer]
+description = "`Transfer(address,address,uint256)` events emitted by the `nouns_token` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per Transfer(address,address,uint256) event"
+
+[table.nouns_token__transfer.columns]
+from = "The `from` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+to = "The `to` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+tokenId = "The `tokenId` uint256 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+
+[table.nouns_token__transfer.footguns]
+reserved_words = [
+    "from",
+    "to",
+]
+big_ints = ["tokenId"]
+overflows_dec = ["tokenId"]
+
+[view]
+
+# Authored views (views/*.sql) are described here so the MCP/`/schema` can render them:
+# [view.your_view_name]
+# description = "What this derivation computes."
