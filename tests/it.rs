@@ -154,6 +154,8 @@ mod engine_batch_boundary;
 mod entity_provenance_is_atomic;
 #[path = "eval_harness.rs"]
 mod eval_harness;
+#[path = "example_gallery.rs"]
+mod example_gallery;
 #[cfg(feature = "folds")]
 #[path = "fold_cli_stdout.rs"]
 mod fold_cli_stdout;
