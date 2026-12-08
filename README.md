@@ -17,6 +17,8 @@
 | Code or config typed | none | about 110 lines | 5 lines | 2 lines |
 | Time to first query | 1.0 s | 2.9 s | 26 s | 189 s |
 
+**Just want to run it?** [Install to first query](#quickstart-install-to-first-query) is five commands.
+
 **Your own contract:** [its event history as SQL, and over MCP to your agent, in 10 minutes](docs/quickstart-your-contract.md), with the RPC choice in plain words.
 **No install?** `npx -y nuthatch-indexer` downloads the release for your platform and runs it.
 **Headless:** `nuthatch dev --detach --wait-rows --backfill 300` returns once the first row is
@@ -40,6 +42,10 @@ How it runs: [docs/public-nests.md](docs/public-nests.md).
 
 **Also:** self-hosted Etherscan-compatible history for the chains that lost their free tier.
 Base and BNB Chain, plus Gnosis, on your own RPC (Base and BNB Chain need an archive node with tracing): [examples/paywalled-chains](examples/paywalled-chains/).
+
+## Quickstart: install to first query
+
+Five commands on a clean account took 7 seconds end to end (measured 8 December 2026, nuthatch 5.25.4, Linux x86_64, bundled public RPCs: install 3.8 s, `init` 2.4 s, `dev --detach --wait-rows` 0.8 s). Network speed and busy public endpoints will change that, but not by minutes.
 
 ```sh
 curl -fsSL https://nuthatch-indexer.com/install.sh | sh
