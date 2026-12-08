@@ -1,0 +1,19 @@
+2026-12-05T08:39:08.294897Z  INFO seal-direct backfill runs 4-way, on one RPC endpoint as on several: a single endpoint is no longer capped to one window at a time
+2026-12-05T08:39:08.296476Z  INFO admin token in nest/.admin-token
+2026-12-05T08:39:08.309281Z  INFO indexing nest 'nest' on mainnet: 1 contract(s), 15 table(s), 0 anonymous skipped, finality Depth(64), window 20, registry b85d56d4ceaf…
+2026-12-05T08:39:08.323036Z  INFO API live on http://127.0.0.1:8471  (try GET /  and  /metrics)
+2026-12-05T08:39:08.404850Z  INFO seal-direct backfill: 12985438..=26562766 (tip 26562830, 4-way)…
+2026-12-05T08:39:25.377110Z  INFO sealing history 12.9% - block 14733583 of 26562766, 3360 events, 197 ev/s
+2026-12-05T08:39:43.750215Z  INFO sealing history 14.4% - block 14938484 of 26562766, 3975 events, 112 ev/s
+2026-12-05T08:40:00.400465Z  INFO sealing history 16.0% - block 15153650 of 26562766, 4826 events, 92 ev/s
+2026-12-05T08:40:15.407509Z  INFO sealing history 29.9% - block 17049349 of 26562766, 11221 events, 167 ev/s
+2026-12-05T08:40:30.438475Z  INFO sealing history 45.1% - block 19109521 of 26562766, 20321 events, 247 ev/s
+2026-12-05T08:40:45.440218Z  INFO sealing history 60.9% - block 21252256 of 26562766, 27509 events, 283 ev/s
+2026-12-05T08:41:00.473422Z  INFO sealing history 74.1% - block 23046865 of 26562766, 33834 events, 301 ev/s
+2026-12-05T08:41:15.496806Z  INFO sealing history 87.6% - block 24882906 of 26562766, 41683 events, 327 ev/s
+2026-12-05T08:41:31.892634Z  INFO sealing history 100.0% - block 26562766 of 26562766, 46217 events, 322 ev/s
+2026-12-05T08:41:31.924789Z  INFO ✓ sealing history done - 46217 events over blocks 12985438..=26562766 in 2m24s, 322 ev/s
+2026-12-05T08:41:32.232412Z  INFO rebuilt balance view: 496 holders (496 cold-seeded net(s) + 0 hot transfer(s) replayed)
+2026-12-05T08:41:32.378971Z  INFO following, behind tip block=26562766 tip=26562842 blocks_behind=76
+2026-12-05T08:41:33.012511Z  INFO ✓ caught up to tip at block 26562842 - 0 events in 1s, 0 ev/s; now following
+2026-12-05T08:42:39.074004Z  INFO shutdown signal received; API stopped

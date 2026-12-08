@@ -1,0 +1,339 @@
+# HELP nuthatch_tip_height Latest block height seen from the source (solo runtime only; use nuthatch_nest_tip_height in a multi-nest runtime).
+# TYPE nuthatch_tip_height gauge
+nuthatch_tip_height 26562842
+# HELP nuthatch_last_block Highest block the indexer has committed (solo runtime only; use nuthatch_nest_last_block in a multi-nest runtime).
+# TYPE nuthatch_last_block gauge
+nuthatch_last_block 26562842
+# HELP nuthatch_tip_lag_blocks Blocks the indexer is behind the source tip (solo runtime only; use nuthatch_nest_tip_lag_blocks in a multi-nest runtime).
+# TYPE nuthatch_tip_lag_blocks gauge
+nuthatch_tip_lag_blocks 0
+# HELP nuthatch_sealed_through Highest block sealed to the immutable cold layer (solo runtime only).
+# TYPE nuthatch_sealed_through gauge
+nuthatch_sealed_through 26562778
+# HELP nuthatch_rss_bytes Resident set size of this process, in bytes.
+# TYPE nuthatch_rss_bytes gauge
+nuthatch_rss_bytes 150724608
+# HELP nuthatch_analytics_pool_reserved_bytes Bytes the statements in flight hold against the analytics engines' memory pools, each nest's shared pool counted once.
+# TYPE nuthatch_analytics_pool_reserved_bytes gauge
+nuthatch_analytics_pool_reserved_bytes 0
+# HELP nuthatch_analytics_pool_peak_bytes The most any one analytics engine's statements have held since start.
+# TYPE nuthatch_analytics_pool_peak_bytes gauge
+nuthatch_analytics_pool_peak_bytes 4904036
+# HELP nuthatch_analytics_engines Live analytics engines. A nest's engines share one pool, bounded by NUTHATCH_BURRMILL_MEMORY_LIMIT.
+# TYPE nuthatch_analytics_engines gauge
+nuthatch_analytics_engines 1
+# HELP nuthatch_jemalloc_allocated_bytes Bytes the program holds allocated through jemalloc (stats.allocated).
+# TYPE nuthatch_jemalloc_allocated_bytes gauge
+nuthatch_jemalloc_allocated_bytes 60237360
+# HELP nuthatch_jemalloc_active_bytes Bytes in pages jemalloc has handed out to allocations (stats.active).
+# TYPE nuthatch_jemalloc_active_bytes gauge
+nuthatch_jemalloc_active_bytes 64540672
+# HELP nuthatch_jemalloc_resident_bytes Bytes in pages jemalloc has resident, its metadata included (stats.resident).
+# TYPE nuthatch_jemalloc_resident_bytes gauge
+nuthatch_jemalloc_resident_bytes 74772480
+# HELP nuthatch_jemalloc_retained_bytes Bytes jemalloc keeps mapped but has returned to the OS, so not in RSS (stats.retained).
+# TYPE nuthatch_jemalloc_retained_bytes gauge
+nuthatch_jemalloc_retained_bytes 171880448
+# HELP nuthatch_last_poll_unixtime Unix time of the last successful source poll (0 = never; solo runtime only).
+# TYPE nuthatch_last_poll_unixtime gauge
+nuthatch_last_poll_unixtime 1796460092
+# HELP nuthatch_alert_outbox_depth Pending alert-webhook deliveries in the durable outbox.
+# TYPE nuthatch_alert_outbox_depth gauge
+nuthatch_alert_outbox_depth 0
+# HELP nuthatch_rows_decoded_total Rows decoded since start.
+# TYPE nuthatch_rows_decoded_total counter
+nuthatch_rows_decoded_total 0
+# HELP nuthatch_logs_undecoded_total Logs a declared event claimed that did not decode against its ABI, since start.
+# TYPE nuthatch_logs_undecoded_total counter
+nuthatch_logs_undecoded_total 0
+# HELP nuthatch_rows_sealed_total Rows sealed to Parquet since start.
+# TYPE nuthatch_rows_sealed_total counter
+nuthatch_rows_sealed_total 46217
+# HELP nuthatch_reorgs_total Reorgs detected and rolled back since start.
+# TYPE nuthatch_reorgs_total counter
+nuthatch_reorgs_total 0
+# HELP nuthatch_checkpoints_missed_total Windows refused because the source gave no hash for the boundary block, since start.
+# TYPE nuthatch_checkpoints_missed_total counter
+nuthatch_checkpoints_missed_total 0
+# HELP nuthatch_ipfs_unreadable_total Rows an [[ipfs]] declaration read that named no usable CID, since start.
+# TYPE nuthatch_ipfs_unreadable_total counter
+nuthatch_ipfs_unreadable_total 0
+# HELP nuthatch_ipfs_resolved_total Documents an [[ipfs]] declaration named that were fetched and stored, since start.
+# TYPE nuthatch_ipfs_resolved_total counter
+nuthatch_ipfs_resolved_total 0
+# HELP nuthatch_ipfs_given_up_total Documents given up on after every retry failed, since start. Their ranges seal without them.
+# TYPE nuthatch_ipfs_given_up_total counter
+nuthatch_ipfs_given_up_total 0
+# HELP nuthatch_ipfs_unverified_total IPFS documents fetched that could not be proven against their CID, since start.
+# TYPE nuthatch_ipfs_unverified_total counter
+nuthatch_ipfs_unverified_total 0
+# HELP nuthatch_ipfs_oversize_total IPFS documents refused for exceeding the byte, block or depth cap, since start.
+# TYPE nuthatch_ipfs_oversize_total counter
+nuthatch_ipfs_oversize_total 0
+# HELP nuthatch_ipfs_rows_refused_total Proven IPFS documents whose content did not fit their declared typed rows, since start.
+# TYPE nuthatch_ipfs_rows_refused_total counter
+nuthatch_ipfs_rows_refused_total 0
+# HELP nuthatch_ipfs_retries_total Failed IPFS document fetches that were tried again, since start.
+# TYPE nuthatch_ipfs_retries_total counter
+nuthatch_ipfs_retries_total 0
+# HELP nuthatch_http_requests_total HTTP API requests served since start.
+# TYPE nuthatch_http_requests_total counter
+nuthatch_http_requests_total 68
+# HELP nuthatch_sql_queries_total Analytical /sql queries accepted since start.
+# TYPE nuthatch_sql_queries_total counter
+nuthatch_sql_queries_total 1
+# HELP nuthatch_sql_rejections_total Analytical /sql requests refused since start; the unlabelled series is the aggregate and reason is a fixed refusal classification.
+# TYPE nuthatch_sql_rejections_total counter
+nuthatch_sql_rejections_total 0
+nuthatch_sql_rejections_total{reason="busy"} 0
+nuthatch_sql_rejections_total{reason="too_large"} 0
+nuthatch_sql_rejections_total{reason="invalid"} 0
+nuthatch_sql_rejections_total{reason="bounded"} 0
+nuthatch_sql_rejections_total{reason="admission"} 0
+nuthatch_sql_rejections_total{reason="timeout"} 0
+nuthatch_sql_rejections_total{reason="out_of_memory"} 0
+nuthatch_sql_rejections_total{reason="tenant_share"} 0
+nuthatch_sql_rejections_total{reason="internal"} 0
+# HELP nuthatch_sql_admission_wait_seconds How long a /sql request waited for its gate's permit, admitted or refused, by tenant label (RFC-0076). At most 256 tenants; the rest are tenant="other".
+# TYPE nuthatch_sql_admission_wait_seconds histogram
+# HELP nuthatch_named_scan_bytes Source-byte bound declared queries were answered under (RFC-0048).
+# TYPE nuthatch_named_scan_bytes histogram
+nuthatch_named_scan_bytes_bucket{le="4096"} 0
+nuthatch_named_scan_bytes_bucket{le="65536"} 0
+nuthatch_named_scan_bytes_bucket{le="1048576"} 0
+nuthatch_named_scan_bytes_bucket{le="16777216"} 0
+nuthatch_named_scan_bytes_bucket{le="268435456"} 0
+nuthatch_named_scan_bytes_bucket{le="536870912"} 0
+nuthatch_named_scan_bytes_bucket{le="+Inf"} 0
+nuthatch_named_scan_bytes_sum 0
+nuthatch_named_scan_bytes_count 0
+# HELP nuthatch_named_scan_refusals_total Declared queries refused by scan admission: over the byte cap, unboundable, or a stale quote.
+# TYPE nuthatch_named_scan_refusals_total counter
+nuthatch_named_scan_refusals_total 0
+# HELP nuthatch_sql_memo_hits_total Analytical /sql queries answered from the deterministic memo (#1186).
+# TYPE nuthatch_sql_memo_hits_total counter
+nuthatch_sql_memo_hits_total 0
+# HELP nuthatch_sql_memo_misses_total Analytical /sql queries that computed because no remembered answer matched their inputs.
+# TYPE nuthatch_sql_memo_misses_total counter
+nuthatch_sql_memo_misses_total 1
+# HELP nuthatch_sql_memo_bytes Serialized rows the memo currently holds, bounded by NUTHATCH_SQL_MEMO_BYTES.
+# TYPE nuthatch_sql_memo_bytes gauge
+nuthatch_sql_memo_bytes 0
+# HELP nuthatch_rpc_requests_total Outbound HTTP POSTs to JSON-RPC endpoints (one per request or batch envelope, including failover retries). Not a method count; see nuthatch_rpc_methods_total.
+# TYPE nuthatch_rpc_requests_total counter
+nuthatch_rpc_requests_total 1438
+# HELP nuthatch_rpc_methods_total Individual JSON-RPC method invocations. A batch of 200 eth_getBlockByNumber counts 200 here and 1 on nuthatch_rpc_requests_total. Multiply by a provider's per-method CU schedule to estimate a bill.
+# TYPE nuthatch_rpc_methods_total counter
+nuthatch_rpc_methods_total{method="eth_blockNumber"} 3
+nuthatch_rpc_methods_total{method="eth_chainId"} 1
+nuthatch_rpc_methods_total{method="eth_getBlockByNumber"} 7
+nuthatch_rpc_methods_total{method="eth_getLogs"} 1427
+# HELP nuthatch_process_cpu_seconds_total Process CPU time (user + system) in seconds. A counter; clients derive a rolling percentage against wall time.
+# TYPE nuthatch_process_cpu_seconds_total counter
+nuthatch_process_cpu_seconds_total 48.810000
+# HELP nuthatch_start_time_seconds Unix time this runtime built its first cursor. The counters above are since then; divide by the elapsed time for a rate.
+# TYPE nuthatch_start_time_seconds gauge
+nuthatch_start_time_seconds 1796459948
+# HELP nuthatch_hot_store_bytes Bytes of the mutable hot store (redb) on disk, summed across nests.
+# TYPE nuthatch_hot_store_bytes gauge
+nuthatch_hot_store_bytes 1589248
+# HELP nuthatch_sealed_segments_bytes Bytes of sealed Parquet segments on disk, each segment store counted once.
+# TYPE nuthatch_sealed_segments_bytes gauge
+nuthatch_sealed_segments_bytes 42011803
+# HELP nuthatch_seal_direct_active 1 while a --seal-direct history pass is running, 0 after handoff to the tip cursor (#807).
+# TYPE nuthatch_seal_direct_active gauge
+nuthatch_seal_direct_active 0
+# HELP nuthatch_seal_direct_origin First block of the current or last seal-direct pass.
+# TYPE nuthatch_seal_direct_origin gauge
+nuthatch_seal_direct_origin 12985438
+# HELP nuthatch_seal_direct_completed Highest block sealed in the current or last seal-direct pass.
+# TYPE nuthatch_seal_direct_completed gauge
+nuthatch_seal_direct_completed 26562766
+# HELP nuthatch_seal_direct_fetched Highest block fetched and decoded by the current or last seal-direct pass (#1169). Ahead of nuthatch_seal_direct_completed by the work a restart would redo.
+# TYPE nuthatch_seal_direct_fetched gauge
+nuthatch_seal_direct_fetched 26562766
+# HELP nuthatch_fetch_window_blocks Block span of the cursor's most recent eth_getLogs window (#1170). A window stuck at a handful of blocks after a rate-limited hour is the collapse #1170 describes.
+# TYPE nuthatch_fetch_window_blocks gauge
+nuthatch_fetch_window_blocks 80
+# HELP nuthatch_seal_direct_target Final block of the current or last seal-direct pass (preserved after handoff).
+# TYPE nuthatch_seal_direct_target gauge
+nuthatch_seal_direct_target 26562766
+# HELP nuthatch_rpc_endpoint_requests_total Outbound RPC POSTs, labelled by a host[:port] identifier, never a URL.
+# TYPE nuthatch_rpc_endpoint_requests_total counter
+# HELP nuthatch_rpc_endpoint_failures_total RPC POSTs that failed, same label.
+# TYPE nuthatch_rpc_endpoint_failures_total counter
+# HELP nuthatch_rpc_endpoint_retries_total RPC POSTs that were a failover retry onto this endpoint.
+# TYPE nuthatch_rpc_endpoint_retries_total counter
+# HELP nuthatch_rpc_request_duration_seconds RPC round-trip duration in seconds, labelled by endpoint.
+# TYPE nuthatch_rpc_request_duration_seconds histogram
+nuthatch_rpc_endpoint_requests_total{endpoint="rpc.graphops.xyz"} 1437
+nuthatch_rpc_endpoint_failures_total{endpoint="rpc.graphops.xyz"} 84
+nuthatch_rpc_endpoint_retries_total{endpoint="rpc.graphops.xyz"} 0
+nuthatch_rpc_request_duration_seconds_bucket{endpoint="rpc.graphops.xyz",le="0.005"} 0
+nuthatch_rpc_request_duration_seconds_bucket{endpoint="rpc.graphops.xyz",le="0.01"} 0
+nuthatch_rpc_request_duration_seconds_bucket{endpoint="rpc.graphops.xyz",le="0.025"} 0
+nuthatch_rpc_request_duration_seconds_bucket{endpoint="rpc.graphops.xyz",le="0.05"} 0
+nuthatch_rpc_request_duration_seconds_bucket{endpoint="rpc.graphops.xyz",le="0.1"} 278
+nuthatch_rpc_request_duration_seconds_bucket{endpoint="rpc.graphops.xyz",le="0.25"} 1274
+nuthatch_rpc_request_duration_seconds_bucket{endpoint="rpc.graphops.xyz",le="0.5"} 1396
+nuthatch_rpc_request_duration_seconds_bucket{endpoint="rpc.graphops.xyz",le="1"} 1404
+nuthatch_rpc_request_duration_seconds_bucket{endpoint="rpc.graphops.xyz",le="2.5"} 1407
+nuthatch_rpc_request_duration_seconds_bucket{endpoint="rpc.graphops.xyz",le="5"} 1436
+nuthatch_rpc_request_duration_seconds_bucket{endpoint="rpc.graphops.xyz",le="10"} 1437
+nuthatch_rpc_request_duration_seconds_bucket{endpoint="rpc.graphops.xyz",le="+Inf"} 1437
+nuthatch_rpc_request_duration_seconds_sum{endpoint="rpc.graphops.xyz"} 334.4488656679994
+nuthatch_rpc_request_duration_seconds_count{endpoint="rpc.graphops.xyz"} 1437
+# HELP nuthatch_nest_hot_store_bytes Bytes of this nest's hot store (redb) on disk.
+# TYPE nuthatch_nest_hot_store_bytes gauge
+nuthatch_nest_hot_store_bytes{nest="nest"} 1589248
+# HELP nuthatch_nest_sealed_segments_bytes Bytes of the sealed segments this nest's manifest names. Segments datasets share are counted under each, so the sum over nests is not disk used; nuthatch_sealed_segments_bytes is.
+# TYPE nuthatch_nest_sealed_segments_bytes gauge
+nuthatch_nest_sealed_segments_bytes{nest="nest"} 38321822
+# HELP nuthatch_nest_analytics_pool_reserved_bytes Bytes statements in flight hold against the pools of the analytics engines opened over this nest's dataset.
+# TYPE nuthatch_nest_analytics_pool_reserved_bytes gauge
+nuthatch_nest_analytics_pool_reserved_bytes{nest="nest"} 0
+# HELP nuthatch_nest_analytics_pool_peak_bytes The most the statements of any one analytics engine opened over this nest's dataset have held since start.
+# TYPE nuthatch_nest_analytics_pool_peak_bytes gauge
+nuthatch_nest_analytics_pool_peak_bytes{nest="nest"} 4904036
+# HELP nuthatch_nest_analytics_engines Live analytics engines opened over this nest's dataset, all on its one pool.
+# TYPE nuthatch_nest_analytics_engines gauge
+nuthatch_nest_analytics_engines{nest="nest"} 1
+# HELP nuthatch_nest_tip_height Latest source block height, per nest and therefore per chain.
+# TYPE nuthatch_nest_tip_height gauge
+nuthatch_nest_tip_height{nest="nest"} 26562842
+# HELP nuthatch_nest_last_block Highest block committed, per nest.
+# TYPE nuthatch_nest_last_block gauge
+nuthatch_nest_last_block{nest="nest"} 26562842
+# HELP nuthatch_nest_tip_lag_blocks Blocks behind the source tip, per nest and therefore per chain.
+# TYPE nuthatch_nest_tip_lag_blocks gauge
+nuthatch_nest_tip_lag_blocks{nest="nest"} 0
+# HELP nuthatch_nest_sealed_through Highest block sealed to the cold layer, per nest.
+# TYPE nuthatch_nest_sealed_through gauge
+nuthatch_nest_sealed_through{nest="nest"} 26562778
+# HELP nuthatch_nest_last_seal_progress_unixtime When the nest's sealed watermark last advanced, 0 if it never has.
+# TYPE nuthatch_nest_last_seal_progress_unixtime gauge
+nuthatch_nest_last_seal_progress_unixtime{nest="nest"} 1796460092
+# HELP nuthatch_nest_seal_fault_seconds How long the nest's seal has failed on every attempt, 0 while it succeeds. /ready names the error.
+# TYPE nuthatch_nest_seal_fault_seconds gauge
+nuthatch_nest_seal_fault_seconds{nest="nest"} 0
+# HELP nuthatch_nest_rows_decoded_total Rows decoded since start, per nest.
+# TYPE nuthatch_nest_rows_decoded_total counter
+nuthatch_nest_rows_decoded_total{nest="nest"} 0
+# HELP nuthatch_nest_rows_sealed_total Rows sealed to Parquet since start, per nest.
+# TYPE nuthatch_nest_rows_sealed_total counter
+nuthatch_nest_rows_sealed_total{nest="nest"} 46217
+# HELP nuthatch_nest_ipfs_unreadable_total Rows an [[ipfs]] declaration read that named no usable CID, per nest.
+# TYPE nuthatch_nest_ipfs_unreadable_total counter
+nuthatch_nest_ipfs_unreadable_total{nest="nest"} 0
+# HELP nuthatch_nest_ipfs_pending Documents named and neither stored nor given up on, per nest. Sealing holds below the lowest.
+# TYPE nuthatch_nest_ipfs_pending gauge
+nuthatch_nest_ipfs_pending{nest="nest"} 0
+# HELP nuthatch_nest_ipfs_resolved_total Documents fetched and stored since start, per nest.
+# TYPE nuthatch_nest_ipfs_resolved_total counter
+nuthatch_nest_ipfs_resolved_total{nest="nest"} 0
+# HELP nuthatch_nest_ipfs_given_up_total Documents given up on after every retry failed, since start, per nest.
+# TYPE nuthatch_nest_ipfs_given_up_total counter
+nuthatch_nest_ipfs_given_up_total{nest="nest"} 0
+# HELP nuthatch_nest_ipfs_unverified_total IPFS documents fetched that could not be proven against their CID, per nest.
+# TYPE nuthatch_nest_ipfs_unverified_total counter
+nuthatch_nest_ipfs_unverified_total{nest="nest"} 0
+# HELP nuthatch_nest_ipfs_oversize_total IPFS documents refused for exceeding the byte, block or depth cap, per nest.
+# TYPE nuthatch_nest_ipfs_oversize_total counter
+nuthatch_nest_ipfs_oversize_total{nest="nest"} 0
+# HELP nuthatch_nest_ipfs_rows_refused_total Proven IPFS documents whose content did not fit their declared typed rows, per nest.
+# TYPE nuthatch_nest_ipfs_rows_refused_total counter
+nuthatch_nest_ipfs_rows_refused_total{nest="nest"} 0
+# HELP nuthatch_nest_ipfs_retries_total Failed IPFS document fetches that were tried again, per nest. Each is logged at warn.
+# TYPE nuthatch_nest_ipfs_retries_total counter
+nuthatch_nest_ipfs_retries_total{nest="nest"} 0
+# HELP nuthatch_nest_reorgs_total Reorgs detected and rolled back since start, per nest.
+# TYPE nuthatch_nest_reorgs_total counter
+nuthatch_nest_reorgs_total{nest="nest"} 0
+# HELP nuthatch_nest_checkpoints_missed_total Windows refused because the source gave no hash for the boundary block, per nest. Indexing is held while it climbs.
+# TYPE nuthatch_nest_checkpoints_missed_total counter
+nuthatch_nest_checkpoints_missed_total{nest="nest"} 0
+# HELP nuthatch_nest_seal_direct_active 1 while this nest's --seal-direct pass is running.
+# TYPE nuthatch_nest_seal_direct_active gauge
+nuthatch_nest_seal_direct_active{nest="nest"} 0
+# HELP nuthatch_nest_seal_direct_completed Highest block sealed in this nest's current or last seal-direct pass.
+# TYPE nuthatch_nest_seal_direct_completed gauge
+nuthatch_nest_seal_direct_completed{nest="nest"} 26562766
+# HELP nuthatch_nest_seal_direct_fetched Highest block fetched and decoded by this nest's seal-direct pass (#1169).
+# TYPE nuthatch_nest_seal_direct_fetched gauge
+nuthatch_nest_seal_direct_fetched{nest="nest"} 26562766
+# HELP nuthatch_nest_fetch_window_blocks Block span of this nest's most recent eth_getLogs window (#1170).
+# TYPE nuthatch_nest_fetch_window_blocks gauge
+nuthatch_nest_fetch_window_blocks{nest="nest"} 80
+# HELP nuthatch_nest_window_overruns_total Windows abandoned before their commit for outrunning [mounts.limits] window_deadline_ms (RFC-0076).
+# TYPE nuthatch_nest_window_overruns_total counter
+nuthatch_nest_window_overruns_total{nest="nest"} 0
+# HELP nuthatch_nest_behind_extraction_blocks Blocks between this nest's position and its buffered cursor's extraction (RFC-0076); 0 on the shared cursor.
+# TYPE nuthatch_nest_behind_extraction_blocks gauge
+nuthatch_nest_behind_extraction_blocks{nest="nest"} 0
+# HELP nuthatch_nest_extraction_wait_seconds_total Seconds this nest has waited on its buffered cursor's extraction with no window to process (RFC-0076).
+# TYPE nuthatch_nest_extraction_wait_seconds_total counter
+nuthatch_nest_extraction_wait_seconds_total{nest="nest"} 0
+# HELP nuthatch_nest_window_seconds Wall time of each of this nest's windows, from its start to its commit or refusal.
+# TYPE nuthatch_nest_window_seconds histogram
+nuthatch_nest_window_seconds_bucket{nest="nest",le="0.001"} 0
+nuthatch_nest_window_seconds_bucket{nest="nest",le="0.005"} 0
+nuthatch_nest_window_seconds_bucket{nest="nest",le="0.01"} 0
+nuthatch_nest_window_seconds_bucket{nest="nest",le="0.025"} 0
+nuthatch_nest_window_seconds_bucket{nest="nest",le="0.05"} 0
+nuthatch_nest_window_seconds_bucket{nest="nest",le="0.1"} 0
+nuthatch_nest_window_seconds_bucket{nest="nest",le="0.25"} 2
+nuthatch_nest_window_seconds_bucket{nest="nest",le="0.5"} 2
+nuthatch_nest_window_seconds_bucket{nest="nest",le="1"} 2
+nuthatch_nest_window_seconds_bucket{nest="nest",le="2.5"} 2
+nuthatch_nest_window_seconds_bucket{nest="nest",le="5"} 2
+nuthatch_nest_window_seconds_bucket{nest="nest",le="10"} 2
+nuthatch_nest_window_seconds_bucket{nest="nest",le="30"} 2
+nuthatch_nest_window_seconds_bucket{nest="nest",le="+Inf"} 2
+nuthatch_nest_window_seconds_sum{nest="nest"} 0.338578
+nuthatch_nest_window_seconds_count{nest="nest"} 2
+# HELP nuthatch_nest_logs_undecoded_total Logs a declared event claimed that did not decode against its ABI, per nest, contract and topic0.
+# TYPE nuthatch_nest_logs_undecoded_total counter
+# HELP nuthatch_nest_http_requests_total HTTP API requests served by this mount since start.
+# TYPE nuthatch_nest_http_requests_total counter
+nuthatch_nest_http_requests_total{nest="nest"} 68
+# HELP nuthatch_nest_sql_queries_total Analytical queries this mount accepted since start.
+# TYPE nuthatch_nest_sql_queries_total counter
+nuthatch_nest_sql_queries_total{nest="nest"} 1
+# HELP nuthatch_nest_sql_rejections_total Analytical requests this mount refused since start, by the fixed refusal classification.
+# TYPE nuthatch_nest_sql_rejections_total counter
+nuthatch_nest_sql_rejections_total{nest="nest",reason="busy"} 0
+nuthatch_nest_sql_rejections_total{nest="nest",reason="too_large"} 0
+nuthatch_nest_sql_rejections_total{nest="nest",reason="invalid"} 0
+nuthatch_nest_sql_rejections_total{nest="nest",reason="bounded"} 0
+nuthatch_nest_sql_rejections_total{nest="nest",reason="admission"} 0
+nuthatch_nest_sql_rejections_total{nest="nest",reason="timeout"} 0
+nuthatch_nest_sql_rejections_total{nest="nest",reason="out_of_memory"} 0
+nuthatch_nest_sql_rejections_total{nest="nest",reason="tenant_share"} 0
+nuthatch_nest_sql_rejections_total{nest="nest",reason="internal"} 0
+# HELP nuthatch_nest_sql_duration_seconds Wall time of this mount's requests that ran an analytical query, admission wait included.
+# TYPE nuthatch_nest_sql_duration_seconds histogram
+nuthatch_nest_sql_duration_seconds_bucket{nest="nest",le="0.001"} 0
+nuthatch_nest_sql_duration_seconds_bucket{nest="nest",le="0.005"} 0
+nuthatch_nest_sql_duration_seconds_bucket{nest="nest",le="0.01"} 0
+nuthatch_nest_sql_duration_seconds_bucket{nest="nest",le="0.025"} 0
+nuthatch_nest_sql_duration_seconds_bucket{nest="nest",le="0.05"} 0
+nuthatch_nest_sql_duration_seconds_bucket{nest="nest",le="0.1"} 1
+nuthatch_nest_sql_duration_seconds_bucket{nest="nest",le="0.25"} 1
+nuthatch_nest_sql_duration_seconds_bucket{nest="nest",le="0.5"} 1
+nuthatch_nest_sql_duration_seconds_bucket{nest="nest",le="1"} 1
+nuthatch_nest_sql_duration_seconds_bucket{nest="nest",le="2.5"} 1
+nuthatch_nest_sql_duration_seconds_bucket{nest="nest",le="5"} 1
+nuthatch_nest_sql_duration_seconds_bucket{nest="nest",le="10"} 1
+nuthatch_nest_sql_duration_seconds_bucket{nest="nest",le="30"} 1
+nuthatch_nest_sql_duration_seconds_bucket{nest="nest",le="+Inf"} 1
+nuthatch_nest_sql_duration_seconds_sum{nest="nest"} 0.097887
+nuthatch_nest_sql_duration_seconds_count{nest="nest"} 1
+# HELP nuthatch_snapshot_retained_bytes Bytes that versions still being read hold beside the latest.
+# TYPE nuthatch_snapshot_retained_bytes gauge
+nuthatch_snapshot_retained_bytes{nest="nest"} 0
+# HELP nuthatch_quarantined_segments Sealed segments this nest names that an integrity pass quarantined and no seal has restored.
+# TYPE nuthatch_quarantined_segments gauge
+nuthatch_quarantined_segments{nest="nest"} 0
+# HELP nuthatch_derived_state_stale 1 when derived state was rebuilt at start from a segment quarantined since.
+# TYPE nuthatch_derived_state_stale gauge
+nuthatch_derived_state_stale{nest="nest"} 0

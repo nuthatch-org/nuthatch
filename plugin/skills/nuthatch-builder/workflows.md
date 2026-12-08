@@ -8,17 +8,17 @@ keys in [config-reference.md](config-reference.md).
 ```sh
 mkdir usdc-nest && cd usdc-nest
 nuthatch init 0xA0b86991c6218b36c1D19D4a2e9Eb0cE3606eB48 --alias usdc   # chain auto-detected
-nuthatch dev --backfill 300    # the last 300 blocks; omit to backfill from deployment
+nuthatch dev --detach --wait-rows --backfill 300  # the last 300 blocks; omit to backfill from deployment
 nuthatch sql "SELECT count(*) FROM usdc__transfer"
 ```
 
 Without `--alias` the prefix is the contract's name from the ABI (`fiat_token_v2_2__transfer` for
 USDC). If auto-detect can't find the contract (or you want a specific chain), pass `--chain` with a
 registry name: `mainnet`, `arbitrum-one`, `base`, `bsc`, `polygon`, `gnosis`, `optimism`, `monad`,
-`robinhood`. When the history is long, `init` prints `next: nuthatch dev --backfill 300` (the same on every chain,
+`robinhood`. When the history is long, `init` prints `next: nuthatch dev --detach --wait-rows --backfill 300` (the same on every chain,
 not a multiple of its log window) and says a full backfill from deployment needs your own
-RPC: `nuthatch dev --rpc=<url>`, or `rpc_urls` in `nuthatch.toml`. A short history is offered plain
-`nuthatch dev`. To index only recent history instead of from deployment: `nuthatch dev --backfill 100000`
+RPC: `nuthatch dev --detach --wait-rows --rpc=<url>`, or `rpc_urls` in `nuthatch.toml`. A short history is offered
+`nuthatch dev --detach --wait-rows`. To index only recent history instead of from deployment: `nuthatch dev --backfill 100000`
 (last 100k blocks) on a nest that has not indexed a block yet; once it has, the flag is ignored, so
 stop it and remove `nuthatch.redb` and `segments/` first. Point at your own node with `--rpc https://…`
 to dodge public-RPC limits.

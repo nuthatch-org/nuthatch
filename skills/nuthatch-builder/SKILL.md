@@ -20,7 +20,7 @@ are node self-protection, not obstacles to remove.
 ```sh
 mkdir usdc-nest && cd usdc-nest
 nuthatch init 0xA0b86991c6218b36c1D19D4a2e9Eb0cE3606eB48 --alias usdc   # USDC - chain auto-detected
-nuthatch dev --backfill 300   # the last 300 blocks, follow the tip, serve an API on :8288
+nuthatch dev --detach --wait-rows --backfill 300  # the last 300 blocks, serve on :8288
 nuthatch sql "SELECT count(*), sum(value_dec) FROM usdc__transfer WHERE NOT value_overflow"
 ```
 
@@ -29,7 +29,8 @@ nuthatch sql "SELECT count(*), sum(value_dec) FROM usdc__transfer WHERE NOT valu
   probes the known chains for the contract's bytecode. Pass several addresses to index them together.
   Without `--alias` the table prefix is the contract's name from the ABI (`fiat_token_v2_2__transfer`
   for USDC), so name it if you want `usdc__transfer`.
-- `dev` shows a live backfill progress line, then "caught up to tip". It *is* the serve command.
+- `dev` *is* the serve command. `--detach --wait-rows` runs it in the background and returns once the
+  first row is indexed; `nuthatch stop` stops it.
   `--backfill 300` keeps this short: it indexes recent history only, so the sum is
   not an absolute balance. Without it `dev` backfills from deployment (block 6,082,465 for USDC, tens
   of millions of blocks on public endpoints), and `init` warns when the present ABI may not decode
