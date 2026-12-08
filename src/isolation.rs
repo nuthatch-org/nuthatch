@@ -123,6 +123,7 @@ pub const ALLOWED_FUNCTIONS: &[&str] = &[
     "bool_or",
     "btrim",
     "burrmill_asof",
+    "burrmill_cardinality",
     "burrmill_hugeint",
     "burrmill_intdiv",
     "burrmill_round_int",
