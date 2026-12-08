@@ -7402,7 +7402,8 @@ mod tests {
         asked.store(0, Ordering::Relaxed);
         let s = Arc::new(
             ModeState::new(history, 1, Duration::from_secs(300), true)
-                .with_deadline(Duration::from_millis(300))
+                // 5 s matches the first request; a loaded CI runner's fsync stall overran the old 300 ms (run 47090123559 attempt 1, 3.383 s). See #2326, #3266.
+                .with_deadline(Duration::from_secs(5))
                 .with_hash_at(racing),
         );
         let (_, v) = call(router(s), "GET", &path, None).await;
