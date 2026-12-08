@@ -114,6 +114,20 @@ rustup toolchain install 1.95.0
 cargo +1.95.0 install --git https://github.com/nuthatch-org/nuthatch nuthatch
 ```
 
+You also need a C toolchain **and `make`**. The default build compiles jemalloc (`tikv-jemallocator`,
+the allocator the RSS budget depends on, see `src/main.rs`) from source, and its build script runs
+`./configure && make`. A minimal Debian or Ubuntu image has neither; without `make` the build stops
+partway with an error like `failed to execute command: No such file or directory ... "make"` from
+`jemalloc-sys`. Install them first:
+
+```sh
+sudo apt-get update && sudo apt-get install -y build-essential curl git   # Debian / Ubuntu
+# Fedora/RHEL: sudo dnf groupinstall "Development Tools"    macOS: xcode-select --install
+```
+
+`make` cannot be dropped from this path: jemalloc is load-bearing for the footprint budget, and the
+prebuilt binaries and container images need no compiler at all.
+
 The toolchain pin is load-bearing. `rust-toolchain.toml` pins 1.95.0 because `dbsp` hits a
 next-trait-solver ICE on 1.97, and **that file does not apply to `cargo install --git`**, which builds
 in a temporary directory of its own. Without `+1.95.0`, a 1.97 default toolchain fails after a full
