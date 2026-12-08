@@ -19,8 +19,8 @@
 
 **Your own contract:** [its event history as SQL, and over MCP to your agent, in 10 minutes](docs/quickstart-your-contract.md), with the RPC choice in plain words.
 **No install?** `npx -y nuthatch-indexer` downloads the release for your platform and runs it.
-**Headless:** `nuthatch dev --detach --wait-rows --backfill 300` returns once the first row is indexed, and
-`nuthatch stop` stops it. Exit codes: [docs/cli-errors.md](docs/cli-errors.md).
+**Headless:** `nuthatch dev --detach --wait-rows --backfill 300` returns once the first row is
+indexed, and `nuthatch stop` stops it. Exit codes: [docs/cli-errors.md](docs/cli-errors.md).
 
 Got here from an `eth_getLogs` error? Each has a page: [`query returned more than 10000 results`](https://nuthatch-indexer.com/docs/errors/query-returned-more-than-10000-results/),
 [`Log response size exceeded`](https://nuthatch-indexer.com/docs/errors/log-response-size-exceeded/),
@@ -53,7 +53,8 @@ nuthatch sql "SELECT count(*) FROM weth__transfer"
 `dev --detach` runs in the background and returns once the first row is indexed, so the query works in
 the same terminal. It does not wait for the 300-block backfill to finish: the count you see first is
 partial and keeps rising while the backfill runs (longer on a slow or rate-limited endpoint), and
-`nuthatch watch` shows how far behind the tip the nest is. In a second terminal, run it from inside `weth-nest` (or add `--dir weth-nest`).
+`nuthatch watch` shows how far behind the tip the nest is. `sql` asks the running instance on
+`127.0.0.1:8288`.
 `nuthatch stop` stops it.
 
 The installer covers macOS Apple Silicon and Linux x86_64 and aarch64, and the `export` adds its
@@ -159,12 +160,13 @@ accounts: ask on the [Discord](https://discord.gg/p9Xc45txWa).
 
 ```sh
 curl -fsSL https://nuthatch-indexer.com/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
 ```
 
 That downloads the prebuilt binary for your platform from the latest release, verifies its SHA-256,
 and installs it to `~/.local/bin` (override with `NUTHATCH_INSTALL_DIR`). **No compiler is
-involved.** A stock macOS shell does not have `~/.local/bin` on its `PATH`, which is why the quickstart
-above exports it; add the same line to `~/.zshrc` (or `~/.bashrc`) to keep it for new terminals. Prebuilt binaries cover macOS on Apple Silicon and Intel and Linux x86_64 and aarch64 (aarch64 from the release after 4.11.0, Intel Mac from the release after 5.16.0) and are attached to every
+involved.** A stock macOS shell does not have `~/.local/bin` on its `PATH`, which is why the block
+exports it; add the same line to `~/.zshrc` (or `~/.bashrc`) to keep it for new terminals. Prebuilt binaries cover macOS on Apple Silicon and Intel and Linux x86_64 and aarch64 (aarch64 from the release after 4.11.0, Intel Mac from the release after 5.16.0) and are attached to every
 release with their checksums, if you would rather fetch one by hand. The Intel Mac binary is the
 default build only and has not yet been run on Intel hardware.
 

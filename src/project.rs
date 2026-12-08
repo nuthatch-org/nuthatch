@@ -2765,7 +2765,7 @@ fn persistable_rpcs_with(
 }
 
 fn next_step(dir: &str, start: Option<u64>, tip: Option<u64>, window: u64) -> NextStep {
-    let dev = format!("nuthatch dev --detach --wait-rows{}", dir_hint(dir));
+    let dev = format!("nuthatch dev{} --detach --wait-rows", dir_hint(dir));
     let recent = crate::indexer::TRY_OUT_BACKFILL;
     let bounded = format!("{dev} --backfill {recent}");
     let Some((start, tip)) = start.zip(tip) else {
@@ -3412,12 +3412,12 @@ mod tests {
         let step = next_step("usdc", Some(6_082_465), Some(26_096_175), 20);
         assert_eq!(
             step.command,
-            "nuthatch dev --detach --wait-rows --dir usdc --backfill 300"
+            "nuthatch dev --dir usdc --detach --wait-rows --backfill 300"
         );
         let note = step.note.expect("a long backfill names the full span");
         assert!(note.contains("20013710 blocks from deployment"), "{note}");
         assert!(
-            note.contains("nuthatch dev --detach --wait-rows --dir usdc --rpc=<url>"),
+            note.contains("nuthatch dev --dir usdc --detach --wait-rows --rpc=<url>"),
             "{note}"
         );
         assert!(note.contains("rpc_urls in nuthatch.toml"), "{note}");
@@ -3429,7 +3429,7 @@ mod tests {
         let base = next_step("usdc", Some(2_797_221), Some(40_000_000), 1000);
         assert_eq!(
             base.command,
-            "nuthatch dev --detach --wait-rows --dir usdc --backfill 300"
+            "nuthatch dev --dir usdc --detach --wait-rows --backfill 300"
         );
         assert!(!base.note.unwrap().contains("15000"));
         let short = next_step(".", Some(26_090_000), Some(26_096_175), 20);
@@ -3458,7 +3458,9 @@ mod tests {
         let spelled: Vec<&str> = code
             .lines()
             .filter(|l| {
-                l.contains("nuthatch dev --detach --wait-rows") && !l.trim_start().starts_with("//")
+                l.contains("nuthatch dev")
+                    && l.contains("--detach --wait-rows")
+                    && !l.trim_start().starts_with("//")
             })
             .collect();
         assert_eq!(spelled.len(), 1, "{spelled:#?}");
@@ -3486,14 +3488,15 @@ start_block = 6082465
         .unwrap();
         let long = next_step_for_config("n", &config, Some(26_096_175));
         assert!(
-            long.command.ends_with("--dir n --backfill 300"),
+            long.command
+                .ends_with("--dir n --detach --wait-rows --backfill 300"),
             "{}",
             long.command
         );
         assert!(long.note.is_some());
         assert_eq!(
             next_step_for_config("n", &config, None).command,
-            "nuthatch dev --detach --wait-rows --dir n --backfill 300"
+            "nuthatch dev --dir n --detach --wait-rows --backfill 300"
         );
         config.contracts[0].start_block = Some(26_090_000);
         let short = next_step_for_config("n", &config, Some(26_096_175));

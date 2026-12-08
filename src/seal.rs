@@ -5277,6 +5277,17 @@ mod tests {
         assert_eq!(values_and_degraded(dir.path()).0, ["5"]);
     }
 
+    #[test]
+    fn refusing_one_path_does_not_refuse_another() {
+        let dir = tempfile::tempdir().unwrap();
+        let refused_one = dir.path().join("refused.parquet");
+        let other = dir.path().join("other.parquet");
+        refuse(&refused_one);
+        assert!(refused(&refused_one));
+        assert!(!refused(&other), "a non-empty set refused a path not in it");
+        unrefuse(&refused_one);
+    }
+
     /// A read that fails proves nothing about the bytes, so a shared file stays for the next pass.
     #[test]
     fn a_shared_segment_that_will_not_read_is_left_for_the_next_pass() {

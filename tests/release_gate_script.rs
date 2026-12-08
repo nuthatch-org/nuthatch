@@ -7,7 +7,7 @@
 //! `serve`, which takes the redb's exclusive lock, so two cases cannot share one directory.
 
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Output, Stdio};
+use std::process::{Child, Command, Output};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -37,14 +37,6 @@ fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
-}
-
 fn get(url: &str) -> Option<String> {
     let out = Command::new("curl")
         .args(["-fsS", "-m", "8", url])
@@ -65,6 +57,60 @@ fn poll<T>(what: &str, secs: u64, mut f: impl FnMut() -> Option<T>) -> T {
             Instant::now() < deadline,
             "timed out after {secs}s waiting for {what}"
         );
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
+/// Start `dev` on `listen`, wait until it has sealed the fixture history, and return its API base
+/// URL. Its output goes to a log file so a failure can say why: a `dev` that exits (a port taken,
+/// a bad directory) fails at once with that log, and a genuinely stuck seal fails at `secs` with it.
+/// With port 0 the kernel picks the port and `dev` reports it, so there is no free-port race.
+fn start_dev(nest: &Path, listen: &str, secs: u64) -> Result<(String, Reaped), String> {
+    let log_path = nest.with_extension("dev.log");
+    let log = std::fs::File::create(&log_path).unwrap();
+    let mut dev = Reaped(
+        Command::new(env!("CARGO_BIN_EXE_nuthatch"))
+            .args(["dev", "--dir"])
+            .arg(nest)
+            .args(["--listen", listen, "--seal-direct", "--no-admin"])
+            // The fixture chain advances while the nest runs; the 5-minute default would sit it out.
+            .args(["--poll-interval", "1s"])
+            .stdout(log.try_clone().unwrap())
+            .stderr(log)
+            .spawn()
+            .expect("spawn dev"),
+    );
+    let fail = |why: String| {
+        let text = std::fs::read_to_string(&log_path).unwrap_or_default();
+        format!("{why}; dev output:\n{text}")
+    };
+    let deadline = Instant::now() + Duration::from_secs(secs);
+    let mut api: Option<String> = None;
+    loop {
+        if let Ok(Some(status)) = dev.0.try_wait() {
+            return Err(fail(format!("dev exited before sealing ({status})")));
+        }
+        if Instant::now() >= deadline {
+            return Err(fail(format!(
+                "timed out after {secs}s waiting for the nest to seal the fixture history"
+            )));
+        }
+        if api.is_none() {
+            let text = std::fs::read_to_string(&log_path).unwrap_or_default();
+            api = text.find("API live on http://").map(|i| {
+                let rest = &text[i + "API live on ".len()..];
+                rest.split_whitespace().next().unwrap().to_string()
+            });
+        }
+        if let Some(api) = &api {
+            let sealed = get(&format!("{api}/sql?q=SELECT%201"))
+                .and_then(|body| serde_json::from_str::<serde_json::Value>(&body).ok())
+                .and_then(|v| v["provenance"]["sealed_through"].as_u64())
+                .is_some_and(|n| n >= FINALIZED);
+            if sealed {
+                return Ok((api.clone(), dev));
+            }
+        }
         std::thread::sleep(Duration::from_millis(250));
     }
 }
@@ -99,27 +145,7 @@ fn template() -> &'static (tempfile::TempDir, String) {
             String::from_utf8_lossy(&init.stderr)
         );
 
-        let port = free_port();
-        let mut dev = Reaped(
-            Command::new(env!("CARGO_BIN_EXE_nuthatch"))
-                .args(["dev", "--dir"])
-                .arg(&nest)
-                .args(["--listen", &format!("127.0.0.1:{port}"), "--seal-direct"])
-                // The fixture chain advances while the nest runs; the 5-minute default would sit it out.
-                .args(["--poll-interval", "1s"])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .expect("spawn dev"),
-        );
-        let api = format!("http://127.0.0.1:{port}");
-        poll("the nest to seal the fixture history", 120, || {
-            let body = get(&format!("{api}/sql?q=SELECT%201"))?;
-            let v: serde_json::Value = serde_json::from_str(&body).ok()?;
-            v["provenance"]["sealed_through"]
-                .as_u64()
-                .filter(|&n| n >= FINALIZED)
-        });
+        let (api, mut dev) = start_dev(&nest, "127.0.0.1:0", 120).unwrap_or_else(|e| panic!("{e}"));
         let tables: serde_json::Value =
             serde_json::from_str(&poll("the tables listing", 30, || {
                 get(&format!("{api}/tables"))
@@ -2407,4 +2433,21 @@ fn the_runner_gates_the_nests_then_the_rolling_upgrade_and_exits_with_the_worse(
         1,
         "once, not once per nest"
     );
+}
+
+/// A `dev` that cannot start must fail the fixture at once and say why, not wait out the seal's
+/// timeout on a dead process (#3271).
+#[test]
+fn a_dev_that_cannot_bind_fails_fast_with_its_output() {
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let c = case();
+    let started = Instant::now();
+    let err = match start_dev(&c.nest, &taken.local_addr().unwrap().to_string(), 120) {
+        Ok(_) => panic!("dev started on a taken port"),
+        Err(e) => e,
+    };
+    assert!(started.elapsed() < Duration::from_secs(30), "{err}");
+    assert!(err.contains("dev exited"), "{err}");
+    assert!(err.contains("cannot bind"), "{err}");
+    assert!(err.contains("dev output:"), "{err}");
 }

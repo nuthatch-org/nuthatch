@@ -158,8 +158,32 @@ pub fn sort_rows_for_seal(rows: &mut [Value]) {
         };
         key(a)
             .cmp(&key(b))
-            .then_with(|| a.to_string().cmp(&b.to_string()))
+            .then_with(|| tie_key(a).cmp(&tie_key(b)))
     });
+}
+
+/// The tie-break string: the row's top-level keys sorted, so it must not depend on insertion order
+/// (a fresh row and one read back by `segment_rows` list their keys differently, #3268). Values keep
+/// their own order: a nested object's key order is data (#2224).
+fn tie_key(row: &Value) -> String {
+    match row.as_object() {
+        Some(map) => {
+            let mut entries: Vec<_> = map.iter().collect();
+            entries.sort_by(|x, y| x.0.cmp(y.0));
+            let mut out = String::from("{");
+            for (i, (k, v)) in entries.into_iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                out.push_str(&Value::String(k.clone()).to_string());
+                out.push(':');
+                out.push_str(&v.to_string());
+            }
+            out.push('}');
+            out
+        }
+        None => row.to_string(),
+    }
 }
 
 /// Columns [`WRITER_PROFILE`] gives a bloom filter.
@@ -275,6 +299,28 @@ mod tests {
         assert_eq!(
             segment_rows(bytes.into()).unwrap()[0]["order"],
             r#"{"z":"1","a":"2"}"#
+        );
+    }
+
+    /// #3268: a tie on `(block_number, log_index)` must not depend on key insertion order, or a fold
+    /// (which reads rows back in column order) can order two tied rows differently from a single seal.
+    #[test]
+    fn a_tie_sorts_the_same_in_a_fold_as_in_a_single_seal() {
+        let a: Value = serde_json::from_str(
+            r#"{"block_number":1,"log_index":0,"_seq":1048576,"block_timestamp":5}"#,
+        )
+        .unwrap();
+        let b: Value = serde_json::from_str(
+            r#"{"block_number":1,"log_index":0,"_seq":1048576,"block_timestamp":5,"to":"a"}"#,
+        )
+        .unwrap();
+        let single = seal_rows(&mut [a.clone(), b.clone()]).unwrap();
+        let first = seal_rows(&mut [a]).unwrap();
+        let mut folded = segment_rows(first.into()).unwrap();
+        folded.push(b);
+        assert_eq!(
+            content_hash(&seal_rows(&mut folded).unwrap()),
+            content_hash(&single)
         );
     }
 }

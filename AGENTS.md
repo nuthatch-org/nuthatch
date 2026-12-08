@@ -41,7 +41,7 @@ It exits non-zero if this `dev` died or the port was taken by something else (ex
 so do not query after a failure.
 
 ```sh
-nuthatch dev --backfill 300 --detach --wait-rows
+nuthatch dev --detach --wait-rows --backfill 300
 nuthatch sql "SELECT count(*) FROM weth__transfer" --json
 ```
 

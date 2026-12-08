@@ -6,6 +6,7 @@ The short version is in the [README](../README.md#install). This page is the det
 
 ```sh
 curl -fsSL https://nuthatch-indexer.com/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
 ```
 
 It downloads the prebuilt binary for your platform from the latest release, verifies its SHA-256, and

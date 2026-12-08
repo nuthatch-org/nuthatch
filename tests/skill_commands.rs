@@ -110,7 +110,17 @@ fn every_command_in_the_discovery_skill_parses() {
         seen.iter()
             .any(|a| a[0] == first && (flag.is_empty() || a.iter().any(|x| x == flag)))
     };
-    assert!(has("init", "--dir"), "the quick start must init into --dir");
+    assert!(
+        seen.iter().all(|a| a[0] != "init"
+            || a.iter().any(|x| x == "--from-subgraph")
+            || !a.iter().any(|x| x == "--dir")),
+        "the quick start inits in the current directory, as the public install page does"
+    );
+    assert!(has("init", ""), "the quick start must init a nest");
+    assert!(
+        has("dev", "--wait-rows"),
+        "the quick start must wait for the first row"
+    );
     assert!(has("dev", "--detach"), "the quick start must detach dev");
     assert!(has("sql", ""), "the quick start must end in a query");
     assert!(

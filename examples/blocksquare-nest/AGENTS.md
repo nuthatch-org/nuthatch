@@ -152,7 +152,7 @@ outside the nest (whose identity counts every file in it), and `--wait-rows` ret
 `/ready` reports a row is indexed, so the `sql` below sees data:
 
 ```sh
-nuthatch dev --backfill 300 --detach --wait-rows
+nuthatch dev --detach --wait-rows --backfill 300
 ```
 
 It exits 0 only when this `dev` is serving with rows. Exit 10 (`port_in_use`) means another
