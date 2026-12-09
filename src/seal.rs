@@ -5277,6 +5277,76 @@ mod tests {
         assert_eq!(values_and_degraded(dir.path()).0, ["5"]);
     }
 
+    /// A dataset sealing `value` in one segment, and that segment as its catalogue names it.
+    fn sealed_solo(value: &str) -> (tempfile::TempDir, Segment) {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("schema.json"),
+            r#"{"tables":[{"table":"usdc__transfer","columns":[{"name":"block_number","storage":"u64"},{"name":"value","storage":"varchar"}]}]}"#,
+        )
+        .unwrap();
+        seal_range(dir.path(), &[transfer(100, 0, value)], 100, 100).unwrap();
+        let seg = load_manifest(dir.path()).unwrap().tables["usdc__transfer"][0].clone();
+        (dir, seg)
+    }
+
+    /// Derived state is stale only when the quarantine came strictly after the rebuild: one at the
+    /// same instant was already in the segments the rebuild read.
+    #[test]
+    fn a_quarantine_at_the_instant_of_the_rebuild_leaves_derived_state_fresh() {
+        let (dir, seg) = sealed_solo("5");
+        let me = lease_key(dir.path());
+        let t = Instant::now();
+        let later = t + Duration::from_secs(1);
+        let quarantine = |at: Instant| Quarantined {
+            dataset: me.clone(),
+            store: None,
+            table: "usdc__transfer".to_string(),
+            hash: seg.hash.clone(),
+            provisional: seg.provisional,
+            from_block: seg.from_block,
+            at,
+            restored: false,
+        };
+        let through = HashMap::from([("usdc__transfer".to_string(), seg.to_block)]);
+        {
+            let mut f = findings().lock().unwrap_or_else(|e| e.into_inner());
+            f.quarantined.push(quarantine(t));
+            f.rebuilt.insert(
+                me.clone(),
+                Rebuilt {
+                    at: t,
+                    through: through.clone(),
+                },
+            );
+        }
+        let at_the_same_instant = integrity(dir.path()).map(|i| i.derived_stale);
+        {
+            let mut f = findings().lock().unwrap_or_else(|e| e.into_inner());
+            f.quarantined.retain(|q| q.dataset != me);
+            f.quarantined.push(quarantine(later));
+        }
+        let afterwards = integrity(dir.path()).map(|i| i.derived_stale);
+        forget_findings(dir.path());
+        assert_eq!(at_the_same_instant, Some(false));
+        assert_eq!(afterwards, Some(true));
+    }
+
+    /// One solo dataset's quarantine is not another's, though both catalogue the same hash: with no
+    /// shared store there is nothing that reaches the second.
+    #[test]
+    fn a_solo_quarantine_is_not_reported_for_a_sibling_with_the_same_hash() {
+        let (a, seg) = sealed_solo("5");
+        let (b, same) = sealed_solo("5");
+        assert_eq!(seg.hash, same.hash);
+        record_quarantine(a.path(), None, "usdc__transfer", &seg);
+        let for_b = integrity(b.path());
+        let for_a = integrity(a.path()).map(|i| i.quarantined_segments);
+        forget_findings(a.path());
+        assert_eq!(for_a, Some(1));
+        assert!(for_b.is_none(), "reported for a dataset that lost nothing");
+    }
+
     #[test]
     fn refusing_one_path_does_not_refuse_another() {
         let dir = tempfile::tempdir().unwrap();
