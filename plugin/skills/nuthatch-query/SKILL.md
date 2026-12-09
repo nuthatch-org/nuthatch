@@ -12,7 +12,7 @@ You write the SQL, nuthatch runs it. Nothing here calls another LLM.
 `nuthatch` must be on PATH. If `command -v nuthatch` fails, run `bash <skill dir>/install.sh` (official installer, puts it in ~/.local/bin; needs curl and jq).
 
 ## Answer a question
-1. Pick the token or contract (a 0x address, or PEPE / SHIB / WETH / USDC / USDT / LINK / UNI / GRT), the chain (`mainnet`, the default, or `arbitrum-one`) and a window in days ("this week" = 7, the default; 30 takes ~25 s; never above 30).
+1. Pick the token or contract (a 0x address, or PEPE / SHIB / WETH / USDC / USDT / LINK / UNI / GRT; on `arbitrum-one` GRT / ARB / USDC / WETH), the chain (`mainnet`, the default, or `arbitrum-one`) and a window in days ("this week" = 7, the default; 30 takes ~25 s; never above 30).
 2. Index it: `bash <skill dir>/query.sh prepare <token|0xContract> <days> [chain] [events]`
    `events` is a comma list of event names (default `Transfer`). It prints the table name(s), caveats and, for Transfer, the views and a default top-10 accumulators table (net_position) (~10 s on mainnet, ~20-30 s on Arbitrum for 7 days).
    For a non-Transfer event there are no default views: run `SELECT * FROM "<table>" LIMIT 1` first to see the columns.
