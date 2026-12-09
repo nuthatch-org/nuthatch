@@ -11,6 +11,11 @@ Everything below was measured on 2026-11-11 with the published 5.19.0 binary and
 the scaffold `graph init --from-contract` writes for one mainnet ERC-721
 (`0xBC4CA0EdA7647A8aB7C2061c2E118A18a936f13D`, four events).
 
+Re-checked on 2026-12-08 with 5.25.4: the commands and flags below still exist and `port-report` and `port-emit` still
+stay out of `nuthatch --help`. On a one-event USDC subgraph written for the check, the default build's `port-emit` answered
+0 of 5 exact fields because the entity id is `transaction.hash.concatI32(logIndex)`, as described below. The numbers
+below are the 2026-11-11 measurements.
+
 ## What it checks
 
 ### 1. The manifest, the ABIs and the events
