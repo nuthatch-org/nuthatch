@@ -29,7 +29,9 @@ esac
 [[ "$tok" =~ ^0x[0-9a-fA-F]{40}$ ]] || { echo "unknown token '$tok': pass a 0x address"; exit 1; }
 blocks=$((days*7200)); now(){ perl -MTime::HiRes=time -e 'printf "%d\n", time*1000'; }; T0=$(now)
 [ -d "$nest" ] && (cd "$nest" && nuthatch stop >/dev/null 2>&1 || true)
-rm -rf "$base"; mkdir -p "$nest"; cd "$nest"
+# Only ever delete what this script creates: the nest subdir and its own logs, never $base itself.
+case "${base%/}" in ""|/|"${HOME%/}") echo "refusing: NUTHATCH_SKILL_DIR='$base' is empty, / or \$HOME"; exit 1;; esac
+rm -rf "$nest"; rm -f "$base"/init.log "$base"/schema.log "$base"/dev.out; mkdir -p "$nest"; cd "$nest"
 echo "indexing $tok, last $days days ($blocks blocks), public RPCs"
 nuthatch init "$tok" --chain mainnet > "$base/init.log" 2>&1 || { tail -5 "$base/init.log"; exit 1; }
 echo 'events = ["Transfer"]' >> nuthatch.toml
@@ -37,7 +39,12 @@ alias=$(awk -F'"' '/^alias/{print $2; exit}' nuthatch.toml); table="${alias}__tr
 for f in "$here"/views.tmpl/*.sql.tmpl; do sed "s/@TABLE@/$table/g" "$f" > "views/$(basename "${f%.tmpl}")"; done
 nuthatch schema > "$base/schema.log" 2>&1 || true
 nuthatch dev --detach --seal-direct --concurrency 8 --backfill "$blocks" --listen 127.0.0.1:$port > "$base/dev.out" 2>&1 || { tail -5 "$base/dev.out"; exit 1; }
-tip=$(curl -s -X POST -H 'content-type: application/json' --data '{"jsonrpc":"2.0","id":1,"method":"eth_blockNumber","params":[]}' "${NUTHATCH_RPC:-https://mainnet.gateway.tenderly.co}" | jq -r .result); tip=$((tip))
+rpc=${NUTHATCH_RPC:-https://mainnet.gateway.tenderly.co}
+tip=$(curl -s -X POST -H 'content-type: application/json' --data '{"jsonrpc":"2.0","id":1,"method":"eth_blockNumber","params":[]}' "$rpc" | jq -r .result); tip=$((tip))
+# decimals() (selector 0x313ce567) from the same RPC; fall back to 18 if the call fails or looks wrong.
+dec=$(curl -s -X POST -H 'content-type: application/json' --data "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"eth_call\",\"params\":[{\"to\":\"$tok\",\"data\":\"0x313ce567\"},\"latest\"]}" "$rpc" | jq -r '.result // empty' 2>/dev/null || true)
+if [[ "$dec" =~ ^0x0*([0-9a-fA-F]{1,2})$ ]] && [ $((16#${BASH_REMATCH[1]})) -le 36 ]; then dec=$((16#${BASH_REMATCH[1]})); else dec=18; fi
+scale=1$(printf '%0*d' "$dec" 0); [ "$dec" -eq 0 ] && scale=1
 s=$(now)
 while :; do   # caught up = provenance.as_of within 100 blocks of the tip seen at start
   a=$(curl -sf -G "http://127.0.0.1:$port/sql" --data-urlencode "q=select count(*) n from \"$table\"" 2>/dev/null || true)
@@ -50,11 +57,11 @@ cat <<EOT
 
 TABLE   "$table"  columns: block_number, block_timestamp (unix s), "from", "to" (double-quote these), value_dec, value_overflow
 VIEWS   net_position(addr, net_raw)   received minus sent in the window = "accumulated" (not a balance)
-NOTES   *_raw are exact decimal text: ORDER BY CAST(net_raw AS DECIMAL(38,0)). Divide by 10^decimals (PEPE=18) for tokens.
+NOTES   *_raw are exact decimal text: ORDER BY CAST(net_raw AS DECIMAL(38,0)). Divide by 10^decimals (this token: $dec) for tokens.
         "accumulated" = received minus sent; routers/pools/exchanges appear too. Window is $days days, not full history.
         Write ONE read-only SELECT, run: $here/query.sh sql "<SELECT ...>"
 
 DEFAULT ANSWER: top 10 accumulators (net_position) in the window
 EOT
-"$here/query.sh" sql "SELECT addr, CAST(CAST(net_raw AS DECIMAL(38,0))/1000000000000000000 AS BIGINT) AS net_tokens_if_18dec FROM net_position ORDER BY CAST(net_raw AS DECIMAL(38,0)) DESC LIMIT 10" || true
+"$here/query.sh" sql "SELECT addr, CAST(CAST(net_raw AS DECIMAL(38,0))/$scale AS BIGINT) AS net_tokens FROM net_position ORDER BY CAST(net_raw AS DECIMAL(38,0)) DESC LIMIT 10" || true
 echo "PASTE-TO-ANSWER $(( ($(now)-T0)/1000 )) s"
