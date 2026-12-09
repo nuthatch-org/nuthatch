@@ -75,6 +75,10 @@ network on any EVM dataSource`, or `subgraph manifest is not valid YAML`). Rende
 repository's own tool (mustache or handlebars, see its `package.json`), write the result next to the
 `abis/` directory, and point `init` at it. A deployed subgraph's IPFS CID needs no rendering.
 
+Aave's ABI files are Hardhat build artifacts, one JSON object per contract with the ABI array under
+`abi`, and `init` stops on them with `invalid type: map, expected a valid JSON ABI sequence`; extract
+the array first, `jq .abi <artifact>.json > abis/Pool.json`.
+
 A template for a contract a factory creates is written with a warning (`has no creating event in this
 manifest`, or a list of candidate events). The warning names the manifest's PascalCase name while
 `nuthatch.toml` holds the snake_case one (`AToken` / `a_token`); add a `[[factories]]` rule using the
