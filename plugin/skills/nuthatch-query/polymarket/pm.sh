@@ -21,6 +21,9 @@ NEGRISK=0xe2222d279d744050d28e00520010520000310f59  # Neg Risk CTF Exchange
 V3=0xe3333700ca9d93003f00f0f71f8515005f6c00aa       # ExchangeV3 (markets created on Protocol V2)
 V3_FROM=1795392000                                  # 2026-11-23T00:00:00Z, V2 phase-in start
 now(){ date +%s; }
+# Portable time conversion (jq, not GNU date -d, so this runs on macOS too).
+iso(){ jq -nr --argjson t "$1" '$t | todate'; }
+epoch(){ jq -nr --arg s "$1" '$s | sub("\\.[0-9]+"; "") | sub(" "; "T") | sub("(\\+00(:00)*|Z)$"; "Z") | fromdateiso8601'; }
 
 rpcq(){ # rpcq <method> <params-json> <jq filter on .result>; retries with backoff (public RPCs rate-limit)
   local i out r
@@ -56,7 +59,7 @@ wallet_age(){ # "<addr> <contract|eoa> <first block> <UTC time>" from chain stat
     while [ "$lo" -lt "$hi" ]; do mid=$(( (lo + hi) / 2 ))
       if [ $(( $(rpcq eth_getTransactionCount "[\"$a\",\"$(hex "$mid")\"]" .) )) -gt 0 ]; then hi=$mid; else lo=$((mid + 1)); fi; done
   fi
-  b=$lo; t=$(date -u -d @"$(bts "$b")" +%FT%TZ)
+  b=$lo; t=$(iso "$(bts "$b")")
   echo "$a $kind $b $t" | tee -a "$ages"
 }
 q(){ (cd "$nest" && nuthatch sql --url "http://127.0.0.1:$port" "$@"); }
@@ -83,16 +86,16 @@ prepare)
   slug=$(jq -r .slug <<<"$m"); question=$(jq -r .question <<<"$m"); cond=$(jq -r .conditionId <<<"$m")
   tokens=$(jq -r '.clobTokenIds | fromjson | join(",")' <<<"$m"); outcomes=$(jq -r '.outcomes | fromjson | join(",")' <<<"$m")
   win=$(jq -r '(.outcomePrices | fromjson | map(tonumber)) as $p | if (.closed and ($p | max) >= 0.99) then ($p | index($p | max)) else "" end' <<<"$m")
-  created=$(date -u -d "$(jq -r '.createdAt // .startDate' <<<"$m")" +%s)
+  created=$(epoch "$(jq -r '.createdAt // .startDate' <<<"$m")")
   closed=$(jq -r 'if .closed then (.closedTime // .umaEndDate // empty) else empty end' <<<"$m")
-  if [ -n "$closed" ]; then end_ts=$(date -u -d "$closed" +%s); else end_ts=$(now); fi
+  if [ -n "$closed" ]; then end_ts=$(epoch "$closed"); else end_ts=$(now); fi
   from_ts=$(( end_ts - hours * 3600 )); [ "$from_ts" -lt "$created" ] && from_ts=$created
   # The exchange that settles this market's fills; V2-era markets may trade on ExchangeV3 too.
   if [ "$(jq -r .negRisk <<<"$m")" = true ]; then ex=("$NEGRISK"); al=(negrisk); else ex=("$CTF"); al=(ctf); fi
   [ "$created" -ge "$V3_FROM" ] && { ex+=("$V3"); al+=(v3); }
   echo "market  $question"
   echo "        slug=$slug  outcomes=$outcomes  ${win:+resolved=$(cut -d, -f$((win + 1)) <<<"$outcomes")}"
-  echo "window  $(date -u -d @"$from_ts" +%FT%TZ) .. $(date -u -d @"$end_ts" +%FT%TZ) (${hours}h cap; exchanges: ${al[*]})"
+  echo "window  $(iso "$from_ts") .. $(iso "$end_ts") (${hours}h cap; exchanges: ${al[*]})"
   tip=$(( $(rpcq eth_blockNumber '[]' .) ))
   from_block=$(block_at "$from_ts"); to_block=$(block_at "$end_ts")
   est=$(( (to_block - from_block) / 230 + 30 ))
@@ -104,7 +107,7 @@ prepare)
   abis=$(printf "$here/orderfilled.json,%.0s" "${ex[@]}"); starts=$(printf "$from_block,%.0s" "${ex[@]}")
   nuthatch init "${ex[@]}" --chain polygon --abi "${abis%,}" --alias "$(IFS=,; echo "${al[*]}")" \
     --start-block "${starts%,}" > "$base/init.log" 2>&1 || { tail -5 "$base/init.log"; exit 1; }
-  grep -q '^block_timestamps' nuthatch.toml || sed -i '/^\[nest\]/a block_timestamps = true' nuthatch.toml
+  grep -q '^block_timestamps' nuthatch.toml || { awk '{print} /^\[nest\]/{print "block_timestamps = true"}' nuthatch.toml > nuthatch.toml.new && mv nuthatch.toml.new nuthatch.toml; }
   cols='maker, side, "tokenId", "makerAmountFilled_dec", "takerAmountFilled_dec", block_number, block_timestamp'
   fills=""; for a in "${al[@]}"; do fills="${fills:+$fills UNION ALL }SELECT $cols FROM ${a}__order_filled"; done
   [ "${#al[@]}" -gt 1 ] && fills="($fills) f" || fills="${al[0]}__order_filled"
@@ -142,7 +145,7 @@ prepare)
       | jq -rs --argjson th "$t_hi" '([.[] | select(.t < $th - 300) | .p] | sort) as $b
           | (if ($b | length) > 0 then $b[($b | length) / 2 | floor] else 1 end) as $base
           | ([.[] | select(.t >= $th - 300 and .p >= $base + 0.025) | .t] | min) // $th')
-    how="price jump starts $(date -u -d @"$cutoff" +%FT%TZ) (inferred from fills, not from a news report)"
+    how="price jump starts $(iso "$cutoff") (inferred from fills, not from a news report)"
   fi
   cat > "$envf" <<EOT
 SLUG='$slug'
@@ -181,7 +184,7 @@ buyers)
   tot=$(qj "SELECT COUNT(DISTINCT maker) AS w, ROUND(SUM(CAST(\"makerAmountFilled_dec\" AS DOUBLE)) / 1e6, 0) AS usd, COUNT(*) AS n FROM $FILLS WHERE side = 0 AND \"tokenId\" = '$tok' AND maker NOT IN ($EXCH) AND block_timestamp >= $from AND block_timestamp < $CUTOFF_TS")
   cat <<EOT
 
-ANSWER: biggest buyers of "$name" from $(date -u -d @"$from" +%FT%TZ) until the price jump at $(date -u -d @"$CUTOFF_TS" +%FT%TZ)
+ANSWER: biggest buyers of "$name" from $(iso "$from") until the price jump at $(iso "$CUTOFF_TS")
         $(jq -r '"\(.w) wallets bought \(.usd) pUSD of it in \(.n) buy fills"' <<<"$tot")
 EOT
   q "$sqlq"
@@ -246,7 +249,7 @@ alert)
     age=$(wallet_age "$w") || { echo "wallet age lookup failed for $w (RPC); cursor not advanced, retry next run"; exit 3; }
     read -r _ kind _ ctime <<<"$age"
     fresh=no; age_h="?"
-    if [ "$ctime" != - ]; then age_h=$(( (ts - $(date -u -d "$ctime" +%s)) / 3600 )); [ "$age_h" -lt $((fresh_days * 24)) ] && fresh=yes; fi
+    if [ "$ctime" != - ]; then age_h=$(( (ts - $(epoch "$ctime")) / 3600 )); [ "$age_h" -lt $((fresh_days * 24)) ] && fresh=yes; fi
     [ "$all" = 1 ] || [ "$fresh" = yes ] || continue
     jq -r --arg o "$name" --arg f "$fresh" --arg lb "$lookback_h" --arg c "$ctime ($kind, ${age_h}h before first buy)" \
       '"ALERT fresh=\($f) wallet=\(.maker) outcome=\($o) usd_this_check=\(.usd_new) usd_last_\($lb)h=\(.usd_window) avg_price=\(.avg_price) fills=\(.fills) first_buy=\(.first_ts | todate) created=\($c)"' <<<"$r"
