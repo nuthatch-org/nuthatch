@@ -1,0 +1,27 @@
+-- Biggest buyers of one outcome token between @FROM_TS@ and @CUTOFF_TS@ (unix s, cutoff exclusive).
+-- @FILLS@ = the OrderFilled tables of the indexed exchanges (UNION ALL), @TOKEN@ = outcome token id
+-- (decimal text), @EXCHANGES@ = the exchange addresses (a match's taker row has maker = taker = exchange).
+-- One OrderFilled row = one order's fill seen from that order's owner (`maker`), so grouping by maker
+-- with side = 0 (BUY) counts every buyer once and never double counts the counterparty.
+-- side 0 = BUY: makerAmountFilled = pUSD paid (6 dp), takerAmountFilled = outcome shares (6 dp).
+-- side 1 = SELL: makerAmountFilled = shares given, takerAmountFilled = pUSD received.
+-- One flat SELECT with FILTER: the SQL surface refuses SUM over a CASE of the cast columns in a CTE.
+SELECT maker,
+       ROUND(SUM(CAST("makerAmountFilled_dec" AS DOUBLE)) FILTER (WHERE side = 0) / 1e6, 0) AS usd_spent,
+       ROUND(SUM(CAST("takerAmountFilled_dec" AS DOUBLE)) FILTER (WHERE side = 0) / 1e6, 0) AS shares_bought,
+       ROUND(SUM(CAST("makerAmountFilled_dec" AS DOUBLE)) FILTER (WHERE side = 0)
+           / SUM(CAST("takerAmountFilled_dec" AS DOUBLE)) FILTER (WHERE side = 0), 4) AS avg_price,
+       ROUND(COALESCE(SUM(CAST("makerAmountFilled_dec" AS DOUBLE)) FILTER (WHERE side = 1), 0) / 1e6, 0) AS shares_sold_pre,
+       ROUND((SUM(CAST("takerAmountFilled_dec" AS DOUBLE)) FILTER (WHERE side = 0)
+            - SUM(CAST("makerAmountFilled_dec" AS DOUBLE)) FILTER (WHERE side = 0)) / 1e6, 0) AS implied_profit_if_held,
+       COUNT(*) FILTER (WHERE side = 0) AS buy_fills,
+       to_timestamp(MIN(block_timestamp) FILTER (WHERE side = 0)) AS first_buy,
+       to_timestamp(MAX(block_timestamp) FILTER (WHERE side = 0)) AS last_buy
+FROM @FILLS@
+WHERE "tokenId" = '@TOKEN@'
+  AND maker NOT IN (@EXCHANGES@)
+  AND block_timestamp >= @FROM_TS@ AND block_timestamp < @CUTOFF_TS@
+GROUP BY maker
+HAVING COUNT(*) FILTER (WHERE side = 0) > 0
+ORDER BY usd_spent DESC
+LIMIT @LIMIT@
