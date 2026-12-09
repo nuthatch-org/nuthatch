@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Index a token's recent Transfers from public RPCs, then answer questions with SQL.
-#   query.sh prepare <token|SYMBOL> [days=7]   index the window, print schema + views + the default answer (top buyers)
+#   query.sh prepare <token|SYMBOL|0xContract> [days=7] [chain=mainnet] [events=Transfer]
+#                                              index the window, print schema (+ views and the default answer for Transfer)
+#                                              chain: mainnet | arbitrum-one;  events: comma list of event names, e.g. TokensDelegated,TokensUndelegated
 #   query.sh sql "<SELECT ...>"                run SQL you wrote against the prepared nest (prints a table)
 #   query.sh stop                              stop the nest
 #   query.sh <token|SYMBOL> [days]             same as prepare
-# Chain: Ethereum mainnet. Keyless: public RPCs only. State lives in $NUTHATCH_SKILL_DIR (default ~/.nuthatch-skill).
+# Chains: Ethereum mainnet, Arbitrum One. Keyless: public RPCs only. State lives in $NUTHATCH_SKILL_DIR (default ~/.nuthatch-skill).
 set -euo pipefail
 command -v nuthatch >/dev/null || export PATH="$PATH:$HOME/.local/bin"   # keep a nuthatch already on PATH first
 here=$(cd "$(dirname "$0")" && pwd)
@@ -16,7 +18,9 @@ case "$cmd" in
   stop) [ -d "$nest" ] && (cd "$nest" && nuthatch stop 2>&1 || true); exit 0 ;;
   prepare) shift ;;
 esac
-tok=${1:?token address or symbol}; days=${2:-7}
+tok=${1:?token address or symbol}; days=${2:-7}; chain=${3:-mainnet}; evs=${4:-Transfer}
+[[ "$days" =~ ^[0-9]+$ ]] || { echo "days must be a whole number"; exit 1; }
+[[ "$evs" =~ ^[A-Za-z0-9_,]+$ ]] || { echo "events: comma-separated event names, e.g. Transfer or TokensDelegated,TokensUndelegated"; exit 1; }
 case "$(echo "$tok" | tr "[:lower:]" "[:upper:]")" in   # a few well-known mainnet tokens; anything else: pass the 0x address
   PEPE) tok=0x6982508145454Ce325dDbE47a25d4ec3d2311933;;
   SHIB) tok=0x95aD61b0a150d79219dCF64E1E6Cc01f0B64C4cE;;
@@ -25,22 +29,36 @@ case "$(echo "$tok" | tr "[:lower:]" "[:upper:]")" in   # a few well-known mainn
   USDT) tok=0xdAC17F958D2ee523a2206206994597C13D831ec7;;
   LINK) tok=0x514910771AF9Ca656af840dff83E8264EcF986CA;;
   UNI)  tok=0x1f9840a85d5aF5bf1D1762F925BDADdC4201F984;;
+  GRT)  if [ "$chain" = "arbitrum-one" ]; then tok=0x9623063377AD1B27544C965cCd7342f7EA7e88C7; else tok=0xc944E90C64B2c07662A292be6244BDf05Cda44a7; fi;;
 esac
 [[ "$tok" =~ ^0x[0-9a-fA-F]{40}$ ]] || { echo "unknown token '$tok': pass a 0x address"; exit 1; }
 now(){ perl -MTime::HiRes=time -e 'printf "%d\n", time()*1000'; }   # portable ms clock (BSD date has no %3N)
-blocks=$((days*7200)); T0=$(now)
+case "$chain" in
+  mainnet)      bpd=7200;   tol=100;  tips="https://ethereum-rpc.publicnode.com https://mainnet.gateway.tenderly.co https://eth.drpc.org";;
+  # Arbitrum: ~3.7 blocks/s; keyless publicnode/drpc refuse week-old logs; the nest follows the finalized tag, ~1.8k blocks behind the tip
+  arbitrum-one) bpd=322500; tol=4000; tips="https://arbitrum.gateway.tenderly.co";;
+  *) echo "unsupported chain '$chain' (mainnet | arbitrum-one)"; exit 1;;
+esac
+blocks=$((days*bpd)); T0=$(now)
 [ -d "$nest" ] && (cd "$nest" && nuthatch stop >/dev/null 2>&1 || true)
 rm -rf "$base"; mkdir -p "$nest"; cd "$nest"
-echo "indexing $tok, last $days days ($blocks blocks), public RPCs"
-nuthatch init "$tok" --chain mainnet > "$base/init.log" 2>&1 || { tail -5 "$base/init.log"; exit 1; }
-echo 'events = ["Transfer"]' >> nuthatch.toml
-alias=$(awk -F'"' '/^alias/{print $2; exit}' nuthatch.toml); table="${alias}__transfer"
-for f in "$here"/views.tmpl/*.sql.tmpl; do sed "s/@TABLE@/$table/g" "$f" > "views/$(basename "${f%.tmpl}")"; done
+echo "indexing $tok on $chain, last $days days (~$blocks blocks), events $evs, public RPCs"
+initrpc=(); [ "$chain" = "arbitrum-one" ] && initrpc=(--rpc "${tips%% *}")
+nuthatch init "$tok" --chain "$chain" "${initrpc[@]}" > "$base/init.log" 2>&1 || { tail -5 "$base/init.log"; exit 1; }
+evlist=$(echo "$evs" | awk -F, '{for(i=1;i<=NF;i++) printf "%s\"%s\"", (i>1?", ":""), $i}')
+echo "events = [$evlist]" >> nuthatch.toml
+alias=$(awk -F'"' '/^alias/{print $2; exit}' nuthatch.toml); first_ev=${evs%%,*}
+snake=$(echo "$first_ev" | sed -E 's/([a-z0-9])([A-Z])/\1_\2/g' | tr "[:upper:]" "[:lower:]")
+table="${alias}__${snake}"
+# the buyers / net_position views assume Transfer columns: only install them for Transfer
+if [ "$first_ev" = "Transfer" ]; then
+  for f in "$here"/views.tmpl/*.sql.tmpl; do sed "s/@TABLE@/$table/g" "$f" > "views/$(basename "${f%.tmpl}")"; done
+fi
 nuthatch schema > "$base/schema.log" 2>&1 || true
 # chain tip, asked BEFORE the backfill starts (a busy public RPC can rate-limit); a few RPCs, a few tries
 tip=""
 for _ in 1 2 3; do
-  for rpc in ${NUTHATCH_RPC:-} https://ethereum-rpc.publicnode.com https://mainnet.gateway.tenderly.co https://eth.drpc.org; do
+  for rpc in ${NUTHATCH_RPC:-} $tips; do
     r=$(curl -s -m 5 -X POST -H 'content-type: application/json' --data '{"jsonrpc":"2.0","id":1,"method":"eth_blockNumber","params":[]}' "$rpc" | jq -r '.result // empty' 2>/dev/null || true)
     case "$r" in 0x[0-9a-fA-F]*) tip=$((r)); break 2;; esac
   done
@@ -48,14 +66,27 @@ for _ in 1 2 3; do
 done
 [ -n "$tip" ] || { echo "could not read the chain tip from public RPCs; try again in a minute"; exit 2; }
 nuthatch dev --detach --seal-direct --concurrency 8 --backfill "$blocks" --listen "127.0.0.1:$port" > "$base/dev.out" 2>&1 || { tail -5 "$base/dev.out"; exit 1; }
+# first block this window indexes (the starter subgraph's startBlock): the backfill start, not older than the contract's start_block
+wstart=$((tip-blocks)); cstart=$(awk -F'= *' '/^start_block/{print $2; exit}' nuthatch.toml)
+[ -n "$cstart" ] && [ "$cstart" -gt "$wstart" ] && wstart=$cstart
+echo "$wstart" > "$base/window_start"
 s=$(now)
-while :; do   # caught up = provenance.as_of within 100 blocks of the tip seen at start
+while :; do   # caught up = provenance.as_of within $tol blocks of the tip seen at start
   a=$(curl -sf -G "http://127.0.0.1:$port/sql" --data-urlencode "q=select count(*) n from \"$table\"" 2>/dev/null || true)
-  if [ -n "$a" ] && [ "$(jq '.provenance.as_of // 0' <<<"$a")" -ge $((tip-100)) ]; then break; fi
+  if [ -n "$a" ] && [ "$(jq '.provenance.as_of // 0' <<<"$a")" -ge $((tip-tol)) ]; then break; fi
   [ $(( $(now) - s )) -gt 240000 ] && { echo "backfill cap (240s) hit; try fewer days"; nuthatch stop >/dev/null 2>&1; exit 2; }
   sleep 0.25
 done
-echo "indexed $(jq '.rows[0].n' <<<"$a") Transfer rows in $(( ($(now)-T0)/1000 )) s"
+echo "indexed $(jq '.rows[0].n' <<<"$a") $first_ev rows in $(( ($(now)-T0)/1000 )) s"
+if [ "$first_ev" != "Transfer" ]; then
+  cat <<EOT
+
+TABLES  one per event, named "${alias}__<event in snake_case>" (first: "$table"); schema text is in $base/schema.log
+NOTES   Look up the column names first: SELECT * FROM "$table" LIMIT 1.  *_dec / *_raw style amounts are exact decimal text:
+        ORDER BY CAST(col AS DECIMAL(38,0)). No default views for this event. Write ONE read-only SELECT, run: $here/query.sh sql "<SELECT ...>"
+EOT
+  echo "PASTE-TO-ANSWER $(( ($(now)-T0)/1000 )) s"; exit 0
+fi
 cat <<EOT
 
 TABLE   "$table"  columns: block_number, block_timestamp (unix s), "from", "to" (double-quote these), value_dec, value_overflow

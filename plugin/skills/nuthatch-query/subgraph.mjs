@@ -1,98 +1,141 @@
 #!/usr/bin/env node
-// Write a starter subgraph for events you just queried with nuthatch. No dependencies (node >= 18).
-//   node subgraph.mjs slug=grt-transfers network=arbitrum-one address=0x... start-block=123 \
-//        [contract=GRT] [out=DIR] "Transfer(address indexed from,address indexed to,uint256 value)" ["Event2(...)" ...]
-// One immutable entity per event. Params: elementary types only (address, bool, string, bytes, bytesN, intN, uintN).
-const fail = (m) => { console.error("subgraph.mjs: " + m); process.exit(1); };
-const a = process.argv.slice(2), o = {}, sigs = [];
-for (let i = 0; i < a.length; i++) {
-  const m = /^(slug|network|address|start-block|contract|out)=(.*)$/s.exec(a[i]);
-  if (m) o[m[1]] = m[2]; else sigs.push(a[i]);
-}
-for (const k of ["slug", "network", "address", "start-block"]) if (!o[k]) fail(`${k}=... is required`);
-if (!/^[a-z0-9][a-z0-9-]*$/.test(o.slug)) fail("slug=: lowercase letters, digits and dashes");
-if (!/^[a-z0-9][a-z0-9-]*$/.test(o.network)) fail("network=: The Graph's name, e.g. mainnet, arbitrum-one, base, optimism");
-if (!/^0x[0-9a-fA-F]{40}$/.test(o.address)) fail("address= must be a 0x address");
-if (!/^\d+$/.test(o["start-block"])) fail("start-block= must be a block number");
-if (!sigs.length) fail("give at least one event signature");
-const contract = o.contract || "Contract";
-if (!/^[A-Za-z][A-Za-z0-9]*$/.test(contract)) fail("contract=: letters and digits only");
-const out = o.out || `subgraph-${o.slug}`;
-const RESERVED = new Set(["id", "blockNumber", "timestamp", "txHash"]);
+// Write a starter subgraph for the events the last `query.sh prepare` indexed.
+//   node subgraph.mjs <slug> [outdir=./subgraph-<slug>] [Event1,Event2,...]
+// Reads the prepared nest ($NUTHATCH_SKILL_DIR, default ~/.nuthatch-skill): nuthatch.toml, schema.json, abis/, window_start.
+// Zero dependencies. One immutable entity per event; id = txHash.concatI32(logIndex).
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
-const events = sigs.map((s) => {
-  const m = /^\s*(?:event\s+)?([A-Za-z_]\w*)\s*\((.*)\)\s*$/.exec(s);
-  if (!m) fail(`cannot parse "${s}"`);
-  const params = m[2].trim() === "" ? [] : m[2].split(",").map((p, i) => {
-    const t = p.trim().split(/\s+/);
-    const type = t.shift(), indexed = t[0] === "indexed";
-    if (indexed) t.shift();
-    if (!/^(address|bool|string|bytes\d{0,2}|u?int\d{0,3})$/.test(type)) fail(`"${s}": param type "${type}" is not supported (elementary types only)`);
-    const name = t[0] || `param${i}`;
-    if (!/^[A-Za-z_]\w*$/.test(name)) fail(`"${s}": bad param name "${name}"`);
-    const bits = /^u?int(\d*)$/.exec(type);
-    let gql, ts = false;
-    if (type === "address" || type.startsWith("bytes")) gql = "Bytes";
-    else if (type === "bool") gql = "Boolean";
-    else if (type === "string") gql = "String";
-    else { const n = +(bits[1] || 256); gql = n <= 24 ? "Int" : "BigInt"; }   // graph-ts: <=24 bits is i32
-    return { type, indexed, name, field: RESERVED.has(name) ? name + "_" : name, gql, ts };
+const die = (m) => { console.error(`subgraph.mjs: ${m}`); process.exit(1); };
+const [slug, outArg, evArg] = process.argv.slice(2);
+if (!slug || !/^[a-z0-9][a-z0-9-]*$/.test(slug)) die('usage: subgraph.mjs <slug (a-z0-9-)> [outdir] [Event1,Event2]');
+const base = process.env.NUTHATCH_SKILL_DIR || path.join(os.homedir(), '.nuthatch-skill');
+const nest = path.join(base, 'nest');
+if (!fs.existsSync(path.join(nest, 'nuthatch.toml'))) die('no prepared nest: run query.sh prepare first');
+
+// --- nest config (tiny TOML reads; the file is machine-written by nuthatch init) ---
+const toml = fs.readFileSync(path.join(nest, 'nuthatch.toml'), 'utf8');
+const get = (k) => (toml.match(new RegExp(`^${k}\\s*=\\s*"?([^"\\n]+?)"?\\s*$`, 'm')) || [])[1];
+const chain = get('chain');
+const alias = get('alias');
+const address = get('address');
+const abiRel = get('abi');
+const evNames = (evArg ? evArg.split(',') : ((toml.match(/^events\s*=\s*\[(.*)\]/m) || [])[1] || '').split(',').map((x) => x.replace(/["\s]/g, '')).filter(Boolean));
+if (!chain || !alias || !address || !abiRel || !evNames.length) die('could not read chain/alias/address/abi/events from nuthatch.toml');
+const wsFile = path.join(base, 'window_start');
+const startBlock = fs.existsSync(wsFile) ? Number(fs.readFileSync(wsFile, 'utf8').trim()) : Number(get('start_block') || 0);
+const network = chain; // nuthatch chain names (mainnet, arbitrum-one, ...) match The Graph's network names
+
+const contract = alias.split(/[_-]/).map((w) => w[0].toUpperCase() + w.slice(1)).join('');
+const abi = JSON.parse(fs.readFileSync(path.join(nest, abiRel), 'utf8'));
+const schema = JSON.parse(fs.readFileSync(path.join(nest, 'schema.json'), 'utf8'));
+
+// --- event signatures, exact (with `indexed`) ---
+const canon = (t) => (t.type.startsWith('tuple') ? `(${t.components.map(canon).join(',')})${t.type.slice(5)}` : t.type);
+const sigOf = (e) => `${e.name}(${e.inputs.map(canon).join(',')})`;
+const graphType = (t, indexed) => {
+  if (t.type.startsWith('tuple')) die(`tuple parameter '${t.name}' is not supported by this generator`);
+  const arr = /\[\d*\]$/.test(t.type);
+  const el = t.type.replace(/(\[\d*\])+$/, '');
+  if (indexed && (arr || el === 'string' || el === 'bytes')) return { gql: 'Bytes', as: 'Bytes', cast: false }; // indexed dynamic types arrive as their hash
+  let m;
+  let one;
+  if (el === 'address') one = { gql: 'Bytes', as: 'Bytes' };
+  else if (el === 'bool') one = { gql: 'Boolean', as: 'boolean' };
+  else if (el === 'string') one = { gql: 'String', as: 'string' };
+  else if (/^bytes\d*$/.test(el)) one = { gql: 'Bytes', as: 'Bytes' };
+  else if ((m = el.match(/^(u?)int(\d*)$/))) {
+    const bits = Number(m[2] || 256);
+    const small = m[1] ? bits <= 24 : bits <= 32;   // graph-ts hands these over as i32
+    one = small ? { gql: 'Int', as: 'i32' } : { gql: 'BigInt', as: 'BigInt' };
+  } else die(`unsupported parameter type ${t.type}`);
+  return arr ? { gql: `[${one.gql}!]`, as: `Array<${one.as}>`, cast: el === 'address' } : { ...one, cast: false };
+};
+
+const RESERVED = new Set(['id', 'blockNumber', 'timestamp', 'txHash', 'logIndex']);
+const events = evNames.map((name) => {
+  const want = (schema.tables || []).find((t) => t.event.startsWith(`${name}(`));
+  const cands = abi.filter((e) => e.type === 'event' && e.name === name);
+  const e = (want && cands.find((c) => sigOf(c) === want.event)) || cands[0];
+  if (!e) die(`event ${name} is not in the ABI`);
+  const params = e.inputs.map((p, i) => {
+    let field = p.name || `param${i}`;
+    if (RESERVED.has(field)) field = `param_${field}`;
+    return { field, accessor: p.name || `param${i}`, raw: p, ...graphType(p, p.indexed) };
   });
-  return { name: m[1], params, sig: `${m[1]}(${params.map((p) => (p.indexed ? "indexed " : "") + p.type).join(",")})`,
-           abi: { type: "event", name: m[1], anonymous: false, inputs: params.map((p) => ({ indexed: p.indexed, name: p.name, type: p.type })) } };
+  const sig = `${e.name}(${e.inputs.map((p) => (p.indexed ? 'indexed ' : '') + canon(p)).join(',')})`;
+  return { name: e.name, abiEntry: e, params, sig };
 });
-if (new Set(events.map((e) => e.name)).size !== events.length) fail("two events share a name; list one signature per event name");
-for (const e of events) if (e.name === contract) fail(`contract= "${contract}" collides with event ${e.name}; pick another`);
 
-const fs = await import("node:fs"), path = await import("node:path");
-if (fs.existsSync(out)) fail(`${out} already exists; remove it or pass out=`);
-const w = (f, s) => { const p = path.join(out, f); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, s); };
+// --- write ---
+const out = path.resolve(outArg || `subgraph-${slug}`);
+fs.mkdirSync(path.join(out, 'abis'), { recursive: true });
+fs.mkdirSync(path.join(out, 'src'), { recursive: true });
+const w = (f, s) => fs.writeFileSync(path.join(out, f), s);
 
-w("schema.graphql", events.map((e) => `type ${e.name} @entity(immutable: true) {\n  id: Bytes!\n` +
-  e.params.map((p) => `  ${p.field}: ${p.gql}!\n`).join("") +
-  `  blockNumber: BigInt!\n  timestamp: BigInt!\n  txHash: Bytes!\n}\n`).join("\n"));
+w('schema.graphql', events.map((e) => `type ${e.name} @entity(immutable: true) {
+  id: Bytes!
+${e.params.map((p) => `  ${p.field}: ${p.gql}!`).join('\n')}
+  blockNumber: BigInt!
+  timestamp: BigInt!
+  txHash: Bytes!
+}
+`).join('\n'));
 
-w("subgraph.yaml", `specVersion: 1.0.0
+w(`abis/${contract}.json`, JSON.stringify(events.map((e) => e.abiEntry), null, 2) + '\n');
+
+w('subgraph.yaml', `specVersion: 1.2.0
 schema:
   file: ./schema.graphql
 dataSources:
   - kind: ethereum
     name: ${contract}
-    network: ${o.network}
+    network: ${network}
     source:
-      address: "${o.address}"
+      address: "${address}"
       abi: ${contract}
-      startBlock: ${o["start-block"]}
+      startBlock: ${startBlock}
     mapping:
       kind: ethereum/events
-      apiVersion: 0.0.7
+      apiVersion: 0.0.9
       language: wasm/assemblyscript
       entities:
-${events.map((e) => `        - ${e.name}\n`).join("")}      abis:
+${events.map((e) => `        - ${e.name}`).join('\n')}
+      abis:
         - name: ${contract}
           file: ./abis/${contract}.json
       eventHandlers:
-${events.map((e) => `        - event: ${e.sig}\n          handler: handle${e.name}\n`).join("")}      file: ./src/mapping.ts
+${events.map((e) => `        - event: ${e.sig}
+          handler: handle${e.name}`).join('\n')}
+      file: ./src/mapping.ts
 `);
 
-w(`abis/${contract}.json`, JSON.stringify(events.map((e) => e.abi), null, 2) + "\n");
-
-w("src/mapping.ts", `import {
-${events.map((e) => `  ${e.name} as ${e.name}Event,\n`).join("")}} from "../generated/${contract}/${contract}"
-import { ${events.map((e) => e.name).join(", ")} } from "../generated/schema"
+w('src/mapping.ts', `import {
+${events.map((e) => `  ${e.name} as ${e.name}Event,`).join('\n')}
+} from "../generated/${contract}/${contract}"
+import {
+${events.map((e) => `  ${e.name},`).join('\n')}
+} from "../generated/schema"
 ${events.map((e) => `
 export function handle${e.name}(event: ${e.name}Event): void {
   let entity = new ${e.name}(event.transaction.hash.concatI32(event.logIndex.toI32()))
-${e.params.map((p) => `  entity.${p.field} = event.params.${p.name}\n`).join("")}  entity.blockNumber = event.block.number
+${e.params.map((p) => `  entity.${p.field} = ${p.cast ? `changetype<Array<Bytes>>(event.params.${p.accessor})` : `event.params.${p.accessor}`}`).join('\n')}
+  entity.blockNumber = event.block.number
   entity.timestamp = event.block.timestamp
   entity.txHash = event.transaction.hash
   entity.save()
 }
-`).join("")}`);
+`).join('')}`);
 
-w("package.json", JSON.stringify({
-  name: `subgraph-${o.slug}`, version: "0.1.0", license: "MIT", private: true,
-  scripts: { codegen: "graph codegen", build: "graph build" },
-  dependencies: { "@graphprotocol/graph-cli": "^0.98.0", "@graphprotocol/graph-ts": "^0.38.0" },
-}, null, 2) + "\n");
-console.log(`wrote ${out}/  (${events.length} event${events.length > 1 ? "s" : ""}); next: cd ${out} && npm install && npx graph codegen && npx graph build`);
+w('.gitignore', 'node_modules\nbuild\ngenerated\n');
+w('package.json', JSON.stringify({
+  name: `subgraph-${slug}`,
+  version: '0.1.0',
+  private: true,
+  scripts: { codegen: 'graph codegen', build: 'graph build' },
+  dependencies: { '@graphprotocol/graph-cli': '0.98.1', '@graphprotocol/graph-ts': '0.38.2' },
+}, null, 2) + '\n');
+
+console.log(`wrote ${out}  (network ${network}, ${contract} ${address}, startBlock ${startBlock}, events ${events.map((e) => e.name).join(', ')})`);
+console.log(`next: cd ${out} && npm install && npx graph codegen && npx graph build`);
