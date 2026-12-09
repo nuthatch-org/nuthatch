@@ -2769,10 +2769,7 @@ impl<T: Transport> RpcClient<T> {
         // stray and taking the rest would read as "no logs in the range" and move the cursor past
         // blocks nobody validated (a provider answered `[m, m]` with block m-1's logs). Refuse the
         // answer instead: the endpoint cools down, the next one is asked, and the caller backs off.
-        if let Some(l) = logs
-            .iter()
-            .find(|l| !(from..=to).contains(&l.block_number))
-        {
+        if let Some(l) = logs.iter().find(|l| !(from..=to).contains(&l.block_number)) {
             let who = redact_url(&self.urls[answered_by]);
             let err = anyhow::Error::new(ClassifiedError {
                 class: FailureClass::Transient,
