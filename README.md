@@ -79,7 +79,10 @@ How fast that is, measured against Ponder, Envio and a subgraph, is in the
 The endpoints a new nest is given are for this try-out. On the bundled mainnet pair, `nuthatch doctor`
 reports `eth_getLogs` windows of 160 blocks (Tenderly) and 80 (mevblocker), and both are rate-limited.
 A 300-block window of USDC went over Tenderly's 20,000-log cap, so the same `--backfill 300` that
-finishes for WETH can stall on a busier contract.
+finishes for WETH can stall on a busier contract. On a fast chain such as Base the nest can also stay
+behind a tip that moves faster than the shared endpoints answer. When `dev` is more than 50 blocks behind
+the tip and has not closed the gap between two of its once-a-minute checks, it logs a `not catching up`
+warning that points back here.
 
 Use your own node or a paid endpoint. `--rpc` replaces the bundled pool. The first command below keeps
 the recent window. The second backfills from the deployment block:
