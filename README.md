@@ -54,8 +54,8 @@ nuthatch sql "SELECT count(*) FROM weth__transfer"
 the same terminal. `sql` asks the running instance on `127.0.0.1:8288`.
 `nuthatch stop` stops it.
 
-The installer covers macOS Apple Silicon and Linux x86_64 and aarch64, and the `export` adds its
-directory, which a fresh macOS shell lacks. `init` indexes WETH on mainnet. The block
+The installer covers macOS Apple Silicon and Intel, and Linux x86_64 and aarch64, and the `export`
+adds its directory, which a fresh macOS shell lacks. `init` indexes WETH on mainnet. The block
 carries no `#` comments because zsh, the macOS default, does not treat a pasted `#` as one: it
 passes the rest of the line on as arguments.
 
