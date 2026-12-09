@@ -33,3 +33,12 @@ You write the SQL, nuthatch runs it. Nothing here calls another LLM.
 2. The SQL you ran, in a ```sql block.
 3. At most the top 3 rows.
 4. One caveat line: "took in" = incoming Transfers in an N-day window, not a balance or proof of a swap; addresses unlabelled unless you recognise one; Ethereum mainnet only.
+
+## Optional: a starter subgraph for the same events
+Only when the user asks for a subgraph (or says they want to take this to The Graph). Never unprompted. It writes files into `./subgraph-<slug>/`, so say the folder name first.
+1. Start block: the first block nuthatch indexed, `bash <skill dir>/query.sh sql "SELECT min(block_number) AS b FROM <table>"`.
+2. Run (needs node >= 18, no other deps; refuses an existing folder):
+   `node <skill dir>/subgraph.mjs slug=<slug> network=<graph-network> address=<0x...> start-block=<b> contract=<Name> "<event signature>" ["<second signature>" ...]`
+   - `network=` is The Graph's name: `mainnet`, `arbitrum-one`, `base`, `optimism`, `matic`... (query.sh itself indexes mainnet only; for another chain pass its address and a start block you know).
+   - Signatures are exact Solidity event signatures with `indexed` and param names, e.g. `"Transfer(address indexed from,address indexed to,uint256 value)"`. One immutable entity per event; elementary param types only, anything else is refused.
+3. Tell the user to run `cd subgraph-<slug> && npm install && npx graph codegen && npx graph build`. It is a starter: handlers only save entities, no deploy step, no claim it matches nuthatch's tables 1:1.
