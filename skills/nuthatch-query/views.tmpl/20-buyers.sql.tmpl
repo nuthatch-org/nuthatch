@@ -3,9 +3,9 @@
 CREATE VIEW buyers AS
   SELECT "to" AS buyer,
          count(*) AS transfers_in,
-         SUM(value_dec) AS received_raw,
+         SUM(@AMT@_dec) AS received_raw,
          min(block_timestamp) AS first_ts,
          max(block_timestamp) AS last_ts
   FROM "@TABLE@"
-  WHERE "to" <> '0x0000000000000000000000000000000000000000' AND NOT value_overflow
+  WHERE "to" <> '0x0000000000000000000000000000000000000000' AND NOT @AMT@_overflow
   GROUP BY "to";

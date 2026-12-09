@@ -29,12 +29,12 @@ You write the SQL, nuthatch runs it. Nothing here calls another LLM.
 - The event is `TokensDelegated`; there is no `StakeDelegated` on HorizonStaking. The GRT token itself on Arbitrum is `GRT` with chain `arbitrum-one`.
 
 ## Schema (Transfer, after prepare)
-- table `<alias>__transfer` (name printed by prepare): block_number, block_timestamp (unix seconds), "from", "to" (double-quote both), value_dec, value_overflow
+- table `<alias>__transfer` (name printed by prepare): block_number, block_timestamp (unix seconds), "from", "to" (double-quote both), the amount column (`value_dec`, or `amount_dec` for UNI: named by the ABI; prepare prints it)
 - view `buyers(buyer, transfers_in, received_raw, first_ts, last_ts)`: recipients, mints excluded. Gross amount received.
 - view `net_position(addr, net_raw)`: received minus sent inside the window.
 - "who took in / accumulated / bought the most": rank by `net_position.net_raw` and show gross received from `buyers` next to it, e.g.
   `SELECT n.addr, CAST(CAST(n.net_raw AS DECIMAL(38,0))/1e18 AS BIGINT) AS net_pepe, CAST(CAST(b.received_raw AS DECIMAL(38,0))/1e18 AS BIGINT) AS received_pepe, b.transfers_in FROM net_position n JOIN buyers b ON b.buyer = n.addr ORDER BY CAST(n.net_raw AS DECIMAL(38,0)) DESC LIMIT 3`
-- `*_raw` and `value_dec` are exact decimal text. Sort with `CAST(x AS DECIMAL(38,0))`; divide by 10^decimals (prepare prints this token's decimals; PEPE, WETH, LINK, UNI: 18; USDC, USDT: 6).
+- `*_raw` and the `*_dec` amount column are exact decimal text. Sort with `CAST(x AS DECIMAL(38,0))`; divide by 10^decimals (prepare prints this token's decimals; PEPE, WETH, LINK, UNI: 18; USDC, USDT: 6).
 - timestamps: `to_timestamp(last_ts)`; "last 24h" = `block_timestamp > <now unix> - 86400`.
 
 ## The answer (keep it short, it is read in a terminal)

@@ -52,11 +52,14 @@ echo "events = [$evlist]" >> nuthatch.toml
 alias=$(awk -F'"' '/^alias/{print $2; exit}' nuthatch.toml); first_ev=${evs%%,*}
 snake=$(echo "$first_ev" | sed -E 's/([a-z0-9])([A-Z])/\1_\2/g' | tr "[:upper:]" "[:lower:]")
 table="${alias}__${snake}"
+nuthatch schema > "$base/schema.log" 2>&1 || true
 # the buyers / net_position views assume Transfer columns: only install them for Transfer
 if [ "$first_ev" = "Transfer" ]; then
-  for f in "$here"/views.tmpl/*.sql.tmpl; do sed "s/@TABLE@/$table/g" "$f" > "views/$(basename "${f%.tmpl}")"; done
+  # the value column is named by the token's ABI (value, amount, wad, ...): the non-indexed uint256 of this table
+  amt=$(jq -r --arg t "$table" '[.tables[]|select(.table==$t)|.columns[]|select(.sol_type=="uint256" and .indexed==false)][0].name // empty' schema.json 2>/dev/null || true)
+  [[ "$amt" =~ ^[a-z_][a-z0-9_]*$ ]] || amt=value
+  for f in "$here"/views.tmpl/*.sql.tmpl; do sed "s/@TABLE@/$table/g; s/@AMT@/$amt/g" "$f" > "views/$(basename "${f%.tmpl}")"; done
 fi
-nuthatch schema > "$base/schema.log" 2>&1 || true
 # chain tip, asked BEFORE the backfill starts (a busy public RPC can rate-limit); a few RPCs, a few tries
 tip=""
 for _ in 1 2 3; do
@@ -99,7 +102,7 @@ EOT
 fi
 cat <<EOT
 
-TABLE   "$table"  columns: block_number, block_timestamp (unix s), "from", "to" (double-quote these), value_dec, value_overflow
+TABLE   "$table"  columns: block_number, block_timestamp (unix s), "from", "to" (double-quote these), ${amt}_dec, ${amt}_overflow
 VIEWS   buyers(buyer, transfers_in, received_raw, first_ts, last_ts)  recipients, mints excluded
         net_position(addr, net_raw)                                    received minus sent in the window (not a balance)
 NOTES   *_raw are exact decimal text: ORDER BY CAST(received_raw AS DECIMAL(38,0)). Divide by 10^decimals (this token: $dec) for tokens.
