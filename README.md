@@ -51,7 +51,10 @@ nuthatch sql "SELECT count(*) FROM weth__transfer"
 ```
 
 `dev --detach` runs in the background and returns once the first row is indexed, so the query works in
-the same terminal. `sql` asks the running instance on `127.0.0.1:8288`.
+the same terminal. `sql` asks the running instance on `127.0.0.1:8288`; if `dev` was started with
+`--listen 127.0.0.1:8299` (because 8288 is taken), add `--url http://127.0.0.1:8299` to `sql` and `mcp`.
+Once caught up, `dev` checks for new blocks every 5 minutes by default, so a query a minute later can show
+the same `max(block_number)`; add `--poll-interval 12s` to follow the tip closely (each poll costs RPC calls).
 `nuthatch stop` stops it.
 
 The installer covers macOS Apple Silicon and Linux x86_64 and aarch64, and the `export` adds its
@@ -59,9 +62,8 @@ directory, which a fresh macOS shell lacks. `init` indexes WETH on mainnet. The 
 carries no `#` comments because zsh, the macOS default, does not treat a pasted `#` as one: it
 passes the rest of the line on as arguments.
 
-The Linux binary needs glibc 2.35 or newer to run from 4.1.0, which is also what it is built on;
-4.0.x ran on 2.34; older systems and Alpine have a static x86_64 build. On other platforms, build
-from source with Rust 1.95.0 ([docs/install.md](docs/install.md)).
+The Linux binary needs glibc 2.35 or newer (details under Install below); older systems and Alpine have a
+static x86_64 build. On other platforms, build from source with Rust 1.95.0 ([docs/install.md](docs/install.md)).
 
 `mkdir weth-nest` is where the nest goes. `init` writes `nuthatch.toml`, `abis/` and the rest into
 the current directory, and an empty one keeps a home directory clear of them. `init` creates a
@@ -77,8 +79,9 @@ How fast that is, measured against Ponder, Envio and a subgraph, is in the
 ### Bring your own RPC for real backfills
 
 The endpoints a new nest is given are for this try-out. On the bundled mainnet pair, `nuthatch doctor`
-reports `eth_getLogs` windows of 160 blocks (Tenderly) and 80 (mevblocker), and both are rate-limited.
-A 300-block window of USDC went over Tenderly's 20,000-log cap, so the same `--backfill 300` that
+reports `eth_getLogs` windows that depend on the contract: for USDC it reported 160 blocks (Tenderly) and
+80 (mevblocker), and a quieter contract gets a much wider window. Run `nuthatch doctor --address <yours>`
+for your own number. Both are rate-limited. A 300-block window of USDC went over Tenderly's 20,000-log cap, so the same `--backfill 300` that
 finishes for WETH can stall on a busier contract.
 
 Use your own node or a paid endpoint. `--rpc` replaces the bundled pool. The first command below keeps
