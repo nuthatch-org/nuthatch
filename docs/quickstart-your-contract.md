@@ -2,7 +2,7 @@
 
 Point nuthatch at one contract and get its event history as SQL tables on your own machine, with an
 MCP server your coding agent can query. No Postgres, no subgraph, no handlers to write, and no
-`eth_getLogs` windows to hand-roll. Checked against nuthatch 5.24.2. The blocks below were run
+`eth_getLogs` windows to hand-roll. Checked against nuthatch 5.25.4. The blocks below were run
 from an empty home directory against Base USDC and the Uniswap V3 USDC/WETH pool, and the timings were measured on 5.24.0.
 
 ## 1. Install
@@ -69,14 +69,18 @@ nuthatch doctor --rpc https://your-endpoint.example --address 0x833589fCD6eDb6E0
 ```
 
 It prints the widest `eth_getLogs` block range the endpoint accepts for your contract, and the
-`--window` it recommends. In plain words: `eth_getLogs` asks for a contract's logs between two blocks,
+`--window` it recommends. `dev` does not need it: without `--window` it starts at the chain default and
+adapts, widening over empty ranges and narrowing when a provider refuses a range. Pass `--window <n>` to cap the
+window at your provider's limit, or high to cross a sparse contract's history in few requests. In plain words: `eth_getLogs` asks for a contract's logs between two blocks,
 and providers refuse ranges that are too wide or that return too many logs. A **10-block limit** (the
 Alchemy free plan's "up to a 10 block range" error) means a day of Ethereum, 7,200 blocks, is
 720 or more requests instead of one. Wider is faster; a result cap of 10,000 logs makes a busy contract
 need narrower windows whatever the range limit says.
 
-Measured on 25 November 2026 with `nuthatch doctor --address`. These are measurements of one account
-on one day, not vendor claims, and plans change:
+Measured on 25 November 2026 with `nuthatch doctor --address`. The window depends on how many logs the
+contract emits, so a quieter contract gets a much wider one (a fresh-install test on the Uniswap V3 USDC/WETH pool measured 10240 / 5120 blocks on the same bundled
+mainnet endpoints); treat the numbers below as for that contract.
+These are measurements of one account on one day, not vendor claims, and plans change:
 
 | Endpoint | Chain | Widest window measured | Note |
 |---|---|---|---|
@@ -113,14 +117,20 @@ nuthatch dev --backfill 300
 
 `--backfill 300` starts 300 blocks behind the tip (about an hour on Ethereum, ten minutes on Base), so
 there are rows in seconds on a good endpoint. Without it `dev` backfills from the deployment block.
-`dev` logs `caught up to tip` when it has the recent window and then follows the chain.
+`dev` logs `caught up to tip` when it has the recent window and then follows the chain. Once caught up
+it checks for new blocks every 5 minutes by default, so a query a minute later can show the same
+`max(block_number)`. Add `--poll-interval 12s` to follow the tip closely (each poll costs RPC calls).
 
 ## 5. Three SQL queries
 
-In a second terminal, in the same directory. Tables are `{alias}__{event}`. List them with `.tables`
-in the REPL (`nuthatch sql`), which is also where `.schema usdc__transfer` shows the columns.
+In a second terminal, in the same directory. Tables are `{alias}__{event}`. List them by running
+`nuthatch sql` with no query to open the REPL, then typing `.tables` (the one-shot form refuses it, and
+`SELECT table_name FROM information_schema.tables` works there). The REPL is also where `.schema usdc__transfer` shows the columns.
 `from` is a SQL reserved word, so double-quote it. Token amounts are raw integers in a text column:
-`value_dec` is the same number as a decimal you can sum (USDC has 6 decimals).
+`value_dec` is the same number as a decimal you can sum (USDC has 6 decimals). Integer fields are stored
+as text; those wider than 64 bits also get `_dec` (a `DECIMAL(38,0)`, sum-able) and `_overflow`
+(true when the value exceeds 38 digits, so `_dec` is NULL). An unaliased `count(*)` prints as `count_star()`:
+alias it (`count(*) AS n`).
 
 ```sh
 nuthatch sql 'SELECT count(*) AS transfers, min(block_number) AS first_block, max(block_number) AS last_block FROM usdc__transfer'
@@ -177,6 +187,6 @@ skill into the directory. Other clients: [AGENTS.md](../AGENTS.md#mcp).
   `--dir` is not the nest directory.
 - **`no table`**: your `--alias` is the prefix; `.tables` lists the names.
 - **Port 8288 is taken**: `nuthatch dev --listen 127.0.0.1:8299`, and `--url http://127.0.0.1:8299` on
-  `sql` and `mcp`.
+  every later `sql` and `mcp` (plain `nuthatch sql` refuses to answer from a different nest on 8288).
 - **`no contract code` or no verified ABI**: check `--chain`; for an unverified contract pass `--abi`.
 - Stuck anyway: [Discord](https://discord.gg/p9Xc45txWa), or [exit codes](cli-errors.md).
