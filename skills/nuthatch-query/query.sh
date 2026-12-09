@@ -17,7 +17,7 @@ case "$cmd" in
   prepare) shift ;;
 esac
 tok=${1:?token address or symbol}; days=${2:-7}
-case "$(echo "$tok" | tr a-z A-Z)" in   # a few well-known mainnet tokens; anything else: pass the 0x address
+case "$(echo "$tok" | tr "[:lower:]" "[:upper:]")" in   # a few well-known mainnet tokens; anything else: pass the 0x address
   PEPE) tok=0x6982508145454Ce325dDbE47a25d4ec3d2311933;;
   SHIB) tok=0x95aD61b0a150d79219dCF64E1E6Cc01f0B64C4cE;;
   WETH) tok=0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2;;
@@ -39,7 +39,7 @@ for f in "$here"/views.tmpl/*.sql.tmpl; do sed "s/@TABLE@/$table/g" "$f" > "view
 nuthatch schema > "$base/schema.log" 2>&1 || true
 # chain tip, asked BEFORE the backfill starts (a busy public RPC can rate-limit); a few RPCs, a few tries
 tip=""
-for try in 1 2 3; do
+for _ in 1 2 3; do
   for rpc in ${NUTHATCH_RPC:-} https://ethereum-rpc.publicnode.com https://mainnet.gateway.tenderly.co https://eth.drpc.org; do
     r=$(curl -s -m 5 -X POST -H 'content-type: application/json' --data '{"jsonrpc":"2.0","id":1,"method":"eth_blockNumber","params":[]}' "$rpc" | jq -r '.result // empty' 2>/dev/null || true)
     case "$r" in 0x[0-9a-fA-F]*) tip=$((r)); break 2;; esac
@@ -47,7 +47,7 @@ for try in 1 2 3; do
   sleep 1
 done
 [ -n "$tip" ] || { echo "could not read the chain tip from public RPCs; try again in a minute"; exit 2; }
-nuthatch dev --detach --seal-direct --concurrency 8 --backfill "$blocks" --listen 127.0.0.1:$port > "$base/dev.out" 2>&1 || { tail -5 "$base/dev.out"; exit 1; }
+nuthatch dev --detach --seal-direct --concurrency 8 --backfill "$blocks" --listen "127.0.0.1:$port" > "$base/dev.out" 2>&1 || { tail -5 "$base/dev.out"; exit 1; }
 s=$(now)
 while :; do   # caught up = provenance.as_of within 100 blocks of the tip seen at start
   a=$(curl -sf -G "http://127.0.0.1:$port/sql" --data-urlencode "q=select count(*) n from \"$table\"" 2>/dev/null || true)

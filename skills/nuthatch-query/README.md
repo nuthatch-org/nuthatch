@@ -6,7 +6,7 @@ and shows it to you.
 
 Install (pick one):
 
-    npx skills add nuthatch-org/nuthatch --skill nuthatch-query -a claude-code -g -y
+    npx skills add nuthatch-org/nuthatch      (then pick nuthatch-query and Claude Code)
     curl -fsSL https://raw.githubusercontent.com/nuthatch-org/nuthatch/main/skills/nuthatch-query/get.sh | sh
 
 Needs bash, curl, jq and perl. Installs the nuthatch binary to ~/.local/bin if it is not on PATH.
