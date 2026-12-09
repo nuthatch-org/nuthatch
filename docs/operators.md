@@ -18,9 +18,12 @@ lives in the [issue queue](https://github.com/nuthatch-org/nuthatch/issues)
 explains how to read it and the [RFC index](rfcs/README.md) says what each RFC is.
 
 Written against **2.0.0** (2026-08-06) and re-read against **4.10.1** on 2026-10-05, by running
-what it describes: every command, flag, route, metric name and default below was checked against
-that binary or its source, and the figures that could not be re-sourced were removed. A figure that
-names its date is a measurement from that day, not a promise about today. Read
+what it describes: every command, flag, route, metric name and default was then checked against
+that binary or its source, and the figures that could not be re-sourced were removed. On 2026-12-08
+every `--flag` this file names on a line with `nuthatch` in it was matched against the `--help` of
+the **5.25.4** release binary (checksum-verified); routes, metric names and defaults were not
+re-checked since 4.10.1. A figure that names its date is a measurement from that day, not a
+promise about today. Read
 [Known gaps](#known-gaps) before exposing `/sql`.
 
 ---

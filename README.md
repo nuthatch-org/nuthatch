@@ -552,6 +552,20 @@ lies about a flag ([RFC-0017](docs/rfcs/0017-builder-skill.md)).
 
 ---
 
+## Use it from Grok Bot
+
+Ask onchain questions in plain English ("who accumulated the most PEPE this week?"). The skill indexes recent ERC-20 Transfers from public RPCs (no API key) into a local SQL store; the bot writes the SQL.
+
+Install:
+
+    npx skills add nuthatch-org/nuthatch --skill nuthatch-query -a claude-code -g
+
+Or paste to Grok Bot: `install the nuthatch-query skill from https://github.com/nuthatch-org/nuthatch/tree/main/skills/nuthatch-query`
+
+By hand: `curl -fsSL https://raw.githubusercontent.com/nuthatch-org/nuthatch/main/skills/nuthatch-query/install.sh | bash`
+
+"Accumulated" = received minus sent inside the window (`net_position`). It is not a balance; pools and exchanges show up too. Ethereum mainnet only.
+
 ## Everything else it can do
 
 - [viem + Next.js template](templates/viem-next/): a Base USDC transfer page backed by a local nest.

@@ -11,6 +11,9 @@ mkdir -p "$dest/views.tmpl"
 for f in SKILL.md query.sh install.sh views.tmpl/20-buyers.sql.tmpl views.tmpl/30-net_position.sql.tmpl; do
   curl -fsSL "$raw/$f" -o "$dest/$f"
 done
+for f in subgraph.mjs README.md; do   # optional files: skip quietly if this ref lacks them
+  curl -fsSL "$raw/$f" -o "$dest/$f" 2>/dev/null || rm -f "$dest/$f"
+done
 chmod +x "$dest/query.sh" "$dest/install.sh"
 bash "$dest/install.sh"
 echo "nuthatch-query skill installed in $dest. In Claude Code, ask e.g.: who took in the most pepe this week?"

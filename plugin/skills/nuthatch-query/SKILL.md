@@ -14,7 +14,7 @@ You write the SQL, nuthatch runs it. Nothing here calls another LLM.
 ## Answer a question
 1. Pick the token or contract (a 0x address, or PEPE / SHIB / WETH / USDC / USDT / LINK / UNI / GRT), the chain (`mainnet`, the default, or `arbitrum-one`) and a window in days ("this week" = 7, the default; 30 takes ~25 s; never above 30).
 2. Index it: `bash <skill dir>/query.sh prepare <token|0xContract> <days> [chain] [events]`
-   `events` is a comma list of event names (default `Transfer`). It prints the table name(s), caveats and, for Transfer, the views and a default top-10 recipients table (~10 s on mainnet, ~20-30 s on Arbitrum for 7 days).
+   `events` is a comma list of event names (default `Transfer`). It prints the table name(s), caveats and, for Transfer, the views and a default top-10 accumulators table (net_position) (~10 s on mainnet, ~20-30 s on Arbitrum for 7 days).
    For a non-Transfer event there are no default views: run `SELECT * FROM "<table>" LIMIT 1` first to see the columns.
    Arbitrum uses a keyless public RPC (Tenderly gateway); if it rate-limits, `prepare` retries and may report the 240 s cap: retry with fewer days.
 3. Then answer the user's exact question with ONE read-only SELECT you write yourself, run with
@@ -34,7 +34,7 @@ You write the SQL, nuthatch runs it. Nothing here calls another LLM.
 - view `net_position(addr, net_raw)`: received minus sent inside the window.
 - "who took in / accumulated / bought the most": rank by `net_position.net_raw` and show gross received from `buyers` next to it, e.g.
   `SELECT n.addr, CAST(CAST(n.net_raw AS DECIMAL(38,0))/1e18 AS BIGINT) AS net_pepe, CAST(CAST(b.received_raw AS DECIMAL(38,0))/1e18 AS BIGINT) AS received_pepe, b.transfers_in FROM net_position n JOIN buyers b ON b.buyer = n.addr ORDER BY CAST(n.net_raw AS DECIMAL(38,0)) DESC LIMIT 3`
-- `*_raw` and `value_dec` are exact decimal text. Sort with `CAST(x AS DECIMAL(38,0))`; divide by 10^decimals (PEPE, WETH, LINK, UNI: 18; USDC, USDT: 6).
+- `*_raw` and `value_dec` are exact decimal text. Sort with `CAST(x AS DECIMAL(38,0))`; divide by 10^decimals (prepare prints this token's decimals; PEPE, WETH, LINK, UNI: 18; USDC, USDT: 6).
 - timestamps: `to_timestamp(last_ts)`; "last 24h" = `block_timestamp > <now unix> - 86400`.
 
 ## The answer (keep it short, it is read in a terminal)

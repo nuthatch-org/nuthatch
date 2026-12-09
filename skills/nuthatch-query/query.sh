@@ -41,7 +41,9 @@ case "$chain" in
 esac
 blocks=$((days*bpd)); T0=$(now)
 [ -d "$nest" ] && (cd "$nest" && nuthatch stop >/dev/null 2>&1 || true)
-rm -rf "$base"; mkdir -p "$nest"; cd "$nest"
+# Only ever delete what this script creates: the nest subdir and its own logs, never $base itself.
+case "${base%/}" in ""|/|"${HOME%/}") echo "refusing: NUTHATCH_SKILL_DIR='$base' is empty, / or \$HOME"; exit 1;; esac
+rm -rf "$nest"; rm -f "$base"/init.log "$base"/schema.log "$base"/dev.out "$base"/window_start; mkdir -p "$nest"; cd "$nest"
 echo "indexing $tok on $chain, last $days days (~$blocks blocks), events $evs, public RPCs"
 initrpc=(); [ "$chain" = "arbitrum-one" ] && initrpc=(--rpc "${tips%% *}")
 nuthatch init "$tok" --chain "$chain" "${initrpc[@]}" > "$base/init.log" 2>&1 || { tail -5 "$base/init.log"; exit 1; }
@@ -77,6 +79,14 @@ while :; do   # caught up = provenance.as_of within $tol blocks of the tip seen 
   [ $(( $(now) - s )) -gt 240000 ] && { echo "backfill cap (240s) hit; try fewer days"; nuthatch stop >/dev/null 2>&1; exit 2; }
   sleep 0.25
 done
+# decimals() (selector 0x313ce567) from the same RPC; fall back to 18 if the call fails or looks wrong.
+dec=""
+for rpc in ${NUTHATCH_RPC:-} $tips; do
+  dec=$(curl -s -m 5 -X POST -H 'content-type: application/json' --data "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"eth_call\",\"params\":[{\"to\":\"$tok\",\"data\":\"0x313ce567\"},\"latest\"]}" "$rpc" | jq -r '.result // empty' 2>/dev/null || true)
+  [ -n "$dec" ] && break
+done
+if [[ "$dec" =~ ^0x0*([0-9a-fA-F]{1,2})$ ]] && [ $((16#${BASH_REMATCH[1]})) -le 36 ]; then dec=$((16#${BASH_REMATCH[1]})); else dec=18; fi
+scale=1$(printf '%0*d' "$dec" 0); [ "$dec" -eq 0 ] && scale=1
 echo "indexed $(jq '.rows[0].n' <<<"$a") $first_ev rows in $(( ($(now)-T0)/1000 )) s"
 if [ "$first_ev" != "Transfer" ]; then
   cat <<EOT
@@ -92,11 +102,11 @@ cat <<EOT
 TABLE   "$table"  columns: block_number, block_timestamp (unix s), "from", "to" (double-quote these), value_dec, value_overflow
 VIEWS   buyers(buyer, transfers_in, received_raw, first_ts, last_ts)  recipients, mints excluded
         net_position(addr, net_raw)                                    received minus sent in the window (not a balance)
-NOTES   *_raw are exact decimal text: ORDER BY CAST(received_raw AS DECIMAL(38,0)). Divide by 10^decimals (PEPE=18) for tokens.
+NOTES   *_raw are exact decimal text: ORDER BY CAST(received_raw AS DECIMAL(38,0)). Divide by 10^decimals (this token: $dec) for tokens.
         "buyer" = recipient of Transfers; routers/pools/exchanges appear too. Window is $days days, not full history.
         Write ONE read-only SELECT, run: $here/query.sh sql "<SELECT ...>"
 
-DEFAULT ANSWER: top 10 recipients in the window
+DEFAULT ANSWER: top 10 accumulators (net_position) in the window
 EOT
-"$here/query.sh" sql "SELECT buyer, transfers_in, CAST(CAST(received_raw AS DECIMAL(38,0))/1000000000000000000 AS BIGINT) AS received_tokens_if_18dec, to_timestamp(last_ts) AS last_seen FROM buyers ORDER BY CAST(received_raw AS DECIMAL(38,0)) DESC LIMIT 10" || true
+"$here/query.sh" sql "SELECT addr, CAST(CAST(net_raw AS DECIMAL(38,0))/$scale AS BIGINT) AS net_tokens FROM net_position ORDER BY CAST(net_raw AS DECIMAL(38,0)) DESC LIMIT 10" || true
 echo "PASTE-TO-ANSWER $(( ($(now)-T0)/1000 )) s"
