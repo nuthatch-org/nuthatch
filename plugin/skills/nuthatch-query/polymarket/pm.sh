@@ -125,20 +125,23 @@ prepare)
   # Which outcome to rank: the winner if resolved, else the first outcome (buyers outcome=<name> picks another).
   if [ -z "$win" ]; then win=0; fi
   wtok=$(cut -d, -f$((win + 1)) <<<"$tokens")
-  # News moment, inferred from price: first minute the outcome's VWAP is >= 0.90 after a minute < 0.60;
+  # News moment, inferred from price: first minute the outcome's VWAP is >= 0.90 after a minute < 0.60
+  # and stays >= 0.85 for the next 10 minutes (a one-minute blip is not a jump);
   # then the move starts at the first block, in the 5 min before the first >= 0.90 fill, whose top fill
-  # price is >= 0.035 above the median block-top price of the 5-15 min before.
+  # price is >= 0.025 above the median block-top price of the 5-15 min before.
   px='CASE WHEN side = 0 THEN CAST("makerAmountFilled_dec" AS DOUBLE) / CAST("takerAmountFilled_dec" AS DOUBLE) ELSE CAST("takerAmountFilled_dec" AS DOUBLE) / CAST("makerAmountFilled_dec" AS DOUBLE) END'
   vw="SUM(CASE WHEN side = 0 THEN CAST(\"makerAmountFilled_dec\" AS DOUBLE) ELSE CAST(\"takerAmountFilled_dec\" AS DOUBLE) END) / SUM(CASE WHEN side = 0 THEN CAST(\"takerAmountFilled_dec\" AS DOUBLE) ELSE CAST(\"makerAmountFilled_dec\" AS DOUBLE) END)"
   hi_min=$(qj "SELECT CAST(block_timestamp / 60 AS BIGINT) AS m, $vw AS p FROM $fills WHERE \"tokenId\" = '$wtok' AND block_timestamp BETWEEN $from_ts AND $end_ts GROUP BY 1 ORDER BY 1" \
-    | jq -rs 'reduce .[] as $r ({low:false, hit:null}; if .hit then . elif $r.p < 0.6 then .low = true elif ($r.p >= 0.9 and .low) then .hit = $r.m else . end) | .hit // empty')
-  cutoff=$end_ts; how="no jump found (no minute >= 0.90 after one < 0.60): ranking the whole window"
+    | jq -rs '. as $a | first(range(0; $a | length) as $i | select($a[$i].p >= 0.9
+        and ([$a[:$i][] | select(.p < 0.6)] | length) > 0
+        and ([$a[$i:][] | select(.m < $a[$i].m + 10 and .p < 0.85)] | length) == 0) | $a[$i].m) // empty')
+  cutoff=$end_ts; how="no jump found (no sustained move from < 0.60 to >= 0.90): ranking the whole window"
   if [ -n "$hi_min" ]; then
     t_hi=$(qj "SELECT MIN(block_timestamp) AS t FROM $fills WHERE \"tokenId\" = '$wtok' AND block_timestamp >= $((hi_min * 60)) AND $px >= 0.9" | jq -r .t)
     cutoff=$(qj "SELECT block_timestamp AS t, MAX($px) AS p FROM $fills WHERE \"tokenId\" = '$wtok' AND block_timestamp BETWEEN $((t_hi - 900)) AND $t_hi GROUP BY 1 ORDER BY 1" \
       | jq -rs --argjson th "$t_hi" '([.[] | select(.t < $th - 300) | .p] | sort) as $b
           | (if ($b | length) > 0 then $b[($b | length) / 2 | floor] else 1 end) as $base
-          | ([.[] | select(.t >= $th - 300 and .p >= $base + 0.035) | .t] | min) // $th')
+          | ([.[] | select(.t >= $th - 300 and .p >= $base + 0.025) | .t] | min) // $th')
     how="price jump starts $(date -u -d @"$cutoff" +%FT%TZ) (inferred from fills, not from a news report)"
   fi
   cat > "$envf" <<EOT
