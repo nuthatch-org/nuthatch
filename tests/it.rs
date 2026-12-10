@@ -248,6 +248,8 @@ mod shipped_endpoints;
 mod single_host_backfill;
 #[path = "skill_commands.rs"]
 mod skill_commands;
+#[path = "skill_query_erc20_transfer.rs"]
+mod skill_query_erc20_transfer;
 #[path = "tape_clean.rs"]
 mod tape_clean;
 #[path = "tip_gauges_are_published_per_nest.rs"]
