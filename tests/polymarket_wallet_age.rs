@@ -35,21 +35,34 @@ echo "status=$st out=[$out]"
         .output()
         .unwrap();
     let so = String::from_utf8_lossy(&o.stdout);
-    assert!(so.contains("status=1"), "wallet_age must fail: {so}\n{}", String::from_utf8_lossy(&o.stderr));
-    assert!(so.contains("out=[]"), "nothing may be printed as an age: {so}");
+    assert!(
+        so.contains("status=1"),
+        "wallet_age must fail: {so}\n{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert!(
+        so.contains("out=[]"),
+        "nothing may be printed as an age: {so}"
+    );
     assert!(so.contains("cache_bytes=0"), "nothing may be cached: {so}");
 
     // The callers report it as unknown rather than old.
     let text = std::fs::read_to_string(&pm).unwrap();
     assert!(text.contains("age unknown"), "pm.sh must say 'age unknown'");
-    assert!(text.contains("fresh=unknown"), "alerts must flag unknown ages");
+    assert!(
+        text.contains("fresh=unknown"),
+        "alerts must flag unknown ages"
+    );
 }
 
 #[test]
 fn no_hardcoded_polygon_provider() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let pm = std::fs::read_to_string(root.join("skills/nuthatch-query/polymarket/pm.sh")).unwrap();
-    assert!(!pm.contains("drpc"), "REVIEW.md allows only GraphOps or Alchemy as hard-coded providers");
+    assert!(
+        !pm.contains("drpc"),
+        "REVIEW.md allows only GraphOps or Alchemy as hard-coded providers"
+    );
     let sk = Command::new("bash")
         .arg(root.join("skills/nuthatch-query/polymarket/pm.sh"))
         .arg("buyers")
