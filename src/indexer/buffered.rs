@@ -336,7 +336,8 @@ impl WindowBuffer {
 struct NestView {
     addresses: Vec<String>,
     topic0s: Vec<String>,
-    start_block: Option<u64>,
+    /// [`NestIngest::range_floor`], refreshed once a late `prepare` has recorded the cold start.
+    range_floor: u64,
     registry: Arc<DecodeRegistry>,
     factory: Option<Arc<FactorySet>>,
     children: ChildRegistry,
@@ -353,7 +354,7 @@ impl NestView {
         Self {
             addresses: n.addresses.clone(),
             topic0s: n.topic0s.clone(),
-            start_block: n.start_block,
+            range_floor: n.range_floor(),
             registry: n.registry.clone(),
             factory: n.factory.clone(),
             children: n.children.clone(),
@@ -911,7 +912,7 @@ fn apply_command(
 struct ExtractInputs {
     addresses: Vec<String>,
     topic0s: Vec<String>,
-    start_block: Option<u64>,
+    range_floor: u64,
     factory: Option<(Arc<DecodeRegistry>, Arc<FactorySet>, ChildRegistry)>,
 }
 
@@ -1072,7 +1073,7 @@ impl Extraction<'_> {
                     .map(|v| ExtractInputs {
                         addresses: v.addresses.clone(),
                         topic0s: v.topic0s.clone(),
-                        start_block: v.start_block,
+                        range_floor: v.range_floor,
                         factory: v
                             .factory
                             .clone()
@@ -1214,11 +1215,7 @@ impl Extraction<'_> {
             .then(|| u_topics.iter().map(|t| t.to_ascii_lowercase()).collect());
         let fetch_from = overlap_from(
             next,
-            inputs
-                .iter()
-                .map(|n| n.start_block.unwrap_or(0))
-                .min()
-                .unwrap_or(0),
+            inputs.iter().map(|n| n.range_floor).min().unwrap_or(0),
         );
         let factories: Vec<UnionFactory<'_>> = inputs
             .iter()
@@ -1507,7 +1504,7 @@ async fn window_logs(
     next: u64,
     stats: &BufferStats,
 ) -> Result<NestLogs> {
-    let from = overlap_from(next, nest.start_block.unwrap_or(0));
+    let from = overlap_from(next, nest.range_floor());
     let asked_for = |c: &str, children: &ChildRegistry| {
         w.asked
             .as_ref()
@@ -1778,6 +1775,7 @@ async fn nest_task(
                     next = n;
                     sup.prepared[0] = true;
                     sup.mark_progress(0);
+                    slot.view.lock().unwrap().range_floor = nest.range_floor();
                     slot.next.store(next, Ordering::Release);
                     slot.prepared.store(true, Ordering::Release);
                     shared.bump();
@@ -1909,7 +1907,7 @@ async fn nest_task(
             Pick::Own { to, tip } => {
                 stats.own_fetches.fetch_add(1, Ordering::Relaxed);
                 nest.metrics.set_fetch_window(to - next + 1);
-                let from = overlap_from(next, nest.start_block.unwrap_or(0));
+                let from = overlap_from(next, nest.range_floor());
                 match nest.fetch_window(source, from, to).await {
                     Err(e) if narrowing_can_help(&e, next, to) && next < to => {
                         chunker.too_large();

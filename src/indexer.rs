@@ -16996,6 +16996,95 @@ template = "pool"
             .collect()
     }
 
+    /// `--backfill N` stores nothing below tip-N and asks for nothing below it, whichever cursor
+    /// drives the nest. `b` fails its first window, so on the buffered cursor it comes back behind
+    /// extraction and fetches for itself. With `older`, `a` resumes a longer history, so the shared
+    /// window reaches below FROM and each other nest has to cut it to its own floor.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_backfill_cold_start_stores_nothing_below_tip_minus_n() {
+        const TIP: u64 = 45;
+        const FROM: u64 = TIP - 10;
+        for (kind, older) in [
+            (None, false),
+            (Some(CursorKind::Shared), false),
+            (Some(CursorKind::Buffered(4)), false),
+            (Some(CursorKind::Shared), true),
+            (Some(CursorKind::Buffered(4)), true),
+        ] {
+            let solo = kind.is_none();
+            let label = match &kind {
+                None => "solo",
+                Some(CursorKind::Shared) => "shared",
+                Some(CursorKind::Buffered(_)) => "buffered",
+            };
+            let root = tempfile::tempdir().unwrap();
+            let mut nests = s0_nests(root.path(), false).await;
+            for n in &mut nests {
+                n.start_block = Some(1);
+            }
+            if solo {
+                nests.truncate(1);
+            } else {
+                fail_windows_of(&nests[1].dir, 1);
+            }
+            if older {
+                let store = &nests[0].store;
+                store.set_meta(START_BLOCK_KEY, "20").unwrap();
+                store
+                    .set_meta(LAST_BLOCK_KEY, &(FROM - 1).to_string())
+                    .unwrap();
+            }
+            let stores: Vec<_> = nests.iter().map(|n| n.store.clone()).collect();
+            let source = Arc::new(RecordingSource {
+                inner: FilteringSource {
+                    logs: three_transfer_chain(TIP),
+                },
+                calls: Default::default(),
+            });
+            let task = match kind {
+                None => tokio::spawn(index_loop(
+                    source.clone(),
+                    nests.pop().unwrap(),
+                    Some(TIP - FROM),
+                    false,
+                    1,
+                    3,
+                )),
+                Some(kind) => spawn_test_cursor(
+                    kind,
+                    source.clone(),
+                    nests,
+                    Some(TIP - FROM),
+                    3,
+                    Arc::new(crate::health::RuntimeHealth::new()),
+                    false,
+                    None,
+                ),
+            };
+            wait_for(label, std::time::Duration::from_secs(60), || {
+                stores
+                    .iter()
+                    .all(|s| last_block_of(s.as_ref()) == Some(TIP))
+            })
+            .await;
+            task.abort();
+
+            for s in stores.iter().skip(usize::from(older)) {
+                let below = s.entities_in_range(0, FROM - 1).unwrap();
+                assert!(below.is_empty(), "{label}: rows below {FROM}: {below:?}");
+                assert!(
+                    !s.entities_in_range(FROM, FROM).unwrap().is_empty(),
+                    "{label}: nothing stored at {FROM}"
+                );
+            }
+            let calls = source.calls.lock().unwrap().clone();
+            assert!(
+                older || calls.iter().all(|c| c.0 >= FROM),
+                "{label}: asked below {FROM} (from, to, addresses): {calls:?}"
+            );
+        }
+    }
+
     async fn wait_for(what: &str, within: std::time::Duration, mut done: impl FnMut() -> bool) {
         let deadline = std::time::Instant::now() + within;
         while !done() {
