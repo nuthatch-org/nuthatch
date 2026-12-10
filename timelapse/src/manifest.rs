@@ -65,7 +65,8 @@ fn registry_hash(config: &Config, files: &BTreeMap<String, Vec<u8>>) -> Result<S
         let raw = files
             .get(path.trim_start_matches("./"))
             .with_context(|| format!("no ABI {path}"))?;
-        serde_json::from_slice(raw).with_context(|| format!("parsing ABI {path}"))
+        let text = std::str::from_utf8(raw).with_context(|| format!("ABI {path} is not UTF-8"))?;
+        nuthatch_decode::abi::parse_str(text).with_context(|| format!("parsing ABI {path}"))
     };
     let mut specs = Vec::with_capacity(config.contracts.len());
     for c in &config.contracts {

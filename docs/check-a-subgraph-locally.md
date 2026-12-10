@@ -11,6 +11,11 @@ Everything below was measured on 2026-11-11 with the published 5.19.0 binary and
 the scaffold `graph init --from-contract` writes for one mainnet ERC-721
 (`0xBC4CA0EdA7647A8aB7C2061c2E118A18a936f13D`, four events).
 
+Re-checked on 2026-12-08 with 5.25.4: the commands and flags below still exist and `port-report` and `port-emit` still
+stay out of `nuthatch --help`. On a one-event USDC subgraph written for the check, the default build's `port-emit` answered
+0 of 5 exact fields because the entity id is `transaction.hash.concatI32(logIndex)`, as described below. The numbers
+below are the 2026-11-11 measurements.
+
 ## What it checks
 
 ### 1. The manifest, the ABIs and the events
@@ -65,6 +70,25 @@ schema gives them, so `select * from transfer` returns `from`, `to`, `tokenId`, 
 the view with the reason.
 
 `port-report` and `port-emit` are authoring tools and are not listed in `nuthatch --help`.
+
+### Manifests that are templates
+
+Most large subgraph repositories (Uniswap v3, Aave, Balancer v2) do not keep a `subgraph.yaml`. They keep
+a `*.template.yaml` with `{{network}}`-style placeholders and render it per network at build time.
+`init --from-subgraph` needs the rendered file and says so only obliquely (`manifest declares no
+network on any EVM dataSource`, or `subgraph manifest is not valid YAML`). Render it first with the
+repository's own tool (mustache or handlebars, see its `package.json`), write the result next to the
+`abis/` directory, and point `init` at it. A deployed subgraph's IPFS CID needs no rendering.
+
+Aave's ABI files are Hardhat build artifacts, one JSON object per contract with the ABI array under
+`abi`, and `init` stops on them with `invalid type: map, expected a valid JSON ABI sequence`; extract
+the array first, `jq .abi <artifact>.json > abis/Pool.json`.
+
+A template for a contract a factory creates is written with a warning (`has no creating event in this
+manifest`, or a list of candidate events). The warning names the manifest's PascalCase name while
+`nuthatch.toml` holds the snake_case one (`AToken` / `a_token`); add a `[[factories]]` rule using the
+`toml` name, see [factories.md](factories.md). Until you do, that template's tables stay empty, which
+is what to expect from the Aave v3 `Pool` tables on a short backfill.
 
 ## What it does not check
 
