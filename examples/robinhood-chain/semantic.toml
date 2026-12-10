@@ -37,6 +37,51 @@ reserved_words = [
 big_ints = ["value"]
 overflows_dec = ["value"]
 
+[table.amd__transfer_with_scaled_u_i]
+description = "`TransferWithScaledUI(address,address,uint256,uint256)` events emitted by the `amd` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per TransferWithScaledUI(address,address,uint256,uint256) event"
+
+[table.amd__transfer_with_scaled_u_i.columns]
+from = "The `from` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+to = "The `to` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+uiValue = "The `uiValue` uint256 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+value = "The `value` uint256 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+
+[table.amd__transfer_with_scaled_u_i.footguns]
+reserved_words = [
+    "from",
+    "to",
+]
+big_ints = [
+    "value",
+    "uiValue",
+]
+overflows_dec = [
+    "value",
+    "uiValue",
+]
+
+[table.amd__u_i_multiplier_updated]
+description = "`UIMultiplierUpdated(uint256,uint256,uint256)` events emitted by the `amd` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per UIMultiplierUpdated(uint256,uint256,uint256) event"
+
+[table.amd__u_i_multiplier_updated.columns]
+effectiveAtTimestamp = "The `effectiveAtTimestamp` uint256 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+newMultiplier = "The `newMultiplier` uint256 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+oldMultiplier = "The `oldMultiplier` uint256 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+
+[table.amd__u_i_multiplier_updated.footguns]
+big_ints = [
+    "oldMultiplier",
+    "newMultiplier",
+    "effectiveAtTimestamp",
+]
+overflows_dec = [
+    "oldMultiplier",
+    "newMultiplier",
+    "effectiveAtTimestamp",
+]
+
 [table.nvda__approval]
 description = "`Approval(address,address,uint256)` events emitted by the `nvda` contract. (seeded from the ABI - edit semantic.toml to improve this)"
 grain = "one row per Approval(address,address,uint256) event"
@@ -67,6 +112,51 @@ reserved_words = [
 big_ints = ["value"]
 overflows_dec = ["value"]
 
+[table.nvda__transfer_with_scaled_u_i]
+description = "`TransferWithScaledUI(address,address,uint256,uint256)` events emitted by the `nvda` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per TransferWithScaledUI(address,address,uint256,uint256) event"
+
+[table.nvda__transfer_with_scaled_u_i.columns]
+from = "The `from` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+to = "The `to` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+uiValue = "The `uiValue` uint256 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+value = "The `value` uint256 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+
+[table.nvda__transfer_with_scaled_u_i.footguns]
+reserved_words = [
+    "from",
+    "to",
+]
+big_ints = [
+    "value",
+    "uiValue",
+]
+overflows_dec = [
+    "value",
+    "uiValue",
+]
+
+[table.nvda__u_i_multiplier_updated]
+description = "`UIMultiplierUpdated(uint256,uint256,uint256)` events emitted by the `nvda` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per UIMultiplierUpdated(uint256,uint256,uint256) event"
+
+[table.nvda__u_i_multiplier_updated.columns]
+effectiveAtTimestamp = "The `effectiveAtTimestamp` uint256 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+newMultiplier = "The `newMultiplier` uint256 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+oldMultiplier = "The `oldMultiplier` uint256 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+
+[table.nvda__u_i_multiplier_updated.footguns]
+big_ints = [
+    "oldMultiplier",
+    "newMultiplier",
+    "effectiveAtTimestamp",
+]
+overflows_dec = [
+    "oldMultiplier",
+    "newMultiplier",
+    "effectiveAtTimestamp",
+]
+
 [table.spy__approval]
 description = "`Approval(address,address,uint256)` events emitted by the `spy` contract. (seeded from the ABI - edit semantic.toml to improve this)"
 grain = "one row per Approval(address,address,uint256) event"
@@ -96,6 +186,51 @@ reserved_words = [
 ]
 big_ints = ["value"]
 overflows_dec = ["value"]
+
+[table.spy__transfer_with_scaled_u_i]
+description = "`TransferWithScaledUI(address,address,uint256,uint256)` events emitted by the `spy` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per TransferWithScaledUI(address,address,uint256,uint256) event"
+
+[table.spy__transfer_with_scaled_u_i.columns]
+from = "The `from` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+to = "The `to` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+uiValue = "The `uiValue` uint256 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+value = "The `value` uint256 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+
+[table.spy__transfer_with_scaled_u_i.footguns]
+reserved_words = [
+    "from",
+    "to",
+]
+big_ints = [
+    "value",
+    "uiValue",
+]
+overflows_dec = [
+    "value",
+    "uiValue",
+]
+
+[table.spy__u_i_multiplier_updated]
+description = "`UIMultiplierUpdated(uint256,uint256,uint256)` events emitted by the `spy` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per UIMultiplierUpdated(uint256,uint256,uint256) event"
+
+[table.spy__u_i_multiplier_updated.columns]
+effectiveAtTimestamp = "The `effectiveAtTimestamp` uint256 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+newMultiplier = "The `newMultiplier` uint256 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+oldMultiplier = "The `oldMultiplier` uint256 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+
+[table.spy__u_i_multiplier_updated.footguns]
+big_ints = [
+    "oldMultiplier",
+    "newMultiplier",
+    "effectiveAtTimestamp",
+]
+overflows_dec = [
+    "oldMultiplier",
+    "newMultiplier",
+    "effectiveAtTimestamp",
+]
 
 [table.usdg__approval]
 description = "`Approval(address,address,uint256)` events emitted by the `usdg` contract. (seeded from the ABI - edit semantic.toml to improve this)"
