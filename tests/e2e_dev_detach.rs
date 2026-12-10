@@ -111,11 +111,15 @@ fn serve_rpc_with(chain_id: u64, with_logs: bool) -> String {
 }
 
 fn get_ready(listen: &str) -> Value {
+    get_json(listen, "/ready")
+}
+
+fn get_json(listen: &str, path: &str) -> Value {
     use std::io::{Read, Write};
     let mut conn = std::net::TcpStream::connect(listen).unwrap();
     write!(
         conn,
-        "GET /ready HTTP/1.0\r\nHost: {listen}\r\nConnection: close\r\n\r\n"
+        "GET {path} HTTP/1.0\r\nHost: {listen}\r\nConnection: close\r\n\r\n"
     )
     .unwrap();
     let mut raw = String::new();
@@ -480,6 +484,17 @@ fn wait_rows_returns_once_a_row_is_indexed() {
         ready["first_block_indexed"].is_u64() || ready["sealed_through"].as_u64() > Some(0),
         "{ready}"
     );
+    // #3262: a `--backfill 300` window says it is a window, and where it starts, on both surfaces.
+    let sql = get_json(
+        &listen,
+        "/sql?q=SELECT%20count(*)%20AS%20n%20FROM%20usdc__transfer",
+    );
+    for (surface, body) in [("/ready", &ready), ("/sql provenance", &sql["provenance"])] {
+        assert_eq!(body["history_from_deployment"], false, "{surface}: {body}");
+        assert!(body["first_indexed"].is_u64(), "{surface}: {body}");
+    }
+    assert_eq!(ready["first_indexed"], sql["provenance"]["first_indexed"]);
+    assert_eq!(ready["ready"], true, "ready keeps its meaning: {ready}");
 
     let (code, _, stderr) = nuthatch(state.path(), &["stop", "--dir", dir]);
     assert_eq!(code, 0, "{stderr}");
