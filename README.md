@@ -62,8 +62,9 @@ directory, which a fresh macOS shell lacks. `init` indexes WETH on mainnet. The 
 carries no `#` comments because zsh, the macOS default, does not treat a pasted `#` as one: it
 passes the rest of the line on as arguments.
 
-The Linux binary needs glibc 2.35 or newer (details under Install below); older systems and Alpine have a
-static x86_64 build. On other platforms, build from source with Rust 1.95.0 ([docs/install.md](docs/install.md)).
+The Linux binary needs glibc 2.35 or newer to run from 4.1.0, which is also what it is built on;
+4.0.x ran on 2.34; older systems and Alpine have a static x86_64 build. On other platforms, build
+from source with Rust 1.95.0 ([docs/install.md](docs/install.md)).
 
 `mkdir weth-nest` is where the nest goes. `init` writes `nuthatch.toml`, `abis/` and the rest into
 the current directory, and an empty one keeps a home directory clear of them. `init` creates a
