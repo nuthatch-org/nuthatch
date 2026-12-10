@@ -736,7 +736,28 @@ fn parse_source(y: &Yaml) -> ManifestSource {
     }
 }
 
+/// A repository's `*.template.yaml` still carries graph-cli's mustache placeholders
+/// (`network: {{ network }}`). It is not a manifest yet, and the errors it produces downstream
+/// ("not valid YAML", "declares no network") name the symptom, not the cause.
+fn reject_unrendered_template(text: &str) -> Result<()> {
+    let hit = text
+        .lines()
+        .enumerate()
+        .find(|(_, l)| !l.trim_start().starts_with('#') && l.contains("{{"));
+    if let Some((i, line)) = hit {
+        bail!(
+            "this looks like an unrendered template, not a manifest: line {} contains `{}`. \
+             Render it first with the repository's own tooling (e.g. `graph build`, or its \
+             prepare/manifest script) and pass the rendered subgraph.yaml, or use a deployed CID",
+            i + 1,
+            line.trim()
+        );
+    }
+    Ok(())
+}
+
 pub fn parse_manifest(text: &str) -> Result<Manifest> {
+    reject_unrendered_template(text)?;
     let docs = YamlLoader::load_from_str(text).context("subgraph manifest is not valid YAML")?;
     let doc = docs
         .first()
@@ -1083,6 +1104,23 @@ pub fn event_name(signature: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn unrendered_mustache_template_is_named_not_misreported() {
+        for t in [
+            "dataSources:\n  - name: A\n    network: {{ network }}\n",
+            "description: x\n{{#if graft}}\nfeatures:\n{{/if}}\n",
+        ] {
+            let e = super::parse_manifest(t).unwrap_err().to_string();
+            assert!(e.contains("unrendered template"), "{e}");
+        }
+        // braces in a comment are not a template
+        let e = super::parse_manifest("# {{x}}\ndataSources: []\n")
+            .err()
+            .map(|e| e.to_string())
+            .unwrap_or_default();
+        assert!(!e.contains("unrendered template"), "{e}");
+    }
+
     // ---------------------------------------------------------------------------------------
     // #1321: a repository manifest read from disk, with `file:` ABI references.
     // ---------------------------------------------------------------------------------------
