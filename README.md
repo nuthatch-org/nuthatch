@@ -53,6 +53,7 @@ nuthatch sql "SELECT count(*) FROM weth__transfer"
 `dev --detach` runs in the background and returns once the first row is indexed, so the query works in
 the same terminal. `sql` asks the running instance on `127.0.0.1:8288`.
 `nuthatch stop` stops it.
+If port 8288 is taken, `dev` exits with `127.0.0.1:8288 is already in use`: pass `--listen 127.0.0.1:18288` to `dev` and `--url http://127.0.0.1:18288` to `sql`.
 
 The installer covers macOS Apple Silicon and Intel, and Linux x86_64 and aarch64, and the `export`
 adds its directory, which a fresh macOS shell lacks. `init` indexes WETH on mainnet. The block
