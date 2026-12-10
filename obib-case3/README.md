@@ -9,8 +9,9 @@ window rather than derived from logs, because a blocks table has to cover blocks
 nothing.
 
 ```sh
+export NUTHATCH_RPC="$RPC"   # not --rpc, which shows a keyed URL in `ps`
 nuthatch bench backfill --dir . --from 0 --to 100000 --runs 1 \
-  --keep /tmp/case3 --rpc "$RPC" \
+  --keep /tmp/case3 \
   --out ../docs/bench/obib-case3.json \
   --label "OBIB case 3: Ethereum block, blocks 0-100,000"
 
