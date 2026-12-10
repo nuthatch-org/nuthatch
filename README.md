@@ -51,7 +51,10 @@ nuthatch sql "SELECT count(*) FROM weth__transfer"
 ```
 
 `dev --detach` runs in the background and returns once the first row is indexed, so the query works in
-the same terminal. `sql` asks the running instance on `127.0.0.1:8288`.
+the same terminal. `sql` asks the running instance on `127.0.0.1:8288`; if `dev` was started with
+`--listen 127.0.0.1:8299` (because 8288 is taken), add `--url http://127.0.0.1:8299` to `sql` and `mcp`.
+Once caught up, `dev` checks for new blocks every 5 minutes by default, so a query a minute later can show
+the same `max(block_number)`; add `--poll-interval 12s` to follow the tip closely (each poll costs RPC calls).
 `nuthatch stop` stops it.
 
 The installer covers macOS Apple Silicon and Linux x86_64 and aarch64, and the `export` adds its
@@ -77,8 +80,9 @@ How fast that is, measured against Ponder, Envio and a subgraph, is in the
 ### Bring your own RPC for real backfills
 
 The endpoints a new nest is given are for this try-out. On the bundled mainnet pair, `nuthatch doctor`
-reports `eth_getLogs` windows of 160 blocks (Tenderly) and 80 (mevblocker), and both are rate-limited.
-A 300-block window of USDC went over Tenderly's 20,000-log cap, so the same `--backfill 300` that
+reports `eth_getLogs` windows that depend on the contract: for USDC it reported 160 blocks (Tenderly) and
+80 (mevblocker), and a quieter contract gets a much wider window. Run `nuthatch doctor --address <yours>`
+for your own number. Both are rate-limited. A 300-block window of USDC went over Tenderly's 20,000-log cap, so the same `--backfill 300` that
 finishes for WETH can stall on a busier contract. On a fast chain such as Base the nest can also stay
 behind a tip that moves faster than the shared endpoints answer. When `dev` is more than 50 blocks behind
 the tip and has not closed the gap between two of its once-a-minute checks, it logs a `not catching up`
