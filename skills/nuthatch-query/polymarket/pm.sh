@@ -28,8 +28,9 @@ epoch(){ jq -nr --arg s "$1" '$s | sub("\\.[0-9]+"; "") | sub(" "; "T") | sub("(
 rpcq(){ # rpcq <method> <params-json> <jq filter on .result>; retries with backoff (public RPCs rate-limit)
   local i out r
   for i in $(seq 1 "${NUTHATCH_PM_RETRIES:-7}"); do
-    out=$(curl -s -m 30 -X POST -H 'content-type: application/json' \
-      --data "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$1\",\"params\":$2}" "$rpc" || true)
+    # the keyed URL goes to curl on stdin (-K -), never argv, so it stays out of `ps`
+    out=$(printf 'url = "%s"\n' "$rpc" | curl -s -m 30 -K - -X POST -H 'content-type: application/json' \
+      --data "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$1\",\"params\":$2}" || true)
     r=$(jq -r ".result | $3 // empty" <<<"$out" 2>/dev/null || true)
     [ -n "$r" ] && { printf '%s\n' "$r"; return 0; }
     sleep "$i"
@@ -128,7 +129,8 @@ prepare)
   [ "${#al[@]}" -gt 1 ] && fills="($fills) f" || fills="${al[0]}__order_filled"
   exq=$(printf "'%s'," "${ex[@]}"); exq=${exq%,}
   # --seal-direct is required here: SQL over millions of unsealed hot-store rows is far slower.
-  nuthatch dev --detach --seal-direct --concurrency 4 --rpc "$rpc" --listen "127.0.0.1:$port" > "$base/dev.out" 2>&1 \
+  export NUTHATCH_RPC="$rpc"   # env, not --rpc: a keyed URL in argv shows up in `ps`
+  nuthatch dev --detach --seal-direct --concurrency 4 --listen "127.0.0.1:$port" > "$base/dev.out" 2>&1 \
     || { tail -5 "$base/dev.out"; exit 1; }
   cap=${NUTHATCH_PM_CAP:-$(( est * 3 + 120 ))}; s=$(now)
   while :; do   # done when as_of (hot) or sealed_through (--seal-direct) has passed the window's last block
