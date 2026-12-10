@@ -747,8 +747,8 @@ fn reject_unrendered_template(text: &str) -> Result<()> {
     if let Some((i, line)) = hit {
         bail!(
             "this looks like an unrendered template, not a manifest: line {} contains `{}`. \
-             Render it first with the repository's own tooling (e.g. `graph build`, or its \
-             prepare/manifest script) and pass the rendered subgraph.yaml, or use a deployed CID",
+             Render it first with the repository's own prepare script (see its \
+             `package.json`; `graph build` does not render mustache templates) and pass the rendered subgraph.yaml, or use a deployed CID",
             i + 1,
             line.trim()
         );
