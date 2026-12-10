@@ -170,3 +170,4 @@ The full list has amendments and exact wording; read it before proposing any new
 ## Lessons
 
 Notes from finished jobs, one line each, oldest first. Agents add one line at the end of a job and never repeat an existing line. At most 15 lines: when full, merge or replace the oldest. Format: `- YYYY-MM-DD: what went wrong, what was corrected, or what was faster.`
+- 2026-12-10: a floor test stayed green with one of three call sites reverted; revert each site alone, and give co-tenants different floors.
