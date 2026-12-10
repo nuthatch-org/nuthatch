@@ -7,7 +7,7 @@
 #   query.sh prepare polymarket <market-slug|condition-id> [hours=24]   Polymarket (Polygon): biggest buyers before the price jump
 #   query.sh buyers polymarket [hours-before] [outcome=<name>]          re-rank the prepared Polymarket market
 #   query.sh alert polymarket <market> --min-usd N [--since BLOCK]      new bets over N by fresh wallets since the cursor
-# Chain: Ethereum mainnet (tokens), Polygon (polymarket). Keyless: public RPCs only. State lives in $NUTHATCH_SKILL_DIR (default ~/.nuthatch-skill).
+# Chain: Ethereum mainnet (tokens), Polygon (polymarket). Tokens: keyless public RPCs. Polymarket: bring NUTHATCH_POLYGON_RPC or ALCHEMY_API_KEY. State lives in $NUTHATCH_SKILL_DIR (default ~/.nuthatch-skill).
 set -euo pipefail
 export PATH="$HOME/.local/bin:$PATH"
 here=$(cd "$(dirname "$0")" && pwd)

@@ -6,15 +6,15 @@
 #   pm.sh alert <market-slug|condition-id> min_usd=N [since=BLOCK] [to=BLOCK] [fresh_days=7] [lookback_h=24] [all=1]
 # Called by query.sh (`query.sh prepare polymarket ...`, `query.sh buyers polymarket ...`,
 # `query.sh alert polymarket ...`); alert also takes the `--min-usd N` / `--since BLOCK` spelling.
-# Data: Polygon logs from a public RPC (NUTHATCH_POLYGON_RPC, default polygon.drpc.org). The only other
-# network call is one lookup of the market's public token ids on Polymarket's Gamma API.
+# Data: Polygon logs from an RPC you bring: NUTHATCH_POLYGON_RPC, or ALCHEMY_API_KEY (Polygon mainnet on
+# Alchemy). There is no built-in default. The only other network call is one lookup of the market's public token ids on Polymarket's Gamma API.
 # shellcheck disable=SC2153  # SLUG, TOKENS, FILLS, ... come from the env file prepare writes
 set -euo pipefail
 export PATH="$HOME/.local/bin:$PATH"
 here=$(cd "$(dirname "$0")" && pwd)
 base=${NUTHATCH_SKILL_DIR:-$HOME/.nuthatch-skill}; nest=$base/nest; port=${NUTHATCH_PORT:-18701}
 envf=$base/polymarket.env; ages=$base/wallet-ages.cache
-rpc=${NUTHATCH_POLYGON_RPC:-https://polygon.drpc.org}
+rpc=${NUTHATCH_POLYGON_RPC:-}
 gamma=https://gamma-api.polymarket.com
 CTF=0xe111180000d2663c0091e4f400237545b87b996b      # CTF Exchange
 NEGRISK=0xe2222d279d744050d28e00520010520000310f59  # Neg Risk CTF Exchange
@@ -27,14 +27,14 @@ epoch(){ jq -nr --arg s "$1" '$s | sub("\\.[0-9]+"; "") | sub(" "; "T") | sub("(
 
 rpcq(){ # rpcq <method> <params-json> <jq filter on .result>; retries with backoff (public RPCs rate-limit)
   local i out r
-  for i in 1 2 3 4 5 6 7; do
+  for i in $(seq 1 "${NUTHATCH_PM_RETRIES:-7}"); do
     out=$(curl -s -m 30 -X POST -H 'content-type: application/json' \
       --data "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$1\",\"params\":$2}" "$rpc" || true)
     r=$(jq -r ".result | $3 // empty" <<<"$out" 2>/dev/null || true)
     [ -n "$r" ] && { printf '%s\n' "$r"; return 0; }
     sleep "$i"
   done
-  echo "RPC $1 failed at $rpc" >&2; return 1
+  echo "RPC $1 failed (URL not shown)" >&2; return 1
 }
 hex(){ printf '0x%x' "$1"; }
 bts(){ printf '%d' "$(rpcq eth_getBlockByNumber "[\"$(hex "$1")\",false]" .timestamp)"; }
@@ -47,19 +47,30 @@ block_at(){ # first block with timestamp >= $1 (binary search, ~25 calls)
   echo "$lo"
 }
 wallet_age(){ # "<addr> <contract|eoa> <first block> <UTC time>" from chain state, cached (immutable)
-  local a=$1 hit lo hi mid kind b t
+  # Returns 1 (and caches nothing) if any RPC call fails or returns something malformed.
+  local a=$1 hit lo hi mid kind b t v
   touch "$ages"; hit=$(grep -m1 "^$a " "$ages" || true)
   [ -n "$hit" ] && { echo "$hit"; return 0; }
   lo=1; hi=$tip
-  if [ "$(rpcq eth_getCode "[\"$a\",\"latest\"]" .)" != 0x ]; then kind=contract   # Polymarket proxy / Safe: deploy block
+  v=$(rpcq eth_getCode "[\"$a\",\"latest\"]" .) || return 1
+  [[ "$v" =~ ^0x[0-9a-fA-F]*$ ]] || return 1
+  if [ "$v" != 0x ]; then kind=contract   # Polymarket proxy / Safe: deploy block
     while [ "$lo" -lt "$hi" ]; do mid=$(( (lo + hi) / 2 ))
-      if [ "$(rpcq eth_getCode "[\"$a\",\"$(hex "$mid")\"]" .)" != 0x ]; then hi=$mid; else lo=$((mid + 1)); fi; done
-  else kind=eoa                                                                       # EOA: first outgoing tx
-    [ $(( $(rpcq eth_getTransactionCount "[\"$a\",\"latest\"]" .) )) -gt 0 ] || { echo "$a eoa - -"; return 0; }
+      v=$(rpcq eth_getCode "[\"$a\",\"$(hex "$mid")\"]" .) || return 1
+      [[ "$v" =~ ^0x[0-9a-fA-F]*$ ]] || return 1
+      if [ "$v" != 0x ]; then hi=$mid; else lo=$((mid + 1)); fi; done
+  else kind=eoa                           # EOA: first outgoing tx
+    v=$(rpcq eth_getTransactionCount "[\"$a\",\"latest\"]" .) || return 1
+    [[ "$v" =~ ^0x[0-9a-fA-F]+$ ]] || return 1
+    if [ $((v)) -le 0 ]; then echo "$a eoa - -" | tee -a "$ages"; return 0; fi   # genuinely never sent a tx
     while [ "$lo" -lt "$hi" ]; do mid=$(( (lo + hi) / 2 ))
-      if [ $(( $(rpcq eth_getTransactionCount "[\"$a\",\"$(hex "$mid")\"]" .) )) -gt 0 ]; then hi=$mid; else lo=$((mid + 1)); fi; done
+      v=$(rpcq eth_getTransactionCount "[\"$a\",\"$(hex "$mid")\"]" .) || return 1
+      [[ "$v" =~ ^0x[0-9a-fA-F]+$ ]] || return 1
+      if [ $((v)) -gt 0 ]; then hi=$mid; else lo=$((mid + 1)); fi; done
   fi
-  b=$lo; t=$(iso "$(bts "$b")")
+  b=$lo; t=$(rpcq eth_getBlockByNumber "[\"$(hex "$b")\",false]" .timestamp) || return 1
+  [[ "$t" =~ ^(0x[0-9a-fA-F]+|[0-9]+)$ ]] || return 1
+  t=$(iso $((t))) || return 1
   echo "$a $kind $b $t" | tee -a "$ages"
 }
 q(){ (cd "$nest" && nuthatch sql --url "http://127.0.0.1:$port" "$@"); }
@@ -77,6 +88,10 @@ resolve(){ # market slug or condition id -> $base/polymarket.market.json
 }
 
 cmd=${1:-}; shift || true
+if [ -n "$cmd" ] && [ -z "$rpc" ]; then
+  if [ -n "${ALCHEMY_API_KEY:-}" ]; then rpc="https://polygon-mainnet.g.alchemy.com/v2/$ALCHEMY_API_KEY"
+  else echo "set NUTHATCH_POLYGON_RPC to a Polygon RPC URL (or set ALCHEMY_API_KEY)" >&2; exit 1; fi
+fi
 case "$cmd" in
 prepare)
   market=${1:?market slug or condition id}; hours=${2:-24}
@@ -191,7 +206,7 @@ EOT
   if [ "$nages" -gt 0 ]; then
     echo; echo "WALLET CREATED (chain state: contract deploy block, or an EOA's first tx; top $nages)"
     tip=$(( $(rpcq eth_blockNumber '[]' .) ))
-    qj "${sqlq/LIMIT 15/LIMIT $nages}" | jq -r .maker | while read -r w; do wallet_age "$w"; done
+    qj "${sqlq/LIMIT 15/LIMIT $nages}" | jq -r .maker | while read -r w; do wallet_age "$w" || echo "$w age unknown (RPC lookup failed; not cached)"; done
   fi
   cat <<EOT
 
@@ -246,11 +261,12 @@ alert)
     [ -n "$r" ] || continue
     w=$(jq -r .maker <<<"$r"); ts=$(jq -r .first_ts <<<"$r"); tk=$(jq -r .tokenId <<<"$r")
     name=$(paste -d' ' <(tr , '\n' <<<"$TOKENS") <(tr , '\n' <<<"$OUTCOMES") | awk -v t="$tk" '$1 == t {print $2}')
-    age=$(wallet_age "$w") || { echo "wallet age lookup failed for $w (RPC); cursor not advanced, retry next run"; exit 3; }
-    read -r _ kind _ ctime <<<"$age"
+    # A failed lookup is never treated as "old": flag the wallet as unknown and always report it.
+    if age=$(wallet_age "$w"); then read -r _ kind _ ctime <<<"$age"; else kind=unknown; ctime="age unknown"; fi
     fresh=no; age_h="?"
-    if [ "$ctime" != - ]; then age_h=$(( (ts - $(epoch "$ctime")) / 3600 )); [ "$age_h" -lt $((fresh_days * 24)) ] && fresh=yes; fi
-    [ "$all" = 1 ] || [ "$fresh" = yes ] || continue
+    [ "$kind" = unknown ] && fresh=unknown
+    if [ "$kind" != unknown ] && [ "$ctime" != - ]; then age_h=$(( (ts - $(epoch "$ctime")) / 3600 )); [ "$age_h" -lt $((fresh_days * 24)) ] && fresh=yes; fi
+    [ "$all" = 1 ] || [ "$fresh" != no ] || continue
     jq -r --arg o "$name" --arg f "$fresh" --arg lb "$lookback_h" --arg c "$ctime ($kind, ${age_h}h before first buy)" \
       '"ALERT fresh=\($f) wallet=\(.maker) outcome=\($o) usd_this_check=\(.usd_new) usd_last_\($lb)h=\(.usd_window) avg_price=\(.avg_price) fills=\(.fills) first_buy=\(.first_ts | todate) created=\($c)"' <<<"$r"
   done <<<"$rows"

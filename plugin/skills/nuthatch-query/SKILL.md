@@ -55,5 +55,9 @@ Say these honestly:
 - The jump time is inferred from trade prices, not from a news report; cite a press time separately.
 - Wallets are Polymarket proxy wallets (one person may have several). Implied profit assumes the
   shares were held to $1 and ignores fees. History before the indexed window is not seen.
-- Data comes from Polygon logs via a public RPC; the only other call is one lookup of the market's
+- Data comes from Polygon logs via an RPC you bring: set `NUTHATCH_POLYGON_RPC` to a Polygon RPC URL, or
+  set `ALCHEMY_API_KEY` (the script builds the Polygon mainnet Alchemy URL). With neither it stops with a
+  one-line error; there is no built-in default. The only other call is one lookup of the market's
   public token ids on Polymarket's Gamma API.
+- If a wallet's age cannot be read from the RPC, it is reported as "age unknown" (alerts: `fresh=unknown`),
+  never as old, and nothing is cached for it.
