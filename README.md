@@ -571,7 +571,7 @@ Install:
 
 Or paste to Grok Bot: `install the nuthatch-query skill from https://github.com/nuthatch-org/nuthatch/tree/main/skills/nuthatch-query`
 
-By hand: `curl -fsSL https://raw.githubusercontent.com/nuthatch-org/nuthatch/main/skills/nuthatch-query/install.sh | bash`
+By hand: `curl -fsSL https://raw.githubusercontent.com/nuthatch-org/nuthatch/main/skills/nuthatch-query/get.sh | sh`
 
 "Accumulated" = received minus sent inside the window (`net_position`). It is not a balance; pools and exchanges show up too. Ethereum mainnet only.
 
