@@ -206,6 +206,10 @@ nothing.
   it is false; that is a reputation fact, the same trade RFC-0046 §5.3 states plainly for payments.
 - **Prices hold nothing.** A quote is a statement about the current boundary, never a reservation
   (RFC-0048).
+- **No fisherman.** RFC-0048 §4 already observes that sealed, content-addressed segments let a client
+  recompute a quoted byte bound, which is The Graph's fisherman game without the bonds, and says not to
+  build slashing to get it. Receipts extend the same primitive from the price to the answer; this RFC
+  builds no bonds, challenges or slashing either.
 
 ## 6. Part B: verify in place
 
@@ -288,8 +292,8 @@ L1 against sealed data from <sources>", not "verified".
 3. **No phone-home.** The node calls nothing new. The verifier fetches only from sources and an RPC its
    embedder names. **RFC-0046 §1's deletion test**: delete `counter` and the catalogue still lists tiers
    with `price: null`; nothing requires payment, and no price is unconditional.
-4. **Determinism.** The verifier is RFC-0085's re-execution; its verdicts are equality checks. No LLM
-   output is in any path; the agent is a client.
+4. **Determinism.** The verifier is RFC-0085's re-execution; its verdicts are equality checks. No generated or
+   probabilistic output is in any path; the agent is a client.
 5. **Licence.** BLAKE3 (CC0-1.0 OR Apache-2.0), Helios (MIT, as RFC-0065 uses it). Colibri subject to the
    check in §6.3.
 

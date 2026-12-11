@@ -44,7 +44,8 @@ can retract it.
   (no generated Rust, no `cargo`, no JVM). Linear aggregates (`count`, `sum`, `avg`) share one `LinAcc`;
   overflow is a fault via `dbsp::algebra::CheckedInt` and a faulted circuit is dead (RFC-0041 §3.3.1).
   Declarations and refusals are `src/entities.rs`. The built-ins `balances`, `exposure`
-  (`core/src/exposure.rs`) and `velocity` (`core/src/velocity.rs`) are maintained the same way.
+  (`core/src/exposure.rs`) and `velocity` (`core/src/velocity.rs`) are DBSP-maintained too, with
+  reorgs as retractions.
 - **Restart.** The circuit is seeded from one finalized relation computed over sealed facts and then
   replays the hot tail (RFC-0041 §5.3). Durable entity checkpoints were explicitly deferred to "a
   follow-up RFC" if restart measurements asked for one: "immutable content-addressed entity
@@ -264,8 +265,8 @@ after it, then replay the hot tail, replacing RFC-0041 §5.3's whole-history see
 4. **Determinism.** Snapshots and deltas are deterministic functions of finalized facts and the
    declaration; their bytes follow RFC-0082's writer profile. A label watermark never enters a circuit
    (§5.5). Reorgs touch only the hot store of the affected cursor.
-5. **Licence.** dbsp is already a dependency; Feldera/DBSP are on `CLAUDE.md`'s safe list (MIT OR
-   Apache-2.0). Feldera itself is not a dependency.
+5. **Licence.** dbsp is already a dependency; Feldera/DBSP are on non-negotiable 5's safe-dependency
+   list (MIT OR Apache-2.0). Feldera itself is not a dependency.
 
 ## 7. Targets and the Feldera reference
 

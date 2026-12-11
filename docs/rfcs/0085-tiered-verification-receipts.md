@@ -66,9 +66,10 @@ consensus, the same class of check RFC-0081 §3.5 and §3.6 argued are not zk.
   `embed/src/verified.rs` and `embed/src/complete.rs` carry RFC-0065 S5's Helios-verified head and
   RFC-0081 S4's receipts-root completeness check.
 - **The engine.** Burrmill (DataFusion beneath, `burrmill` v0.5.3, `Cargo.toml:146`) replaced DuckDB in
-  4.1. DuckDB is no longer in the binary. DataFusion's default batch is 8,192 rows and it plans with
-  `target_partitions` defaulting to the core count, so the same statement may aggregate in a different
-  order on two machines (`tests/engine_batch_boundary.rs` records the batch figures).
+  4.1. DuckDB is no longer in the binary. DataFusion's default batch is 8,192 rows
+  (`tests/engine_batch_boundary.rs` records the batch figures), and DataFusion's `target_partitions`
+  defaults to the core count; nothing in this tree sets it [VERIFY: whether Burrmill pins it]. If it is
+  not pinned, the same statement may aggregate in a different order on two machines.
 - **An opt-in response field already exists:** `Nuthatch-Cost: 1` (`src/cost.rs`, RFC-0073 FR4). With
   the header absent, nothing in that module runs.
 - **Signing material in the tree:** `k256` and alloy's EIP-712 hasher, behind the `counter` feature for
@@ -346,8 +347,8 @@ The verifier is the same code the browser build uses (RFC-0087 §6).
    from sources the operator configured. The verifier fetches from sources its user names.
    RFC-0046 §1's deletion test: remove every receipt feature and a self-hoster loses nothing, because
    the default answer is unchanged.
-4. **Determinism.** This RFC is the determinism rule written as a wire contract. No LLM output is in any
-   receipt or any verified path.
+4. **Determinism.** This RFC is the determinism rule written as a wire contract. No generated or
+   probabilistic output is in any receipt or any verified path.
 5. **Licence.** DuckDB (MIT) is CI-only, outside the binary. zkVMs are named only as a research question.
 
 Out of scope respected: no TEE, no zk built, no hosted service, no token.

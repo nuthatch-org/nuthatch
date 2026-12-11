@@ -282,7 +282,8 @@ Positioning decisions, recorded so the next proposal does not have to re-argue t
    only the endpoint the operator named. RFC-0046 §1's deletion test: delete `amp` and a self-hoster loses
    a backfill source they never had to use.
 4. **Determinism.** Raw logs decoded by nuthatch; byte identity with the RPC path as the gate; no Amp
-   decode, no `eth_call` in a query, no LLM output anywhere near either.
+   decode, no `eth_call` in a query, no generated or probabilistic output
+   anywhere near either.
 5. **Licence.** §5.1. Nothing BUSL, nothing copyleft.
 
 ## 8. Order of work
