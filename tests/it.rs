@@ -176,6 +176,8 @@ mod graph_scaffold_id;
 mod graph_schema_golden;
 #[path = "header_calls_dense_range.rs"]
 mod header_calls_dense_range;
+#[path = "init_subgraph_artifact_abi.rs"]
+mod init_subgraph_artifact_abi;
 #[path = "init_subgraph_legacy_abi.rs"]
 mod init_subgraph_legacy_abi;
 #[path = "ivm_claims.rs"]
@@ -248,6 +250,8 @@ mod shipped_endpoints;
 mod single_host_backfill;
 #[path = "skill_commands.rs"]
 mod skill_commands;
+#[path = "skill_query_erc20_transfer.rs"]
+mod skill_query_erc20_transfer;
 #[path = "tape_clean.rs"]
 mod tape_clean;
 #[path = "tip_gauges_are_published_per_nest.rs"]
