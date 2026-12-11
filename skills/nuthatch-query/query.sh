@@ -57,7 +57,17 @@ echo "events = [$evlist]" >> nuthatch.toml
 alias=$(awk -F'"' '/^alias/{print $2; exit}' nuthatch.toml); first_ev=${evs%%,*}
 snake=$(echo "$first_ev" | sed -E 's/([a-z0-9])([A-Z])/\1_\2/g' | tr "[:upper:]" "[:lower:]")
 table="${alias}__${snake}"
+if [ "$first_ev" = "Transfer" ]; then   # make "Transfer" bind to the standard ERC-20 event (LINK's ABI only has the ERC-677 overload)
+  abif=$(awk -F'"' '/^abi *=/{print $2; exit}' nuthatch.toml)
+  fix=$("$here/erc20_transfer.sh" "${abif:-abis/none.json}" || true)
+  case "$fix" in ok|injected) [ "$fix" = injected ] && echo "note: the resolved ABI had no ERC-20 Transfer(address,address,uint256); injected the standard entry";;
+    *) echo "WARNING: ${fix:-could not check the ABI}. The Transfer table may not hold ERC-20 transfers; do not trust the default answer.";; esac
+fi
 nuthatch schema > "$base/schema.log" 2>&1 || true
+if [ "$first_ev" = "Transfer" ]; then
+  tev=$(jq -r --arg t "$table" '[.tables[]|select(.table==$t)|.event][0] // empty' schema.json 2>/dev/null || true)
+  [ "$tev" = "Transfer(address,address,uint256)" ] || echo "WARNING: table $table is bound to '${tev:-nothing}', not the ERC-20 Transfer(address,address,uint256): it will miss almost all transfers; do not trust the default answer."
+fi
 # the buyers / net_position views assume Transfer columns: only install them for Transfer
 if [ "$first_ev" = "Transfer" ]; then
   # the value column is named by the token's ABI (value, amount, wad, ...): the non-indexed uint256 of this table
