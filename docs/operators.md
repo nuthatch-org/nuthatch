@@ -18,9 +18,12 @@ lives in the [issue queue](https://github.com/nuthatch-org/nuthatch/issues)
 explains how to read it and the [RFC index](rfcs/README.md) says what each RFC is.
 
 Written against **2.0.0** (2026-08-06) and re-read against **4.10.1** on 2026-10-05, by running
-what it describes: every command, flag, route, metric name and default below was checked against
-that binary or its source, and the figures that could not be re-sourced were removed. A figure that
-names its date is a measurement from that day, not a promise about today. Read
+what it describes: every command, flag, route, metric name and default was then checked against
+that binary or its source, and the figures that could not be re-sourced were removed. On 2026-12-08
+every `--flag` this file names on a line with `nuthatch` in it was matched against the `--help` of
+the **5.25.4** release binary (checksum-verified); routes, metric names and defaults were not
+re-checked since 4.10.1. A figure that names its date is a measurement from that day, not a
+promise about today. Read
 [Known gaps](#known-gaps) before exposing `/sql`.
 
 ---
@@ -154,7 +157,7 @@ A container image is published per release:
 ```sh
 docker run -d --name nuthatch --restart unless-stopped \
   -v "$PWD/mynest:/nest" -p 127.0.0.1:8288:8288 \
-  ghcr.io/nuthatch-org/nuthatch:5.25.4
+  ghcr.io/nuthatch-org/nuthatch:5.25.5
 ```
 
 > **No admin token, deliberately.** The image's `CMD` binds `0.0.0.0:8288` inside the container, so
@@ -192,7 +195,7 @@ That is deliberate: a subcommand that vanishes from `--help` depending on how th
 harder to diagnose than one that explains itself. Use the scaled artifact and it works:
 
 ```sh
-docker run --rm ghcr.io/nuthatch-org/nuthatch:5.25.4-scaled worker --help
+docker run --rm ghcr.io/nuthatch-org/nuthatch:5.25.5-scaled worker --help
 ```
 
 Two images rather than one because non-negotiable 1 says the primary artifact runs with zero external
@@ -1205,7 +1208,7 @@ Per-nest routes. In a runtime they are prefixed: `/<name>/sql`, `/<name>/tables`
 | `GET /metrics` | Prometheus text exposition |
 | `GET /tables`, `GET /table/{name}` | schema and recent rows, merged hot and cold; `"degraded": true` and the table in `degraded_tables`, as on `/sql`, when the sealed rows could not be read |
 | `GET /schema` | the full data model |
-| `GET /sql?q=…`, `POST /sql` | read-only analytical SQL over hot and sealed data; `POST` takes `{"q": "…", "max_rows": n}` as its body and answers exactly as `GET` does; `at_block=N` or `at_time=<unix seconds>` answers over the facts as they stood then, placed as `/at` places a time, with authored entities left out because they hold only the present (#2942); the answer carries `cached`, `degraded`, `tip_unavailable` and a `provenance` block (`as_of`, `sealed_through`, `nid`, `registry_hash`). With `Accept: application/vnd.apache.arrow.stream`, or `format=arrow` in the query or the body, the rows come back as an Arrow IPC stream and the rest of that envelope as JSON in the `x-nuthatch-answer` header, under the same caps (RFC-0079); a refusal is JSON either way |
+| `GET /sql?q=…`, `POST /sql` | read-only analytical SQL over hot and sealed data; `POST` takes `{"q": "…", "max_rows": n}` as its body and answers exactly as `GET` does; `at_block=N` or `at_time=<unix seconds>` answers over the facts as they stood then, placed as `/at` places a time, with authored entities left out because they hold only the present (#2942); the answer carries `cached`, `degraded`, `tip_unavailable` and a `provenance` block (`as_of`, `sealed_through`, `first_indexed`, `history_from_deployment`, `nid`, `registry_hash`; the two lower-bound fields are the ones `/ready` and `GET /` carry). With `Accept: application/vnd.apache.arrow.stream`, or `format=arrow` in the query or the body, the rows come back as an Arrow IPC stream and the rest of that envelope as JSON in the `x-nuthatch-answer` header, under the same caps (RFC-0079); a refusal is JSON either way |
 | `GET /explain`, `POST /explain` | binds caller-supplied SQL without running it (`valid`, `note`); guarded like `/sql` |
 | `GET /diff` | what happened in a range (`from`, `to`), a `block`, or a `tx` with its `block`: the document `nuthatch diff --format json` prints, or `format=text`/`markdown`; `flow=true` for the token flow. One `/sql` permit per diff, `/sql`'s hot-row ceilings and its 30 s budget; refused on a mount whose `sql` mode is not `open` (RFC-0071). A diff whose read passes 500,000 distinct (token, from, to) edges is refused. An address-history nest under `nuthatch dev` serves the same route over its watched addresses' rows, read from one snapshot of its store, under the same permit count and 30 s budget; a directory of chains serves none |
 | `GET /queries`, `GET /q/{name}`, `POST /q/{name}` | the mount's `sql` mode (`open`, `allowlist`, `deny`) and its declared queries (RFC-0034), and one of them by name; `POST` takes the arguments as a JSON object. `Accept: application/vnd.apache.arrow.stream` answers in Arrow as `/sql` does; there is no `format=arrow` here, since the query string carries the query's own parameters |

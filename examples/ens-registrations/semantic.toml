@@ -1,0 +1,51 @@
+# semantic.toml - what this nest's data *means* (RFC-0016). Read by the MCP `schema`
+# tool, the admin UI, and the scaffolded skill. Edit descriptions freely; the
+# `[table.*.footguns]` are DERIVED from the ABI and regenerated - leave them be.
+
+schema_version = 1
+
+[nest]
+description = "The `ens-registrations` nest on mainnet. (seeded from the ABI - edit semantic.toml to improve this)"
+
+[table.base_registrar__name_registered]
+description = "`NameRegistered(uint256,address,uint256)` events emitted by the `base_registrar` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per NameRegistered(uint256,address,uint256) event"
+
+[table.base_registrar__name_registered.columns]
+expires = "The `expires` uint256 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+id = "The `id` uint256 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+owner = "The `owner` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+
+[table.base_registrar__name_registered.footguns]
+big_ints = [
+    "id",
+    "expires",
+]
+overflows_dec = [
+    "id",
+    "expires",
+]
+
+[table.base_registrar__name_renewed]
+description = "`NameRenewed(uint256,uint256)` events emitted by the `base_registrar` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per NameRenewed(uint256,uint256) event"
+
+[table.base_registrar__name_renewed.columns]
+expires = "The `expires` uint256 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+id = "The `id` uint256 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+
+[table.base_registrar__name_renewed.footguns]
+big_ints = [
+    "id",
+    "expires",
+]
+overflows_dec = [
+    "id",
+    "expires",
+]
+
+[view]
+
+# Authored views (views/*.sql) are described here so the MCP/`/schema` can render them:
+# [view.your_view_name]
+# description = "What this derivation computes."

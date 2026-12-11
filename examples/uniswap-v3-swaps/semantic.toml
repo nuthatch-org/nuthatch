@@ -1,0 +1,40 @@
+# semantic.toml - what this nest's data *means* (RFC-0016). Read by the MCP `schema`
+# tool, the admin UI, and the scaffolded skill. Edit descriptions freely; the
+# `[table.*.footguns]` are DERIVED from the ABI and regenerated - leave them be.
+
+schema_version = 1
+
+[nest]
+description = "The `uniswap-v3-swaps` nest on mainnet. (seeded from the ABI - edit semantic.toml to improve this)"
+
+[table.usdc_weth_005__swap]
+description = "`Swap(address,address,int256,int256,uint160,uint128,int24)` events emitted by the `usdc_weth_005` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per Swap(address,address,int256,int256,uint160,uint128,int24) event"
+
+[table.usdc_weth_005__swap.columns]
+amount0 = "The `amount0` int256 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+amount1 = "The `amount1` int256 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+liquidity = "The `liquidity` uint128 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+recipient = "The `recipient` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+sender = "The `sender` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+sqrtPriceX96 = "The `sqrtPriceX96` uint160 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+tick = "The `tick` int24 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+
+[table.usdc_weth_005__swap.footguns]
+big_ints = [
+    "amount0",
+    "amount1",
+    "sqrtPriceX96",
+    "liquidity",
+]
+overflows_dec = [
+    "amount0",
+    "amount1",
+    "sqrtPriceX96",
+]
+
+[view]
+
+# Authored views (views/*.sql) are described here so the MCP/`/schema` can render them:
+# [view.your_view_name]
+# description = "What this derivation computes."

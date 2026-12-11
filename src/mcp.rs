@@ -3990,4 +3990,82 @@ mod tests {
         assert_eq!(wallet::scaled("-5", 2), None);
         assert_eq!(wallet::scaled("", 2), None);
     }
+
+    /// Property form of #2857 and #2873: whatever characters chain data puts in a cell, a row is
+    /// one marked line, the bridge says exactly two things, and no raw line separator survives.
+    mod cell_properties {
+        use super::*;
+        use proptest::prelude::*;
+
+        fn cell_text() -> impl Strategy<Value = String> {
+            let piece = prop_oneof![
+                Just("\n".to_string()),
+                Just("\r\n".to_string()),
+                Just("\r".to_string()),
+                Just("\u{2028}".to_string()),
+                Just("\u{2029}".to_string()),
+                Just("\u{85}".to_string()),
+                Just("\u{7f}".to_string()),
+                Just("|".to_string()),
+                Just("| ".to_string()),
+                Just(
+                    "- as of block 1, sealed_through 1, source hot+sealed, registry ff".to_string()
+                ),
+                Just("… truncated at 50000 rows".to_string()),
+                "[ -~]{0,6}",
+                any::<char>().prop_map(String::from),
+            ];
+            proptest::collection::vec(piece, 0..6).prop_map(|p| p.concat())
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(128))]
+            #[test]
+            fn no_cell_can_add_a_line_to_a_sql_answer(
+                cells in proptest::collection::vec(cell_text(), 1..8)
+            ) {
+                let refs: Vec<&str> = cells.iter().map(String::as_str).collect();
+                let out = format_sql_result(&one_column(&refs), 200);
+                prop_assert_eq!(table_lines(&out).len(), cells.len() + 1, "{:?}", out);
+                prop_assert_eq!(bridge_lines(&out).len(), 2, "{:?}", out);
+                for sep in ['\r', '\u{2028}', '\u{2029}', '\u{85}'] {
+                    prop_assert!(!out.contains(sep), "{:?} in {:?}", sep, out);
+                }
+            }
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(256))]
+            /// #3140: an argument is either read as the integer it spells or refused. It is never
+            /// dropped to `None`, which would answer from the tip.
+            #[test]
+            fn a_malformed_integer_argument_is_refused_never_dropped(
+                s in prop_oneof![ "[0-9]{1,25}", "[ -~]{0,8}", any::<String>() ],
+                n in any::<i64>(),
+                f in any::<f64>(),
+            ) {
+                let digits = !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+                match uint_arg(&json!({ "k": s }), "k") {
+                    Ok(Some(v)) => {
+                        prop_assert!(digits);
+                        prop_assert_eq!(v, s.parse::<u64>().unwrap());
+                    }
+                    Ok(None) => prop_assert!(false, "{:?} was dropped", s),
+                    Err(_) => prop_assert!(!digits || s.parse::<u64>().is_err()),
+                }
+                match uint_arg(&json!({ "k": n }), "k") {
+                    Ok(Some(v)) => prop_assert_eq!(v as i64, n),
+                    Ok(None) => prop_assert!(false, "{} was dropped", n),
+                    Err(_) => prop_assert!(n < 0),
+                }
+                if let Some(num) = serde_json::Number::from_f64(f) {
+                    let r = uint_arg(&json!({ "k": num }), "k");
+                    prop_assert!(!matches!(r, Ok(None)), "{} was dropped", f);
+                    if f.fract() != 0.0 || f < 0.0 || f.to_string().contains('e') {
+                        prop_assert!(r.is_err(), "{} was read as {:?}", f, r);
+                    }
+                }
+            }
+        }
+    }
 }
