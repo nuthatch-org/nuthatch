@@ -23,7 +23,7 @@ const ABI: &str = r#"[{"type":"event","name":"Transfer","anonymous":false,"input
   {"name":"to","type":"address","indexed":true},
   {"name":"value","type":"uint256","indexed":false}]}]"#;
 const ENTITIES: [&str; 2] = ["received", "sent"];
-const MASKED: [&str; 7] = [
+const MASKED: [&str; 8] = [
     "fetch_window_blocks",
     "version",
     "last_poll_unixtime",
@@ -31,6 +31,8 @@ const MASKED: [&str; 7] = [
     "seconds_since_seal_progress",
     "seconds_since_progress",
     "nid",
+    // The tab holds no record of whether its start is the deployment; a node does.
+    "history_from_deployment",
 ];
 
 struct Reaped(Child);

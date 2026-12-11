@@ -1,0 +1,13 @@
+[nest]
+name = "ens-registrations"
+chain = "mainnet"
+chain_id = 1
+rpc_urls = []
+schema_version = 1
+block_timestamps = true
+
+[[contracts]]
+alias = "base_registrar"
+address = "0x57f1887a8bf19b14fc0df6fd9b2acc9af147ea85"
+start_block = 26580000
+abi = "abis/base_registrar.json"

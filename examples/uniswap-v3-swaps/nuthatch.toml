@@ -1,0 +1,13 @@
+[nest]
+name = "uniswap-v3-swaps"
+chain = "mainnet"
+chain_id = 1
+rpc_urls = []
+schema_version = 1
+block_timestamps = true
+
+[[contracts]]
+alias = "usdc_weth_005"
+address = "0x88e6a0c2ddd26feeb64f039a2c41296fcb3f5640"
+start_block = 26560000
+abi = "abis/pool.json"

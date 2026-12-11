@@ -1,0 +1,9 @@
+[
+  {"type":"event","name":"NameRegistered","anonymous":false,"inputs":[
+    {"name":"id","type":"uint256","indexed":true},
+    {"name":"owner","type":"address","indexed":true},
+    {"name":"expires","type":"uint256","indexed":false}]},
+  {"type":"event","name":"NameRenewed","anonymous":false,"inputs":[
+    {"name":"id","type":"uint256","indexed":true},
+    {"name":"expires","type":"uint256","indexed":false}]}
+]
