@@ -1,6 +1,6 @@
-# RFC-0088: The subgraph wedge, made verifiable - receipts by default on what already ports, and Amp datasets as a checked source
+# RFC-0088: The subgraph wedge, made verifiable - receipts on what already ports, and Amp datasets as a checked source
 
-- Status: **Draft (2026-12-11).** Not accepted. Written the day the freeze lifted (Pete, 2026-12-11), in
+- Status: **Draft (2026-12-11).** Not accepted. Written 2026-12-11 (the 2026 feature freeze lifted on 2026-09-08, per the status log), in
   the same wave as RFC-0082 to RFC-0087. **This RFC does not unpark RFC-0053, RFC-0059 or RFC-0060**, adds
   no GraphQL field coverage, and makes no compatibility claim beyond the one already on record: a partial
   read surface, exact for event-shaped fields, a named refusal for the rest. Never a drop-in replacement.
@@ -12,10 +12,12 @@
   RFC-0083 (anchoring), RFC-0085 (receipts), RFC-0052 (the mirror), RFC-0079 (Flight SQL),
   `docs/subgraph-stopgap.md` (the stopgap programme and its measured S0).
 - Blocks: nothing.
-- Nature: Part A is receipts on the existing GraphQL routes in the default binary (opt-in per request, no
-  new dependency) and changes to what `init --from-subgraph` and `port-emit` scaffold. Part B is a new
+- Nature: Part A is receipts on the existing GraphQL routes and changes to what `init --from-subgraph`
+  and `port-emit` scaffold, behind RFC-0085's off-by-default `receipts` feature (opt-in per request, no
+  new dependency); a default build's routes, scaffold and port report are unchanged. Part B is a new
   history source behind an off-by-default cargo feature, `amp`, that reuses the `flight` feature's
-  dependencies; a default build is unchanged.
+  dependencies; a default build is unchanged. Both parts stay outside the delightful core and the
+  multitenant admin surface (§13).
 
 ## 1. Abstract
 
@@ -86,8 +88,10 @@ engineering one.
 
 1. A GraphQL answer from a nest can carry an RFC-0085 receipt covering every SQL statement the query
    compiled to, and the receipt verifies with `nuthatch verify` and with RFC-0087's verifier.
-2. A nest scaffolded from a subgraph offers L1 on every field the port report calls exact, with no step
-   by its author beyond the scaffold.
+2. A nest scaffolded from a subgraph offers L1, with no step by its author beyond the scaffold, on every
+   field the port report calls exact whose emitted view meets RFC-0085's `det-1` rules. A field whose
+   view does not is diagnosed, not promised: the report calls it `exact, L0 only` and names the rule, so
+   the author can fix the view. The share of exact fields at L1 is measured (S2), not assumed.
 3. The stopgap nests nuthatch operates publish their sealed segments to a public mirror and answer with
    receipts on request, so a developer we host can check us, and a developer who leaves takes
    verifiable data with them.
@@ -292,7 +296,7 @@ Positioning decisions, recorded so the next proposal does not have to re-argue t
 |---|---|---|---|
 | S0 | **Kill question for Part B: does Amp give the same bytes?** Against a reachable Amp endpoint (a public one if there is one, else `ampd dev` run locally as a black-box binary, which RFC-0043 §3 permits) [VERIFY: which is available], read 10,000 mainnet blocks of raw logs for a fixture nest's filters with `arrow-flight`'s Flight SQL client; decode with the registry; seal; compare with the RPC path. | Rows identical, and segment roots identical once RFC-0082's profile is on main. Wall clock and bytes recorded. **Stops Part B** if rows differ for a reason that is not a defect we can name and fix, or if raw logs are not offered with `(block_number, log_index)` order and coverage we can check. Part A proceeds either way. | 3 days |
 | S1 | Receipts on the GraphQL routes (§4.1), after RFC-0085 S1. | For the RFC-0053 corpus's answered queries, each receipt verifies by `nuthatch verify` over its statements; a tampered `data` value detected as not the projection of verified rows; `_meta.block` equals the receipt's `at`; a query with a refused field returns GraphQL's error, no receipt. Default (no header) responses byte-identical. | 4 days |
-| S2 | Port scaffold changes (§4.2): the `det-1` column in the port report, the commented `[publish]` stanza, the handback verification section. | On the stopgap S0 corpus with source added (the four that served a collection): every field the report calls `exact, L1` answers with a verifying L1 receipt; every `exact, L0 only` names its rule. A default `init` (no `--from-subgraph`) byte-identical. **Can fail**: one field reported L1 that does not verify fails the slice. | 3 days |
+| S2 | Port scaffold changes (§4.2): the `det-1` column in the port report, the commented `[publish]` stanza, the handback verification section. | On the stopgap S0 corpus with source added (the four that served a collection): every field the report calls `exact, L1` answers with a verifying L1 receipt; every `exact, L0 only` names its rule; the share of exact fields at L1 is recorded per nest, and an `exact, L0 only` field without a named `det-1` violation fails the slice. A default `init` (no `--from-subgraph`) byte-identical. **Can fail**: one field reported L1 that does not verify fails the slice. | 3 days |
 | S3 | The Amp source behind `amp` (§5.2, §5.3 check 1), handoff to RPC, provenance per range. | A fixture-nest backfill from Amp then RPC equals an RPC-only backfill by segment root; a stalled endpoint hands off within Xatu's limits; an unversioned dataset reference refused; a schema mismatch refused by name; a default build has no `amp` flag in `--help`. | 5 days |
 | S4 | Amp-sourced ranges in receipts and the catalogue; `audit chain` re-seal comparison in CI (§5.3 check 2); L2 for those ranges once RFC-0083 S2 is on main. | A receipt over an Amp-sourced range names its source; it is L1 until anchored and L2 after; a deliberately altered Amp answer (a test proxy dropping one log) is caught by the bloom check or by the CI re-seal, and named. | 3 days |
 
@@ -330,17 +334,30 @@ Positioning decisions, recorded so the next proposal does not have to re-argue t
 
 ## 12. Open questions
 
-1. Whether receipts should be on by default for the GraphQL surface of scaffolded nests (still opt-in per
-   request, but advertised), once RFC-0085 S1 has measured the cost.
+1. Whether, in a build with `receipts`, the GraphQL surface of scaffolded nests should advertise receipts
+   (still opt-in per request), once RFC-0085 S1 has measured the cost. The feature stays off by default.
 2. Whether the Amp source should also be offered for non-mainnet chains Amp serves, each a chain RFC-0030's
    endpoint bar would have to clear for its RPC handoff.
 3. Whether an Amp-sourced range should be published to the mirror with its source named, or only after the
    CI re-seal comparison has passed for it.
 4. Whether §5.5 (Amp clients reading a nest over Flight SQL) is worth one measured S0 of its own.
 
-## 13. RFC-0044 §8
+## 13. Feature boundary and zero-impact guarantee
 
-Part A adds a response extension on existing routes and changes `--from-subgraph`'s scaffold. Part B adds
+Everything this RFC adds to the binary is behind cargo features, **off by default**: `receipts` for Part A and `amp` for Part B. Part A's response extension and scaffold changes exist only in a build with `receipts`; Part B's history source, its flag and its provenance only in a build with `amp`. Neither unparks RFC-0053, RFC-0059 or RFC-0060, and neither touches the `graph` or `folds` features.
+Without it:
+
+- **The delightful core is untouched.** `init` writes nothing new, `dev` behaves as today, CLI help,
+  config, on-disk layout and every response byte are what they would be had this RFC not been written.
+- **The multitenant admin surface is untouched.** No runtime route, `mounts.toml` key, admin API field or
+  admin-page element is added in any build; settings that exist are per nest, two mounts of one NID share
+  one setting as they share one dataset, and a tenant label never enters what this RFC produces.
+
+
+## 14. RFC-0044 §8
+
+Part A adds a response extension on existing routes and changes `--from-subgraph`'s scaffold, behind
+the off-by-default `receipts` feature. Part B adds
 an off-by-default feature and a history source. If accepted, each wants its line in
 `docs/agent-brief/build-order-status.md`, and that line should repeat that RFC-0053, RFC-0059 and RFC-0060
 remain parked.

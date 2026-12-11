@@ -1,6 +1,6 @@
 # RFC-0087: Verifiable answers for agents, and verify-in-place nests - priced by what is read, checked where it lands
 
-- Status: **Draft (2026-12-11).** Not accepted. Written the day the freeze lifted (Pete, 2026-12-11), in
+- Status: **Draft (2026-12-11).** Not accepted. Written 2026-12-11 (the 2026 feature freeze lifted on 2026-09-08, per the status log), in
   the same wave as RFC-0082 to RFC-0086. Two halves that share one object, the receipt of RFC-0085:
   the first sells an answer with a receipt to an agent, the second checks that receipt in a browser,
   a wallet or an auditor's laptop without trusting the server that gave it.
@@ -13,9 +13,11 @@
   `verify`), RFC-0082 (BLAKE3 segment roots), RFC-0083 (anchored headers and completeness), RFC-0084
   (segment exchange between nests, for the per-segment price).
 - Blocks: nothing.
-- Nature: Part A changes the default binary's MCP and catalogue surfaces (opt-in, no new dependency) and
-  the `counter` feature (off by default). Part B is an engine-side artefact outside the binary, opt-in as
-  RFC-0077 §1a requires; the binary is unchanged by it.
+- Nature: Part A adds to the MCP and catalogue surfaces behind RFC-0085's off-by-default `receipts`
+  feature (no new dependency), and to the `counter` feature (off by default) only where both are
+  built; a default build is unchanged. Part B is an engine-side artefact outside the binary, opt-in as
+  RFC-0077 §1a requires; the binary is unchanged by it. Outside the delightful core and the multitenant
+  admin surface.
 
 ## 1. Abstract
 
@@ -357,8 +359,20 @@ accounts, no zk, no TEE.
 4. Whether an agent's verification of a sample should be reportable back to the operator, and how
    without an identity (probably not at all).
 
-## 13. RFC-0044 §8
+## 13. Feature boundary and zero-impact guarantee
 
-Part A adds supported surface to the default binary (a route, an MCP resource, a tool argument) and to
-the `counter` feature. Part B is supported surface outside it, of the kind RFC-0077 §10 and RFC-0081 §10
+Everything this RFC adds to the binary is behind the cargo feature `receipts`, **off by default**. Part A's route, MCP resource and tool argument exist only in a build with `receipts`, and its pricing only where `counter` is built too; Part B is outside the binary altogether.
+Without it:
+
+- **The delightful core is untouched.** `init` writes nothing new, `dev` behaves as today, CLI help,
+  config, on-disk layout and every response byte are what they would be had this RFC not been written.
+- **The multitenant admin surface is untouched.** No runtime route, `mounts.toml` key, admin API field or
+  admin-page element is added in any build; settings that exist are per nest, two mounts of one NID share
+  one setting as they share one dataset, and a tenant label never enters what this RFC produces.
+- Building `receipts` without `counter` gives receipts with no price; the RFC-0046 §1 deletion test holds.
+
+## 14. RFC-0044 §8
+
+Part A adds supported surface behind the off-by-default `receipts` feature (a route, an MCP resource, a
+tool argument) and to the `counter` feature. Part B is supported surface outside it, of the kind RFC-0077 §10 and RFC-0081 §10
 recorded lines for. If accepted, each wants its line in `docs/agent-brief/build-order-status.md`.

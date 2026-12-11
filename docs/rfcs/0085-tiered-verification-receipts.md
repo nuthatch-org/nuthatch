@@ -1,6 +1,6 @@
 # RFC-0085: Tiered verification receipts - answers that say how far they can be checked
 
-- Status: **Draft (2026-12-11).** Not accepted. Written the day the freeze lifted (Pete, 2026-12-11), in
+- Status: **Draft (2026-12-11).** Not accepted. Written 2026-12-11 (the 2026 feature freeze lifted on 2026-09-08, per the status log), in
   the same wave as RFC-0082 (deterministic, content-addressed segments), RFC-0083 (light-client-anchored
   ingestion) and RFC-0084 (the nest swarm). Where this RFC needs a detail of one of those, it states the
   detail it needs, so it stands or falls on its own text if theirs changes in review.
@@ -13,9 +13,11 @@
   for an opt-in response field), RFC-0079 (the Arrow answer and its `x-nuthatch-answer` header).
 - Blocks: RFC-0087 (receipt tier negotiation and the browser verifier), RFC-0088 (receipts on the graph
   surface and on Amp-sourced data).
-- Nature: new capability in the default binary, opt-in per request; a default answer is byte-identical
-  to today's. L0 signing is behind an off-by-default cargo feature until S0 and S3 have measured it. L3
-  is a reserved label and nothing is built for it (§5.6).
+- Nature: new capability behind an off-by-default cargo feature, `receipts` (§12), opt-in per request
+  even in that build; a default build is unchanged and a default answer is byte-identical to today's.
+  L0 signing stays behind a further off-by-default feature until S0 and S3 have measured it. L3 is a
+  reserved label and nothing is built for it (§5.6). Outside the delightful core and the multitenant
+  admin surface.
 
 ## 1. Abstract
 
@@ -419,8 +421,20 @@ L3 has no slice.
 5. Whether the receipt format should be published as part of RFC-0082's Verifiable Segment Format spec
    or versioned separately.
 
-## 12. RFC-0044 §8
+## 12. Feature boundary and zero-impact guarantee
 
-Receipts are new supported surface in the default binary (a request header, a response field, a CLI
-subcommand). If accepted, this wants its line in `docs/agent-brief/build-order-status.md`, scoped to the
+Everything this RFC adds to the binary is behind the cargo feature `receipts`, **off by default**. The request header, the response field, the `nuthatch verify` subcommand and their metrics exist only in that build, and even there a request that does not ask for a receipt gets today's bytes.
+Without it:
+
+- **The delightful core is untouched.** `init` writes nothing new, `dev` behaves as today, CLI help,
+  config, on-disk layout and every response byte are what they would be had this RFC not been written.
+- **The multitenant admin surface is untouched.** No runtime route, `mounts.toml` key, admin API field or
+  admin-page element is added in any build; settings that exist are per nest, two mounts of one NID share
+  one setting as they share one dataset, and a tenant label never enters what this RFC produces.
+- RFC-0087 and RFC-0088 build on this feature and add nothing to a build without it.
+
+## 13. RFC-0044 §8
+
+Receipts are new supported surface behind the off-by-default `receipts` feature (a request header, a
+response field, a CLI subcommand). If accepted, this wants its line in `docs/agent-brief/build-order-status.md`, scoped to the
 slices accepted and to S0's evidence, and stating that L3 is not authorised.

@@ -1,6 +1,6 @@
 # RFC-0086: Reorg-native incremental views - entities as of any block, labelled by finality
 
-- Status: **Draft (2026-12-11).** Not accepted. Written the day the freeze lifted (Pete, 2026-12-11), in
+- Status: **Draft (2026-12-11).** Not accepted. Written 2026-12-11 (the 2026 feature freeze lifted on 2026-09-08, per the status log), in
   the same wave as RFC-0082 to RFC-0085.
 - Author: Pete (cargopete)
 - Date: 2026-12-11
@@ -10,9 +10,12 @@
   receipt's `at` field, which this RFC widens to a vector).
 - Blocks: RFC-0085 L1 receipts over entity reads at a past block; RFC-0087's `as_of` and finality
   negotiation for agents.
-- Nature: changes to entity maintenance and the read path in the default binary. New on-disk files (entity
-  snapshots and delta segments) only for nests that declare entities; a nest without `entities.toml`
-  is byte-for-byte unchanged on disk and on the wire.
+- Nature: changes to entity maintenance and the read path behind an off-by-default cargo feature,
+  `finality-views` (§13); a default build is unchanged. In a build with the feature, new on-disk files
+  (entity snapshots and delta segments) exist only for nests that declare entities, so a nest without
+  `entities.toml` is byte-for-byte unchanged on disk; on the wire, the `finality` field (§5.4) appears
+  only on answers to requests that ask for it, so a request that does not opt in gets today's bytes from
+  any nest. Outside the delightful core and the multitenant admin surface.
 
 ## 1. Abstract
 
@@ -69,7 +72,7 @@ can retract it.
    naming an entity answer the entity's state as it stood after block `N`, for any `N` from the
    entity's first indexed block to the head, equal to evaluating the authored `SELECT` over facts cut at
    `N`.
-2. Every answer carries a **finality vector**: for each cursor it read, the block it is as of, that
+2. Every answer to a request that opts in (§5.4) carries a **finality vector**: for each cursor it read, the block it is as of, that
    block's hash, and its finality label, with labels taken from the chain and never inferred from a
    depth unless the chain's policy is a depth, in which case the label says so.
 3. A reorg changes an entity's history only above the fork point, by retraction, with no replay of the
@@ -169,7 +172,10 @@ written with the block's commit.
 
 ### 5.4 The finality vector
 
-Every answer's provenance gains `finality`, one entry per cursor the answer read:
+An answer's provenance gains `finality`, one entry per cursor the answer read, when the request opts
+in: by `finality=1`, by any of the placement forms of §5.7 (`at_block`, `at_time`, `at=finalized`,
+`at=safe`), or by the MCP tools' `at` argument. A request that does none of these gets no `finality`
+field and today's response bytes, from a nest with or without `entities.toml`:
 
 ```json
 "finality": {
@@ -251,7 +257,7 @@ after it, then replay the hot tail, replacing RFC-0041 §5.3's whole-history see
 - `/sql?at_block=N` includes entities. `at=finalized` and `at=safe` join `at_block` and `at_time` as
   placement forms on `/sql`.
 - The MCP entity and SQL tools take the same `at` argument (RFC-0016's tools, RFC-0087 §5).
-- Provenance: `finality` (§5.4) on every answer; `entities[].as_of` per relation where a statement reads
+- Provenance: `finality` (§5.4) on every answer to a request that opts in, never otherwise; `entities[].as_of` per relation where a statement reads
   an entity at a past block.
 
 ## 6. Against the non-negotiables
@@ -297,7 +303,7 @@ other indexer, and Feldera is never in the default build or a user's path.
 | S0 | **Kill question: can state at an arbitrary block be served within budget, and does the waterline need DBSP's lateness?** Spike on a copy of Lodestar: write delta rows for 30 days of blocks, take snapshots, answer `state(E, N)` at 1,000 random `N`, compare to the authored `SELECT` cut at `N`; answer §5.6's [VERIFY]. | All 1,000 equal. Delta bytes per sealed range recorded, and under 2× the facts' bytes for Lodestar's entities. **Stops the RFC** if a sealed-range read exceeds 1 s p50 at one snapshot interval, or delta bytes exceed 5× facts. | 4 days |
 | S1 | Hot deltas in redb with the commit; case 2 reads; `/derived?at_block` for the hot tail. | Random reorg property test (RFC-0041 §8's, extended): after any apply/retract sequence, `state(E, N)` for every hot `N` equals a clean replay of the surviving chain. A crash between facts and deltas impossible by construction (one transaction), tested with a killed process. | 5 days |
 | S2 | Sealed deltas and snapshots, case 3, restart from snapshot, `prune` collecting old declaration histories, `at_block` on `/sql` including entities (#2942). | Parity at random `N` across the sealed range on two fixture nests; a nest without `entities.toml` byte-identical on disk; restart target met or recorded. | 6 days |
-| S3 | Finality labels and the vector in provenance; `safe` tag reads; §5.5's three rules with their metric and fault; `at=finalized`, `at=safe`. | Fixture RPC that regresses `safe`, regresses `finalized` above the seal, and below it: rollback, warn-and-hold, terminal fault respectively, each named. Multi-chain runtime test: an answer naming two cursors carries two entries. | 4 days |
+| S3 | Finality labels and the vector in provenance; `safe` tag reads; §5.5's three rules with their metric and fault; `at=finalized`, `at=safe`. | Fixture RPC that regresses `safe`, regresses `finalized` above the seal, and below it: rollback, warn-and-hold, terminal fault respectively, each named. Multi-chain runtime test: an opted-in answer naming two cursors carries two entries; a request that does not opt in is byte-identical to today's, with and without `entities.toml`. | 4 days |
 | S4 | The waterline (§5.6), by DBSP lateness or plan restructuring as S0 decided. | Resident state on a `max`-heavy fixture entity flat as sealed history grows 10×; dense multi-nest RSS benchmark not regressed. | 5 days |
 | S5 | Feldera reference job and §7's figures recorded; the non-monotone-entity refusal; docs. | `docs/bench/rfc-0086-feldera-reference.json` written; the refusal names the construct. | 3 days |
 
@@ -343,7 +349,20 @@ other indexer, and Feldera is never in the default build or a user's path.
    refuse.
 4. Whether the vector's chain keys are registry names (`ethereum`, `base`) or chain ids alone.
 
-## 13. RFC-0044 §8
+## 13. Feature boundary and zero-impact guarantee
 
-New query parameters, a provenance field and new sealed files in the default binary. If accepted, this
+Everything this RFC adds to the binary is behind the cargo feature `finality-views`, **off by default**. The `at_block`/`at_time`/`at` placement forms on `/derived`, `at=finalized` and `at=safe` on `/sql`, the `finality` provenance field, the `safe` tag read, the snapshot and delta files, the waterline and the metrics and fault of §5.5 exist only in that build; entity maintenance in a default build is today's.
+Without it:
+
+- **The delightful core is untouched.** `init` writes nothing new, `dev` behaves as today, CLI help,
+  config, on-disk layout and every response byte are what they would be had this RFC not been written.
+- **The multitenant admin surface is untouched.** No runtime route, `mounts.toml` key, admin API field or
+  admin-page element is added in any build; settings that exist are per nest, two mounts of one NID share
+  one setting as they share one dataset, and a tenant label never enters what this RFC produces.
+
+
+## 14. RFC-0044 §8
+
+New query parameters, an opt-in provenance field and new sealed files, behind the off-by-default
+`finality-views` feature. If accepted, this
 wants its line in `docs/agent-brief/build-order-status.md`, scoped to S0's evidence.
