@@ -22,6 +22,7 @@ pub fn blake3_root(bytes: &[u8]) -> String {
 
 /// The decoder a segment was decoded with (RFC-0082 §5.5).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DecoderId {
     pub version: String,
     /// SHA-256 of the registry's canonical decode table, hex.
@@ -371,6 +372,9 @@ mod tests {
         let mut p = manifest("t", 1, 2);
         p.profile = "zstd-bloom-v1".into();
         assert!(p.validate().is_err());
+        let mut nested = serde_json::to_value(manifest("t", 1, 2)).unwrap();
+        nested["decoder"]["extra"] = serde_json::json!(1);
+        assert!(SegmentManifest::from_json(&serde_json::to_vec(&nested).unwrap()).is_err());
         let extra = br#"{"vsf":1,"segments":[],"x":1}"#;
         assert!(serde_json::from_slice::<NestManifest>(extra).is_err());
     }
