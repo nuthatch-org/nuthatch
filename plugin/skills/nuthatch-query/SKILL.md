@@ -12,9 +12,9 @@ You write the SQL, nuthatch runs it. Nothing here calls another LLM.
 `nuthatch` must be on PATH. If `command -v nuthatch` fails, run `bash <skill dir>/install.sh` (official installer, puts it in ~/.local/bin; needs curl and jq).
 
 ## Answer a question
-1. Pick the token or contract (a 0x address, or PEPE / SHIB / WETH / USDC / USDT / LINK / UNI / GRT; on `arbitrum-one` GRT / ARB / USDC / WETH), the chain (`mainnet`, the default, or `arbitrum-one`) and a window in days ("this week" = 7, the default; 30 takes ~25 s; never above 30).
+1. Pick the token or contract (a 0x address, or PEPE / SHIB / WETH / USDC / USDT / LINK / UNI / GRT; on `arbitrum-one` GRT / ARB / USDC / WETH), the chain (`mainnet`, the default, or `arbitrum-one`) and a window in days ("this week" = 7, the default; 30 takes ~25 s; never above 30). High-volume tokens (USDC, USDT, WETH on mainnet, ~600k Transfers a day) take 2.5-3 min for 1 to 3 days on keyless public RPCs and cannot finish 7: `prepare` refuses more than 3 days for them unless `NUTHATCH_RPC` is set. Tell the user the wait up front.
 2. Index it: `bash <skill dir>/query.sh prepare <token|0xContract> <days> [chain] [events]`
-   `events` is a comma list of event names (default `Transfer`). It prints the table name(s), caveats and, for Transfer, the views and a default top-10 accumulators table (net_position) (~10 s on mainnet, ~20-30 s on Arbitrum for 7 days).
+   `events` is a comma list of event names (default `Transfer`). It prints the table name(s), caveats and, for Transfer, the views and a default top-10 accumulators table (net_position) (~10 s for PEPE-sized tokens on mainnet for 7 days; ~20-30 s on Arbitrum for 1 day, 3 days takes 4-5 min).
    For a non-Transfer event there are no default views: run `SELECT * FROM "<table>" LIMIT 1` first to see the columns.
    Arbitrum uses a keyless public RPC (Tenderly gateway); if it rate-limits, `prepare` retries and may report the 240 s cap: retry with fewer days.
 3. Then answer the user's exact question with ONE read-only SELECT you write yourself, run with

@@ -563,7 +563,7 @@ lies about a flag ([RFC-0017](docs/rfcs/0017-builder-skill.md)).
 
 ## Use it from Grok Bot
 
-Ask onchain questions in plain English ("who accumulated the most PEPE this week?"). The skill indexes recent ERC-20 Transfers from public RPCs (no API key) into a local SQL store; the bot writes the SQL.
+Ask onchain questions in plain English ("who accumulated the most PEPE this week?"). The skill indexes recent ERC-20 Transfers (or any event you name) from public RPCs (no API key) into a local SQL store; the bot writes the SQL.
 
 Install:
 
@@ -573,7 +573,7 @@ Or paste to Grok Bot: `install the nuthatch-query skill from https://github.com/
 
 By hand: `curl -fsSL https://raw.githubusercontent.com/nuthatch-org/nuthatch/main/skills/nuthatch-query/install.sh | bash`
 
-"Accumulated" = received minus sent inside the window (`net_position`). It is not a balance; pools and exchanges show up too. Ethereum mainnet only.
+"Accumulated" = received minus sent inside the window (`net_position`). It is not a balance; pools and exchanges show up too. Ethereum mainnet and Arbitrum One.
 
 ## Everything else it can do
 
