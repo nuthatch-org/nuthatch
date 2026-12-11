@@ -334,6 +334,35 @@ pub async fn read_manifest(source: &str, gateways: &[String]) -> Result<(String,
 ///   is why both sides are canonicalised before they are compared rather than the string being
 ///   inspected for `..`.
 pub fn resolve_abi_path(home: &ManifestHome, rel: &str) -> Result<std::path::PathBuf> {
+    let user_home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(std::path::PathBuf::from);
+    resolve_abi_path_in(home, rel, user_home.as_deref())
+}
+
+/// The repository root an ABI path may reach: the nearest ancestor of `dir` holding `.git` (a
+/// directory, or a file for worktrees and submodules). A monorepo keeps one shared `abis/` at its
+/// root and names it `../../abis/X.json`. Falls back to `dir` itself when there is no repository, or
+/// when the root is `/`, `$HOME` or an ancestor of `$HOME` (a dotfiles repo must not mean "all of
+/// home"), or when `$HOME` is unknown (fail closed).
+fn abi_root(dir: &std::path::Path, user_home: Option<&std::path::Path>) -> std::path::PathBuf {
+    let Some(user_home) = user_home.and_then(|h| h.canonicalize().ok()) else {
+        return dir.to_path_buf();
+    };
+    let Some(root) = dir.ancestors().find(|a| a.join(".git").exists()) else {
+        return dir.to_path_buf();
+    };
+    if root.parent().is_none() || user_home.starts_with(root) {
+        return dir.to_path_buf();
+    }
+    root.to_path_buf()
+}
+
+fn resolve_abi_path_in(
+    home: &ManifestHome,
+    rel: &str,
+    user_home: Option<&std::path::Path>,
+) -> Result<std::path::PathBuf> {
     let dir = match home {
         ManifestHome::Remote => bail!(
             "this manifest references an ABI as a local file (`{rel}`), but it was fetched rather \
@@ -355,12 +384,35 @@ pub fn resolve_abi_path(home: &ManifestHome, rel: &str) -> Result<std::path::Pat
             joined.display()
         )
     })?;
-    if !full.starts_with(&dir) {
+    if full.starts_with(&dir) {
+        return Ok(full);
+    }
+    let root = abi_root(&dir, user_home);
+    if root == dir {
         bail!(
             "the manifest references `{rel}`, which resolves to {} - outside the manifest's own \
-             directory ({}). Refusing: a manifest may name its own files and no others.",
+             directory ({}). Refusing: a manifest may name its own files and no others. (In a \
+             monorepo, run init from a git checkout: ABI paths inside the repository root are \
+             allowed.)",
             full.display(),
             dir.display()
+        );
+    }
+    // Outside the manifest's directory but inside the repository: only a visible `.json` file.
+    let inside = full.strip_prefix(&root).ok();
+    let hidden = inside.is_none_or(|p| {
+        p.components()
+            .any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
+    });
+    let json = full.extension().is_some_and(|e| e == "json");
+    if hidden || !json {
+        bail!(
+            "the manifest references `{rel}`, which resolves to {} - outside the manifest's own \
+             directory ({}). Only a non-hidden `.json` file inside the repository ({}) may be \
+             named from there. Refusing.",
+            full.display(),
+            dir.display(),
+            root.display()
         );
     }
     Ok(full)
@@ -1243,6 +1295,59 @@ mod tests {
                 .contains("outside the manifest's own directory"),
             "{err}"
         );
+    }
+
+    fn monorepo() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().join("repo").join("proj");
+        let sub = root.join("subgraphs/convex");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::create_dir_all(root.join("abis")).unwrap();
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::create_dir_all(root.join(".secrets")).unwrap();
+        std::fs::write(root.join("abis/Booster.json"), "[]").unwrap();
+        std::fs::write(root.join("abis/notes.txt"), "x").unwrap();
+        std::fs::write(root.join(".secrets/k.json"), "{}").unwrap();
+        std::fs::write(t.path().join("repo/outside.json"), "[]").unwrap();
+        let home = t.path().join("userhome");
+        std::fs::create_dir_all(&home).unwrap();
+        let sub = sub.canonicalize().unwrap();
+        (t, sub, home)
+    }
+
+    /// A monorepo's shared `abis/` two levels up resolves when it is inside the git root (Convex).
+    #[test]
+    fn a_shared_abi_dir_inside_the_git_root_resolves() {
+        let (_t, sub, home) = monorepo();
+        let got = resolve_abi_path_in(
+            &ManifestHome::Local(sub),
+            "../../abis/Booster.json",
+            Some(&home),
+        )
+        .expect("inside the repository root");
+        assert!(got.ends_with("abis/Booster.json"));
+    }
+
+    /// The widening is narrow: not above the root, not hidden, not non-JSON, and not when the root
+    /// would be `$HOME` or above it, or when no `$HOME` is known.
+    #[test]
+    fn the_git_root_allowance_stays_narrow() {
+        let (t, sub, home) = monorepo();
+        let m = ManifestHome::Local(sub.clone());
+        for rel in [
+            "../../../outside.json",
+            "../../.secrets/k.json",
+            "../../abis/notes.txt",
+        ] {
+            let e = resolve_abi_path_in(&m, rel, Some(&home)).expect_err(rel);
+            assert!(e.to_string().contains("outside the manifest's own"), "{e}");
+        }
+        // Root is an ancestor of $HOME, or $HOME is unknown: today's refusal.
+        let root_home = t.path().join("repo/proj/home");
+        std::fs::create_dir_all(&root_home).unwrap();
+        for h in [Some(root_home.as_path()), None] {
+            assert!(resolve_abi_path_in(&m, "../../abis/Booster.json", h).is_err());
+        }
     }
 
     /// A path that is not there falls through to the gateways and gets the old error, which names
