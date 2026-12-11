@@ -171,3 +171,4 @@ The full list has amendments and exact wording; read it before proposing any new
 
 Notes from finished jobs, one line each, oldest first. Agents add one line at the end of a job and never repeat an existing line. At most 15 lines: when full, merge or replace the oldest. Format: `- YYYY-MM-DD: what went wrong, what was corrected, or what was faster.`
 - 2026-12-10: a new meta key a node records at start also needs writing in `embed/plain`; `yatr plain-module` plus the `hosts/node/mirror.mjs --follow` leg shows it without browsers.
+- 2026-12-11: an RFC added without its `docs/rfcs/README.md` row fails `every_rfc_doc_has_an_index_row` (a module in the `it` test target, not its own `--test`); a batch told to leave the index alone should say so in its PR.
