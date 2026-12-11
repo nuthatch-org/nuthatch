@@ -22,6 +22,8 @@ use std::sync::Arc;
 pub mod cut;
 #[cfg(feature = "verifiable")]
 pub mod profile;
+#[cfg(feature = "verifiable")]
+pub mod verifiable;
 
 /// Writer settings this crate seals with: zstd level 3, blooms on address/topic/hash columns,
 /// dictionary off on near-unique 32-byte hashes, rows sorted by `(block_number, log_index)`.
