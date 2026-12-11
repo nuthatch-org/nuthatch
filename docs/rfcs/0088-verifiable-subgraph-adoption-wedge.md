@@ -146,8 +146,8 @@ partial answer that GraphQL would not otherwise return.
 
 ### 4.2 What the port scaffolds
 
-`init --from-subgraph` and `port-emit` change in three places, none of which touches the NID of an
-existing nest:
+In a build with `receipts`, `init --from-subgraph` and `port-emit` change in three places, none of which
+touches the NID of an existing nest; a default build scaffolds exactly what it does today (§13):
 
 1. **Receipt-ready views.** `port-emit` checks each emitted view against RFC-0085 §5.4's `det-1` rules (no
    float aggregation, total order where it limits, no volatile functions) and records in the port report,
@@ -278,8 +278,9 @@ Positioning decisions, recorded so the next proposal does not have to re-argue t
 ## 7. Against the non-negotiables
 
 1. **Single static binary.** Part A adds no dependency. Part B is behind `amp`, off by default, using
-   `flight`'s already-vetted crates. A default build's `--help`, `init` output, on-disk layout and
-   behaviour are unchanged except for the scaffold changes of §4.2, which affect only `--from-subgraph`.
+   `flight`'s already-vetted crates. Part A, including §4.2's scaffold changes, is behind `receipts`,
+   off by default. A default build's `--help`, `init` output (with or without `--from-subgraph`),
+   port report, on-disk layout and behaviour are unchanged, with no exception (§13).
 2. **Footprint.** Receipts add hashing over rows already produced. The Amp source streams windows like
    Xatu's; S3 records peak RSS on a long backfill and the source is bounded like any `Source`.
 3. **No phone-home.** The binary publishes nothing unless `[publish]` is uncommented; the Amp source calls
@@ -296,7 +297,7 @@ Positioning decisions, recorded so the next proposal does not have to re-argue t
 |---|---|---|---|
 | S0 | **Kill question for Part B: does Amp give the same bytes?** Against a reachable Amp endpoint (a public one if there is one, else `ampd dev` run locally as a black-box binary, which RFC-0043 §3 permits) [VERIFY: which is available], read 10,000 mainnet blocks of raw logs for a fixture nest's filters with `arrow-flight`'s Flight SQL client; decode with the registry; seal; compare with the RPC path. | Rows identical, and segment roots identical once RFC-0082's profile is on main. Wall clock and bytes recorded. **Stops Part B** if rows differ for a reason that is not a defect we can name and fix, or if raw logs are not offered with `(block_number, log_index)` order and coverage we can check. Part A proceeds either way. | 3 days |
 | S1 | Receipts on the GraphQL routes (§4.1), after RFC-0085 S1. | For the RFC-0053 corpus's answered queries, each receipt verifies by `nuthatch verify` over its statements; a tampered `data` value detected as not the projection of verified rows; `_meta.block` equals the receipt's `at`; a query with a refused field returns GraphQL's error, no receipt. Default (no header) responses byte-identical. | 4 days |
-| S2 | Port scaffold changes (§4.2): the `det-1` column in the port report, the commented `[publish]` stanza, the handback verification section. | On the stopgap S0 corpus with source added (the four that served a collection): every field the report calls `exact, L1` answers with a verifying L1 receipt; every `exact, L0 only` names its rule; the share of exact fields at L1 is recorded per nest, and an `exact, L0 only` field without a named `det-1` violation fails the slice. A default `init` (no `--from-subgraph`) byte-identical. **Can fail**: one field reported L1 that does not verify fails the slice. | 3 days |
+| S2 | Port scaffold changes (§4.2): the `det-1` column in the port report, the commented `[publish]` stanza, the handback verification section. | On the stopgap S0 corpus with source added (the four that served a collection): every field the report calls `exact, L1` answers with a verifying L1 receipt; every `exact, L0 only` names its rule; the share of exact fields at L1 is recorded per nest, and an `exact, L0 only` field without a named `det-1` violation fails the slice. A default build's `init`, with and without `--from-subgraph`, and its port report byte-identical. **Can fail**: one field reported L1 that does not verify fails the slice. | 3 days |
 | S3 | The Amp source behind `amp` (§5.2, §5.3 check 1), handoff to RPC, provenance per range. | A fixture-nest backfill from Amp then RPC equals an RPC-only backfill by segment root; a stalled endpoint hands off within Xatu's limits; an unversioned dataset reference refused; a schema mismatch refused by name; a default build has no `amp` flag in `--help`. | 5 days |
 | S4 | Amp-sourced ranges in receipts and the catalogue; `audit chain` re-seal comparison in CI (§5.3 check 2); L2 for those ranges once RFC-0083 S2 is on main. | A receipt over an Amp-sourced range names its source; it is L1 until anchored and L2 after; a deliberately altered Amp answer (a test proxy dropping one log) is caught by the bloom check or by the CI re-seal, and named. | 3 days |
 
