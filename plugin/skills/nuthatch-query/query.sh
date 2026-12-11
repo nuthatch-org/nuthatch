@@ -6,17 +6,22 @@
 #   query.sh sql "<SELECT ...>"                run SQL you wrote against the prepared nest (prints a table)
 #   query.sh stop                              stop the nest
 #   query.sh <token|SYMBOL> [days]             same as prepare
-# Chains: Ethereum mainnet, Arbitrum One. Keyless: public RPCs only. State lives in $NUTHATCH_SKILL_DIR (default ~/.nuthatch-skill).
+#   query.sh prepare polymarket <market-slug|condition-id> [hours=24]   Polymarket (Polygon): biggest buyers before the price jump
+#   query.sh buyers polymarket [hours-before] [outcome=<name>]          re-rank the prepared Polymarket market
+#   query.sh alert polymarket <market> --min-usd N [--since BLOCK]      new bets over N by fresh wallets since the cursor
+# Chains: Ethereum mainnet, Arbitrum One (tokens; keyless public RPCs), Polygon (polymarket: bring NUTHATCH_POLYGON_RPC or ALCHEMY_API_KEY). State lives in $NUTHATCH_SKILL_DIR (default ~/.nuthatch-skill).
 set -euo pipefail
 command -v nuthatch >/dev/null || export PATH="$PATH:$HOME/.local/bin"   # keep a nuthatch already on PATH first
 here=$(cd "$(dirname "$0")" && pwd)
 base=${NUTHATCH_SKILL_DIR:-$HOME/.nuthatch-skill}; nest=$base/nest; port=${NUTHATCH_PORT:-18701}
-cmd=${1:-}; [ -n "$cmd" ] || { sed -n 2,8p "$0"; exit 1; }
+cmd=${1:-}; [ -n "$cmd" ] || { sed -n 2,12p "$0"; exit 1; }
 case "$cmd" in
   sql)  shift; [ -d "$nest" ] || { echo "no nest yet: run query.sh prepare <token> first"; exit 1; }
         cd "$nest"; exec nuthatch sql --url "http://127.0.0.1:$port" "$1" ;;
   stop) [ -d "$nest" ] && (cd "$nest" && nuthatch stop 2>&1 || true); exit 0 ;;
-  prepare) shift ;;
+  buyers|alert) [ "${2:-}" = polymarket ] || { echo "usage: query.sh $cmd polymarket ..."; exit 1; }
+        shift 2; exec bash "$here/polymarket/pm.sh" "$cmd" "$@" ;;
+  prepare) shift; [ "${1:-}" = polymarket ] && { shift; exec bash "$here/polymarket/pm.sh" prepare "$@"; } ;;
 esac
 tok=${1:?token address or symbol}; days=${2:-7}; chain=${3:-mainnet}; evs=${4:-Transfer}
 [[ "$days" =~ ^[0-9]+$ ]] || { echo "days must be a whole number"; exit 1; }

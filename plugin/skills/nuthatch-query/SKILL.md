@@ -1,6 +1,6 @@
 ---
 name: nuthatch-query
-description: when the user asks about onchain data - token holders, buyers, who took in or accumulated a token, transfers, delegations, contract events on Ethereum or Arbitrum One
+description: "when the user asks about onchain data - token holders, buyers, who took in or accumulated a token, transfers, delegations, contract events on Ethereum or Arbitrum One; Polymarket: who bet big before a market's price jump, and scheduled alerts for big bets by fresh wallets"
 ---
 
 # nuthatch: onchain questions in plain english
@@ -50,3 +50,36 @@ Do this only if the user asks for a subgraph, or after answering, offer it in on
 3. It writes `schema.graphql` (one immutable entity per event, plus blockNumber, timestamp, txHash), `subgraph.yaml` (network and address from the nest, startBlock = the first block the window indexed, exact event signatures), `abis/<Contract>.json` (only those events), `src/mapping.ts` (id = txHash.concatI32(logIndex)), `package.json` and `.gitignore`.
 4. Check it: `cd subgraph-<slug> && npm install && npx graph codegen && npx graph build`. Report the result honestly; do not claim it is deployed.
 5. Say it is a starter: raw events only, no aggregates like the SQL answer, tuple parameters unsupported, startBlock is the query window and not the contract deployment (lower it to backfill history). Needs node and npm.
+
+## Polymarket: "who bet big before X?" (Polygon)
+Use this for "who bought before the news / before the jump", "biggest buyers of YES before it resolved",
+or "alert me when a fresh wallet bets big on <market>".
+1. Get the market's slug (the last part of its polymarket.com URL) or its 0x condition id.
+2. `bash <skill dir>/query.sh prepare polymarket <slug> [hours]` indexes every OrderFilled on the market's
+   exchange (CTF Exchange, Neg Risk exchange, plus ExchangeV3 for markets created from 2026-11-23) over
+   the last `hours` of trading up to its close (default 24, max 72; capped at the market's creation).
+   Polymarket fills are ~50 per Polygon block, so this takes minutes (it prints an estimate first).
+   It prints the biggest buyers of the winning outcome before the price jump (pUSD spent, shares,
+   average price, implied profit if held, first and last buy) and when each wallet was created.
+3. `bash <skill dir>/query.sh buyers polymarket 3` re-ranks over only the 3 hours before the jump;
+   `outcome=No` ranks another outcome. For anything else write ONE flat SELECT (use `SUM(...) FILTER
+   (WHERE ...)`, not SUM over CASE in a CTE) and run it with `query.sh sql`.
+4. Alerts: `bash <skill dir>/query.sh alert polymarket <slug> min_usd=50000 since=<block>` prints one
+   ALERT line per fresh wallet (created under 7 days before its first buy; `fresh_days=N`) whose buys
+   since the cursor took its total over the last 24 h to at least that amount, so many small fills count
+   too. The last line is `CURSOR <block>`: pass it as `since=` next time (it is also saved, so `since=`
+   may be omitted). For a scheduled check, a routine runs this command every few minutes against a
+   prepared live market and forwards ALERT lines; `all=1` also shows wallets that are not fresh.
+
+Say these honestly:
+- Say "bought before the jump" or "bought big before the news". Never call a wallet an insider: a
+  big early buy is not evidence of inside knowledge, and most big buyers are old, active wallets.
+- The jump time is inferred from trade prices, not from a news report; cite a press time separately.
+- Wallets are Polymarket proxy wallets (one person may have several). Implied profit assumes the
+  shares were held to $1 and ignores fees. History before the indexed window is not seen.
+- Data comes from Polygon logs via an RPC you bring: set `NUTHATCH_POLYGON_RPC` to a Polygon RPC URL, or
+  set `ALCHEMY_API_KEY` (the script builds the Polygon mainnet Alchemy URL). With neither it stops with a
+  one-line error; there is no built-in default. The only other call is one lookup of the market's
+  public token ids on Polymarket's Gamma API.
+- If a wallet's age cannot be read from the RPC, it is reported as "age unknown" (alerts: `fresh=unknown`),
+  never as old, and nothing is cached for it.

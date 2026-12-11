@@ -74,6 +74,10 @@ name = "skill_refs"
 path = "tests/skill_refs.rs"
 
 [[test]]
+name = "polymarket_wallet_age"
+path = "tests/polymarket_wallet_age.rs"
+
+[[test]]
 name = "network_contract"
 path = "tests/network_contract.rs"
 required-features = ["graph"]
