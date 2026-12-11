@@ -86,3 +86,29 @@ fn an_abi_that_cannot_be_patched_is_refused_and_left_alone() {
     assert_eq!(code, 3);
     assert!(s.starts_with("unfixable:"), "{s}");
 }
+
+fn parse_only(args: &[&str]) -> String {
+    let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("skills/nuthatch-query/query.sh");
+    let out = Command::new("bash")
+        .arg(script)
+        .args(args)
+        .env("NUTHATCH_QUERY_PARSE_ONLY", "1")
+        .output()
+        .expect("bash");
+    String::from_utf8_lossy(&out.stdout).to_string()
+}
+
+#[test]
+fn arbitrum_is_an_alias_for_arbitrum_one() {
+    let a = parse_only(&["prepare", "GRT", "3", "arbitrum"]);
+    let b = parse_only(&["prepare", "GRT", "3", "arbitrum-one"]);
+    assert!(a.contains("chain=arbitrum-one"), "{a}");
+    assert_eq!(a, b);
+}
+
+#[test]
+fn every_event_gets_its_own_table_for_the_row_counts() {
+    let o = parse_only(&["GRT", "3", "arbitrum", "TokensDelegated,TokensUndelegated"]);
+    assert!(o.contains("table=x__tokens_delegated"), "{o}");
+    assert!(o.contains("table=x__tokens_undelegated"), "{o}");
+}
