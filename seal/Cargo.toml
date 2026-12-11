@@ -19,6 +19,6 @@ sha2 = "0.10"
 blake3 = { version = "1", default-features = false, optional = true }
 
 [features]
-# RFC-0082 S1: the deterministic `vsf-1` writer profile. Off by default; without it the crate is
-# what it was and `write_parquet` is the only writer.
+# RFC-0082: the `vsf-1` writer profile (S1) and segment manifests with BLAKE3 roots (S2). Off by
+# default; without it the crate is what it was and `write_parquet` is the only writer.
 verifiable = ["dep:blake3"]
