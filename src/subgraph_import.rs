@@ -321,6 +321,23 @@ pub async fn read_manifest(source: &str, gateways: &[String]) -> Result<(String,
     Ok((text, ManifestHome::Remote))
 }
 
+/// A manifest ABI path under a build-output directory is missing because the repo has not been
+/// built, not because the path is mistyped. Say so: the graph toolchain fails the same way, and
+/// the fix (run the repo's contract build) is not obvious from "which is not there".
+fn missing_build_output_hint(rel: &str) -> &'static str {
+    const BUILD_DIRS: [&str; 5] = ["artifacts", "out", "build", "node_modules", "externals"];
+    let in_build_dir = rel
+        .split(['/', '\\'])
+        .any(|part| BUILD_DIRS.contains(&part));
+    if in_build_dir {
+        ". This path is build output or a git submodule, so a fresh clone does not have it: run \
+         the repository's contract build first (for example `npm run prepare:contracts` or \
+         `forge build`, and `git submodule update --init` if it uses submodules), then re-run init"
+    } else {
+        ""
+    }
+}
+
 /// Resolve a manifest's `file:` ABI reference against the directory the manifest came from (#1321).
 ///
 /// Two refusals, and both matter for the same reason `Origin::Manifest` refuses a URL: the manifest
@@ -351,8 +368,9 @@ pub fn resolve_abi_path(home: &ManifestHome, rel: &str) -> Result<std::path::Pat
     let joined = dir.join(rel);
     let full = joined.canonicalize().with_context(|| {
         format!(
-            "the manifest references `{rel}`, which is not there - expected {}",
-            joined.display()
+            "the manifest references `{rel}`, which is not there - expected {}{}",
+            joined.display(),
+            missing_build_output_hint(rel)
         )
     })?;
     if !full.starts_with(&dir) {
@@ -1243,6 +1261,24 @@ mod tests {
                 .contains("outside the manifest's own directory"),
             "{err}"
         );
+    }
+
+    /// A fresh clone of a repo whose ABIs are build output (Aave governance v2) says to build first.
+    #[test]
+    fn a_missing_build_output_abi_says_to_build_the_repo() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = ManifestHome::Local(dir.path().canonicalize().unwrap());
+        let err = resolve_abi_path(
+            &home,
+            "./externals/governance-v2/artifacts/contracts/Gov.sol/Gov.json",
+        )
+        .expect_err("not built");
+        assert!(
+            format!("{err:#}").contains("run the repository's contract build"),
+            "{err:#}"
+        );
+        let err = resolve_abi_path(&home, "./abis/Typo.json").expect_err("missing");
+        assert!(!format!("{err:#}").contains("contract build"), "{err:#}");
     }
 
     /// A path that is not there falls through to the gateways and gets the old error, which names
