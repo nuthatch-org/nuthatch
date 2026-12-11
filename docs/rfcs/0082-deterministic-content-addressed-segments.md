@@ -1,6 +1,6 @@
 # RFC-0082: Deterministic, content-addressed segments - same manifest, same bytes
 
-- Status: **Draft (2026-12-11).** Written after Pete lifted the feature freeze on 2026-12-11. Not
+- Status: **Draft (2026-12-11).** Written 2026-12-11; the 2026 feature freeze lifted on 2026-09-08 (status log). Not
   accepted; new binary capability is Chief's decision and is recorded in the status log
   (`docs/agent-brief/build-order-status.md`) when made. S0 (§9) can stop this RFC.
 - Author: Pete (cargopete)

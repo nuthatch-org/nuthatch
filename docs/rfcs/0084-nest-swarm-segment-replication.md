@@ -1,7 +1,6 @@
 # RFC-0084: Nest swarm - index once, verify everywhere
 
-- Status: **Draft (2026-12-11), needs a scope decision before anything else.** Written after Pete lifted
-  the feature freeze on 2026-12-11. `docs/agent-brief/out-of-scope.md` lists "token, staking,
+- Status: **Draft (2026-12-11), needs a scope decision before anything else.** Written 2026-12-11; the 2026 feature freeze lifted on 2026-09-08 (status log). `docs/agent-brief/out-of-scope.md` lists "token, staking,
   decentralized network features" as out of scope. This RFC proposes peer-to-peer replication between
   self-hosted nests with **no token, no staking and no network of record** (§4), and argues in §7 that
   it is a transport between operators rather than a decentralized network. Whether that reading holds is
@@ -19,15 +18,17 @@
 
 Two operators who index the same nest today index it twice. Under RFC-0082 they would write the same
 bytes twice; under RFC-0083 they could each check those bytes against Ethereum consensus without
-trusting the other. Once both hold, the second operator has no reason to re-derive what the first has
-sealed: fetching the segments and checking them is cheaper than fetching blocks and decoding them, and
-it is no less trustworthy.
+trusting the other. Once both hold, the second operator need not fetch from RPC what the first has
+sealed: it fetches the segments from a peer and, by default, re-derives every block from receipts
+checked against anchored roots before treating them as sealed, which is no less trustworthy than
+indexing and saves the RPC fetch.
 
 This RFC lets nests announce what they have sealed, as signed `(nest manifest root → segment roots,
 block-hash ranges, anchor level)` records over a gossip topic per NID, and fetch segments from each
 other with BLAKE3-verified streaming, so a reader can take a Parquet footer and one row group from one
 peer and the next row group from another, each piece verified before it is parsed. A fetched segment is
-admitted only after checks that do not depend on the peer (§5.5). Only sealed, finalized data is ever
+admitted as sealed only after every block is checked against the chain, independent of the peer (§5.5);
+a sampled check is an explicit opt-in whose segments stay provisional. Only sealed, finalized data is ever
 shared. An operator may charge per segment through the x402 counter that already exists, and pays
 nothing to anyone by default. The same machinery distributes pre-merge and post-merge raw history that
 EIP-4444 lets execution clients drop.
@@ -56,7 +57,9 @@ EIP-4444 lets execution clients drop.
    nest's sealed history, a new node reaches the peer's sealed height without fetching a block body
    from RPC, then follows the tip itself.
 2. **No peer is trusted.** Every byte is verified against a BLAKE3 root before use; every segment is
-   admitted only after §5.5's checks, which are independent of who served it.
+   admitted only after §5.5's checks, which are independent of who served it. By default a segment is
+   admitted only after every block in it has been re-derived and checked against anchored roots; a
+   segment checked on a sample is provisional and is never treated as sealed (§5.5).
 3. **Sealed only.** Nothing above a cursor's sealed height, and nothing from the hot store, is ever
    announced or served.
 4. **Free by default, priceable by choice.** Serving is free unless the operator configures the x402
@@ -117,9 +120,13 @@ before it is passed on, so a peer that serves a wrong byte is caught at that byt
   Burrmill's pruning already decides. Each range verifies independently.
 - **Multi-source and resumable.** Ranges are spread across the peers that announced the root; a
   stalled or lying peer's ranges are reassigned. A partial download resumes from verified chunks.
-- **Landing.** A fully fetched segment is written under its SHA-256 name (`segment_path`), after the
-  SHA-256 is also checked against the nest manifest. From then on it is indistinguishable from a segment
-  the node sealed, except for `origin = "<node-id>"` in its manifest entry.
+- **Landing.** A fetched segment is a candidate and is held in the candidate area, outside the sealed
+  set, until §5.5 decides. Only a segment admitted with `verified = "full"` is written under its SHA-256
+  name (`segment_path`), after the SHA-256 is also checked against the nest manifest; from then on it is
+  indistinguishable from a segment the node sealed, except for `origin = "<node-id>"` in its manifest
+  entry. A segment that passed only the sampled check (opt-in, §5.5) is stored separately as
+  **provisional**: never written under `segment_path`, never listed in the node's own `manifest.json`,
+  never announced or served to peers, and replaced when the node re-derives that range itself.
 
 ### 5.4 Serving
 
@@ -128,9 +135,13 @@ segment files on disk. Serving never touches the ingestion thread and never writ
 bounded by `swarm.max_upload_mbps` and `swarm.max_peers`, charged to the cursor's `max_rss_mb` for its
 buffers, and shed first under memory pressure, as feed connections are.
 
-### 5.5 Admission: spot-check verification
+### 5.5 Admission: full verification by default
 
-A fetched segment is a candidate until admitted. The checks, all local and none trusting the peer:
+Equal manifests and matching hashes show that a peer's objects are self-consistent, not that they are
+the bytes this node would have sealed: a peer can alter a row, rebuild the Parquet file and publish
+fresh SHA-256 and BLAKE3 roots that match. Admission therefore rests on content checked against the
+chain, not on the peer's manifests. A fetched segment is a candidate until admitted. The checks, all
+local and none trusting the peer:
 
 1. **Integrity.** BLAKE3 and SHA-256 match the nest manifest (§5.3).
 2. **Form.** It parses as VSF-1 and its embedded `vsf.manifest` matches the nest manifest's entry: same
@@ -139,20 +150,35 @@ A fetched segment is a candidate until admitted. The checks, all local and none 
 3. **Chain.** Its `from_hash`/`to_hash` are checked against the node's own RFC-0083 anchor when the
    feature is on: the boundary headers must be anchored. Without `anchor`, the boundaries are checked
    against the node's configured RPC and the segment is labelled `root-verified` at best.
-4. **Content, sampled.** For a deterministic random sample of blocks in the segment (seeded by the
-   node's key and the segment root, so a peer cannot predict which), the node fetches and verifies the
-   block's receipts (RFC-0083 §5.2), decodes them with its own registry, and requires the segment's
-   rows for that block to equal the result. Default sample: 16 blocks per segment plus every block
-   whose bloom matches nothing in the segment's rows but matches the filter. `swarm.verify = "full"`
-   re-derives every block, which is RFC-0082's `repro` and costs what indexing costs.
+4. **Content, full (the default, `swarm.verify = "full"`).** For **every** block in the segment's
+   range, the node fetches the block's receipts, checks them against that block's anchored
+   `receiptsRoot` (RFC-0083 §5.2), decodes them with its own registry, and requires the segment's rows
+   for that block to equal the result; then it requires the re-encoded segment to be byte-equal to the
+   candidate (RFC-0082's `repro`). This costs what indexing the range costs in decode, and saves only
+   the fetch of block bodies the node would otherwise make; it is the only check under which a fetched
+   segment is admitted as sealed. Without `anchor`, the receipts are checked against the headers of the
+   node's configured RPC instead, and the segment is labelled `root-verified` (check 3), never
+   `l1-finalized`.
+
+   **Content, sampled (opt-in, `swarm.verify = "sample"`).** For a deterministic random sample of
+   blocks (seeded by the node's key and the segment root, so a peer cannot predict which), the same
+   check runs per block: 16 blocks per segment plus every block whose bloom matches nothing in the
+   segment's rows but matches the filter. A sampled check is probabilistic for content, so a segment
+   that passes it is stored only as **provisional** (§5.3): it may answer this node's own queries, and
+   every answer that reads a provisional segment carries `provenance.verified = "sample-16"` and is
+   never served with a verified receipt (RFC-0085) or a sealed-range claim. It is never announced,
+   served to peers, counted toward the node's sealed height or used as the base for local sealing.
+   When the node's own ingestion reaches that range, its locally derived segment replaces the
+   provisional one; if they differ, the provisional segment is deleted, the peer is counted as a
+   failure and banned for that root.
 5. **Completeness.** For a sparse nest, the segment's completeness proof (RFC-0083 §5.4) is recomputed
    from anchored headers.
 
 A segment that fails any check is discarded, the peer's failure is logged and counted
 (`nuthatch_swarm_rejected_total{reason}`), and the peer is not asked for that root again. The node
-falls back to indexing the range itself. A sampled check is probabilistic for content; the admitted
-segment's manifest records `verified = "sample-16"` or `"full"` so the claim is never larger than the
-check.
+falls back to indexing the range itself. Every admitted or provisional segment's entry records
+`verified = "full"` or `verified = "sample-16"` so the claim is never larger than the check; only
+`"full"` entries are sealed state.
 
 ### 5.6 Sybil and spam controls
 
@@ -198,7 +224,7 @@ history source.
 share = true                    # serve my sealed segments
 fetch = true                    # backfill from peers before RPC
 peers = ["<node-id>@203.0.113.7:4919"]
-verify = "sample"               # or "full"
+verify = "full"                 # default; "sample" stores provisional segments only (§5.5)
 max_upload_mbps = 50
 ```
 
@@ -213,9 +239,12 @@ served and fetched. `/health` adds `swarm_peers` per nest.
   operator chose to publish.
 - **Single binary, no external services.** iroh is a library; no daemon.
 - **Footprint.** Serving and fetching buffers are charged to the cursor and shed first.
-- **Determinism.** A fetched segment is admitted only if it is the segment the node would have sealed
-  (equal VSF-1 manifest, equal bytes by RFC-0082) and its sampled content re-derives. Nothing
-  non-deterministic enters stored state.
+- **Determinism.** A fetched segment enters sealed state only if it is the segment the node would have
+  sealed: every block re-derives from receipts checked against anchored roots, and the re-encoded
+  segment is byte-equal to the candidate (RFC-0082). Equal manifests alone are never enough. A segment
+  checked only on a sample (opt-in) stays provisional, labelled as such in every answer that reads it,
+  is never served with a verified receipt or to a peer, and is replaced by local re-derivation. Nothing
+  unverified enters sealed state.
 - **Sealed immutability.** Fetched segments are written once under their content name and never
   modified; hot data is never shared, so reorgs never cross a peer.
 - **Scope.** The scope list excludes decentralized network *features* alongside token and staking, the
@@ -245,7 +274,7 @@ Without it:
 |---|---|---|---|
 | S0 | Chief's scope ruling (status line). Then a spike: two nodes on two machines, one seals the Uniswap fixture, the other backfills it over iroh-blobs with full re-derivation. Can stop the RFC. | Byte-equal datasets; fetch plus verify at least 3× faster than indexing the range; no connection to any host not configured (checked by packet capture) | one week |
 | S1 | §5.1 to §5.4 with `verify = "full"` only | A peer serving one flipped byte is rejected at that chunk; a peer announcing a root it does not hold fails the challenge | two weeks |
-| S2 | §5.5 sampled admission, §5.6 controls | A soak with 50 hostile nodes announcing junk: the honest node's RSS, bandwidth and disk stay within configured caps and no wrong row is admitted | two weeks |
+| S2 | §5.5 opt-in sampled (provisional) admission, §5.6 controls | A soak with 50 hostile nodes announcing junk: the honest node's RSS, bandwidth and disk stay within configured caps and no wrong row enters sealed state; a provisional segment with one altered unsampled row is replaced, and the peer banned, when local ingestion reaches it | two weeks |
 | S3 | §5.3 range fetch for queries, §5.7 x402 | A query over a remote-only segment fetches only the row groups it reads; the deletion test passes | two weeks |
 | S4 | §5.8 history nests | An anchored backfill from history-nest peers alone | two weeks |
 
@@ -254,9 +283,13 @@ Without it:
 - **The scope ruling.** The largest risk is building something the scope list forbids. S0 starts after
   the ruling.
 - **Sampled checks are probabilistic.** A malicious peer that alters one block in a million passes a
-  16-block sample with high probability. RFC-0082's equal-bytes requirement narrows what an altered
-  segment can be (it must still carry a valid VSF-1 manifest), and `verify = "full"` is one setting
-  away. The default may need to be `full` for anything labelled `l1-finalized`; S2 decides.
+  16-block sample with high probability, and a self-consistent rebuilt file carries matching manifests.
+  That is why `full` is the default and a sampled segment is only ever provisional (§5.5): an operator
+  who opts in trades a labelled, temporary risk in their own answers for a faster start, and nothing
+  sampled reaches sealed state, peers or a verified receipt.
+- **Full verification costs decode.** With `full`, a swarm saves block-body and receipt bandwidth from
+  peers only where receipts come cheaper than bodies; the decode cost is the same as indexing. S0's 3×
+  gate is measured with `full`, so the RFC stops if that saving is not there.
 - **iroh's maturity and churn.** Its APIs have changed between minor versions. Pinning and a thin
   adapter in `src/swarm/` keep the blast radius to one module.
 - **Few peers.** A swarm of one is RPC with extra steps. The feature is worth its weight only where
@@ -280,7 +313,8 @@ Without it:
 
 1. `iroh`, `iroh-blobs` and `iroh-gossip` as dependencies: licences (believed MIT OR Apache-2.0
    [VERIFY]) and tree size, Chief's decision under `deny.toml`.
-2. The default for `verify`: `sample` or `full` (§10).
+2. Whether `sample` should exist at all once S0 measures `full`, or be dropped if the provisional
+   path's complexity outweighs a faster first query (§5.5, §10).
 3. Whether announcements should include per-table anchor levels or one level for the nest.
 4. Whether a node may fetch a nest it does not mount, purely to re-serve it (a mirror). Proposed: no in
    v1; it is the step that turns a transport between operators into a network.
