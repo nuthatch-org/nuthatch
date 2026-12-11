@@ -21,17 +21,23 @@ esac
 tok=${1:?token address or symbol}; days=${2:-7}; chain=${3:-mainnet}; evs=${4:-Transfer}
 [[ "$days" =~ ^[0-9]+$ ]] || { echo "days must be a whole number"; exit 1; }
 [[ "$evs" =~ ^[A-Za-z0-9_,]+$ ]] || { echo "events: comma-separated event names, e.g. Transfer or TokensDelegated,TokensUndelegated"; exit 1; }
-case "$(echo "$tok" | tr "[:lower:]" "[:upper:]")" in   # a few well-known mainnet tokens; anything else: pass the 0x address
+case "$(echo "$tok" | tr "[:lower:]" "[:upper:]")" in   # a few well-known tokens (mainnet, plus GRT/ARB/USDC/WETH on arbitrum-one); anything else: pass the 0x address
   PEPE) tok=0x6982508145454Ce325dDbE47a25d4ec3d2311933;;
   SHIB) tok=0x95aD61b0a150d79219dCF64E1E6Cc01f0B64C4cE;;
-  WETH) tok=0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2;;
-  USDC) tok=0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48;;
+  WETH) if [ "$chain" = "arbitrum-one" ]; then tok=0x82aF49447D8a07e3bd95BD0d56f35241523fBab1; else tok=0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2; fi;;
+  USDC) if [ "$chain" = "arbitrum-one" ]; then tok=0xaf88d065e77c8cC2239327C5EDb3A432268e5831; else tok=0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48; fi;;
   USDT) tok=0xdAC17F958D2ee523a2206206994597C13D831ec7;;
   LINK) tok=0x514910771AF9Ca656af840dff83E8264EcF986CA;;
   UNI)  tok=0x1f9840a85d5aF5bf1D1762F925BDADdC4201F984;;
+  ARB)  [ "$chain" = "arbitrum-one" ] && tok=0x912CE59144191C1204E64559FE8253a0e49E6548;;
   GRT)  if [ "$chain" = "arbitrum-one" ]; then tok=0x9623063377AD1B27544C965cCd7342f7EA7e88C7; else tok=0xc944E90C64B2c07662A292be6244BDf05Cda44a7; fi;;
 esac
 [[ "$tok" =~ ^0x[0-9a-fA-F]{40}$ ]] || { echo "unknown token '$tok': pass a 0x address"; exit 1; }
+# High-volume mainnet tokens (USDC/USDT/WETH, ~600k Transfers a day) cannot finish 7 days on keyless public RPCs (measured: 1 day 151 s, 3 days 167 s, 7 days hits the 240 s cap): max 3 days unless NUTHATCH_RPC is set
+if [ "$chain" = "mainnet" ] && [ -z "${NUTHATCH_RPC:-}" ] && [ "$days" -gt 3 ]; then
+  case "$(echo "$tok" | tr "[:upper:]" "[:lower:]")" in 0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48|0xdac17f958d2ee523a2206206994597c13d831ec7|0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2)
+    echo "high-volume token: on keyless public RPCs the window is max 3 days (7 days hits the 240 s cap). Retry with 3 or fewer, or set NUTHATCH_RPC to your own endpoint."; exit 1;; esac
+fi
 now(){ perl -MTime::HiRes=time -e 'printf "%d\n", time()*1000'; }   # portable ms clock (BSD date has no %3N)
 case "$chain" in
   mainnet)      bpd=7200;   tol=100;  tips="https://ethereum-rpc.publicnode.com https://mainnet.gateway.tenderly.co https://eth.drpc.org";;
