@@ -226,6 +226,9 @@ counter = ["dep:base64", "dep:k256", "alloy-primitives/k256"]
 # RFC-0060 §5.6: the Graph network facade. Off by default: a default build never shows it and
 # refuses a nest that needs it.
 graph = ["folds", "dep:Inflector", "nuthatch-core/checkpoint-hash-index"]
+# RFC-0082 S1: the deterministic `vsf-1` Parquet writer profile in the seal crate. Off by default and
+# not in `default`; a default build writes exactly the bytes it wrote before.
+verifiable = ["nuthatch-seal/verifiable"]
 # RFC-0059: checkpointed folds. Off by default, and a default build refuses a nest that ships `folds/`.
 folds = []
 # RFC-0080's server half, `GET /<route>/sync` on a follower. Off by default since its third S0 failed

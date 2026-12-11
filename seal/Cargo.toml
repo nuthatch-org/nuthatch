@@ -16,3 +16,9 @@ parquet = { version = "59", default-features = false, features = ["arrow", "snap
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10"
+blake3 = { version = "1", default-features = false, optional = true }
+
+[features]
+# RFC-0082 S1: the deterministic `vsf-1` writer profile. Off by default; without it the crate is
+# what it was and `write_parquet` is the only writer.
+verifiable = ["dep:blake3"]
