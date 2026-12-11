@@ -7,7 +7,7 @@
 use crate::{bloom_column, dictionary_off};
 use anyhow::{Context, Result};
 use arrow::record_batch::RecordBatch;
-use parquet::arrow::ArrowWriter;
+use parquet::arrow::arrow_writer::{ArrowWriter, ArrowWriterOptions};
 use parquet::basic::{Compression, ZstdLevel};
 use parquet::file::metadata::SortingColumn;
 use parquet::file::properties::{
@@ -79,7 +79,11 @@ pub fn vsf1(batch: &RecordBatch) -> WriterProperties {
 /// Write `batch` under `vsf-1`. Rows must already be in canonical order ([`sort_rows_canonical`]).
 pub fn write_parquet_vsf1(batch: &RecordBatch) -> Result<Vec<u8>> {
     let mut buf = Vec::new();
-    let mut writer = ArrowWriter::try_new(&mut buf, batch.schema(), Some(vsf1(batch)))
+    // `skip_arrow_metadata`: ArrowWriter would otherwise add an `ARROW:schema` key-value entry.
+    let options = ArrowWriterOptions::new()
+        .with_properties(vsf1(batch))
+        .with_skip_arrow_metadata(true);
+    let mut writer = ArrowWriter::try_new_with_options(&mut buf, batch.schema(), options)
         .context("failed to create parquet writer")?;
     writer.write(batch).context("failed to write batch")?;
     writer.close().context("failed to finalise parquet")?;
@@ -167,6 +171,16 @@ mod tests {
         .file_metadata()
         .clone();
         assert_eq!(meta.created_by(), Some(VSF1_CREATED_BY));
+    }
+
+    #[test]
+    fn footer_carries_no_key_value_metadata() {
+        let bytes = seal_rows_vsf1(&mut rows()).unwrap();
+        let r =
+            parquet::file::serialized_reader::SerializedFileReader::new(bytes::Bytes::from(bytes))
+                .unwrap();
+        let m = parquet::file::reader::FileReader::metadata(&r);
+        assert!(m.file_metadata().key_value_metadata().is_none());
     }
 
     #[test]
