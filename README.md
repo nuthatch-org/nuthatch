@@ -56,9 +56,10 @@ the same terminal. `sql` asks the running instance on `127.0.0.1:8288`; if `dev`
 Once caught up, `dev` checks for new blocks every 5 minutes by default, so a query a minute later can show
 the same `max(block_number)`; add `--poll-interval 12s` to follow the tip closely (each poll costs RPC calls).
 `nuthatch stop` stops it.
+If port 8288 is taken, `dev` exits with `127.0.0.1:8288 is already in use`: pass `--listen 127.0.0.1:18288` to `dev` and `--url http://127.0.0.1:18288` to `sql`.
 
-The installer covers macOS Apple Silicon and Linux x86_64 and aarch64, and the `export` adds its
-directory, which a fresh macOS shell lacks. `init` indexes WETH on mainnet. The block
+The installer covers macOS Apple Silicon and Intel, and Linux x86_64 and aarch64, and the `export`
+adds its directory, which a fresh macOS shell lacks. `init` indexes WETH on mainnet. The block
 carries no `#` comments because zsh, the macOS default, does not treat a pasted `#` as one: it
 passes the rest of the line on as arguments.
 
@@ -88,8 +89,12 @@ behind a tip that moves faster than the shared endpoints answer. When `dev` is m
 the tip and has not closed the gap between two of its once-a-minute checks, it logs a `not catching up`
 warning that points back here.
 
-Use your own node or a paid endpoint. `--rpc` replaces the bundled pool. The first command below keeps
-the recent window. The second backfills from the deployment block:
+Use your own node or a paid endpoint. `--rpc` replaces the bundled pool. Run `nuthatch stop` first if
+the nest is still running, then pick one of the two `dev` commands below. On a nest with no data, the
+first indexes the last 300 blocks and the second backfills from the deployment block. A nest that already
+has data, including the one from the quickstart, resumes where it stopped under either. To backfill that
+one from deployment, stop it and remove `nuthatch.redb` and `segments` (this deletes its indexed data)
+before the second.
 
 ```sh
 export NUTHATCH_RPC=https://your-endpoint.example
@@ -172,7 +177,8 @@ and installs it to `~/.local/bin` (override with `NUTHATCH_INSTALL_DIR`). **No c
 involved.** A stock macOS shell does not have `~/.local/bin` on its `PATH`, which is why the block
 exports it; add the same line to `~/.zshrc` (or `~/.bashrc`) to keep it for new terminals. Prebuilt binaries cover macOS on Apple Silicon and Intel and Linux x86_64 and aarch64 (aarch64 from the release after 4.11.0, Intel Mac from the release after 5.16.0) and are attached to every
 release with their checksums, if you would rather fetch one by hand. The Intel Mac binary is the
-default build only and has not yet been run on Intel hardware.
+default build only. It is cross-compiled on Apple Silicon, and the weekly live smoke runs it on an
+Intel CI runner.
 
 **The Linux binary is dynamically linked and needs one thing**, measured off the published
 artifact with `objdump -T` rather than inferred:
@@ -569,7 +575,7 @@ Install:
 
 Or paste to Grok Bot: `install the nuthatch-query skill from https://github.com/nuthatch-org/nuthatch/tree/main/skills/nuthatch-query`
 
-By hand: `curl -fsSL https://raw.githubusercontent.com/nuthatch-org/nuthatch/main/skills/nuthatch-query/install.sh | bash`
+By hand: `curl -fsSL https://raw.githubusercontent.com/nuthatch-org/nuthatch/main/skills/nuthatch-query/get.sh | sh`
 
 "Accumulated" = received minus sent inside the window (`net_position`). It is not a balance; pools and exchanges show up too. Ethereum mainnet only.
 

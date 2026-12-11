@@ -376,6 +376,10 @@ pub struct SqlFacts<'a> {
     pub cached: bool,
     pub as_of: Option<u64>,
     pub sealed_through: u64,
+    /// The first block this nest covers, from its recorded start; null where the store has no record.
+    pub first_indexed: Option<u64>,
+    /// Whether that start is the contracts' deployment; null for a store that predates the record.
+    pub history_from_deployment: Option<bool>,
     pub registry_hash: Option<&'a str>,
     pub nid: Option<&'a str>,
     /// The maintained relations that answered, or null where that is not known.
@@ -423,6 +427,8 @@ pub fn sql_envelope(f: &SqlFacts, rows: Value) -> Value {
         "provenance": {
             "as_of": f.as_of,
             "sealed_through": f.sealed_through,
+            "first_indexed": f.first_indexed,
+            "history_from_deployment": f.history_from_deployment,
             "source": if f.tip_unavailable { "sealed" } else { "hot+sealed" },
             "registry_hash": f.registry_hash,
             "nid": f.nid,
@@ -534,6 +540,12 @@ pub struct Ready {
     /// row. The catalogue records a segment's range, not its first row, so with sealed rows this is
     /// the start of the range the first row falls in; null before any row.
     pub first_block_indexed: Option<u64>,
+    /// The first block this nest covers, from its recorded start (not its first row); null where the
+    /// store has no record. A recent-window nest starts well after deployment.
+    pub first_indexed: Option<u64>,
+    /// Whether that start is the contracts' deployment; null for a store that predates the record,
+    /// which a reader must not take for either answer.
+    pub history_from_deployment: Option<bool>,
     pub freshness: Freshness,
     pub last_poll: u64,
     pub age: Option<u64>,
@@ -579,6 +591,8 @@ pub fn ready(r: &Ready) -> Answer {
         "last_block": r.last,
         "has_rows": r.has_rows,
         "first_block_indexed": r.first_block_indexed,
+        "first_indexed": r.first_indexed,
+        "history_from_deployment": r.history_from_deployment,
         "lag_blocks": if unpolled { Value::Null } else { r.lag.into() },
         "cursorless": r.cursorless,
         "freshness": {
