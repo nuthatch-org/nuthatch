@@ -1216,8 +1216,22 @@ impl SqlBackend {
                 // Same silent-degradation shape as `serve.rs::run_sql_query` (#472): a hot-scan error
                 // here used to fall back to cold-only with nothing said, indistinguishable from a
                 // complete answer.
-                let (hot, tip_unavailable) = match store.hot_rows_by_table() {
-                    Ok(hot) => (hot, false),
+                //
+                // Bounded like the server's `/sql` (#3315): the unbounded scan materialised every
+                // unsealed row as JSON (then copied it again into the engine), so a 2.2M-row tip held
+                // ~9.6 GB and never finished. An over-size tip is refused, never served cold-only: a
+                // short answer to an aggregate is a wrong one.
+                let caps = nuthatch::limits::Limits::ceilings();
+                let (hot, tip_unavailable) = match store
+                    .hot_rows_by_table_bounded_with_bytes(caps.max_hot_rows, caps.max_hot_bytes)
+                {
+                    Ok(snapshot) => (snapshot.rows, false),
+                    Err(e)
+                        if e.downcast_ref::<store::HotScanTooLarge>().is_some()
+                            || e.downcast_ref::<store::HotScanBudgetExceeded>().is_some() =>
+                    {
+                        return Err(sql_refusal(&format!("{e:#}"), false));
+                    }
                     Err(e) => {
                         tracing::error!(
                             "hot-tip scan failed - serving cold-only for this query: {e:#}"

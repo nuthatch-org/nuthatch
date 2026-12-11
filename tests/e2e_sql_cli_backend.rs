@@ -653,3 +653,42 @@ async fn sql_over_http_returns_dates_and_timestamps_as_iso_8601() {
     assert!(status.success(), "{output}");
     assert!(output.contains("2026-10-05T10:34:56Z"), "{output}");
 }
+
+/// **An unsealed tip past the scan budget is refused, not materialised** (#3315). `nuthatch sql` used
+/// to read every unsealed row into memory with no bound (a 2.2M-row tip held ~9.6 GB and never
+/// finished), while the server's `/sql` refuses such a tip. The local path now shares the server's
+/// byte cap: 68 rows of ~1 MB cross it, and the answer is a prompt, named refusal, not a result.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_local_query_over_an_oversized_unsealed_tip_is_refused() {
+    let nest = tempfile::tempdir().unwrap();
+    let db = nest.path().join("nuthatch.redb");
+    {
+        let store = nuthatch::store::Store::open(&db).unwrap();
+        let pad = "x".repeat(1_000_000);
+        for i in 0..68u64 {
+            let row = json!({ "table": "big", "block_number": i + 1, "pad": pad });
+            store
+                .put_entity(&format!("{:012}-000000", i + 1), &row.to_string())
+                .unwrap();
+        }
+    }
+    let started = std::time::Instant::now();
+    let (status, output) = run_sql(
+        nest.path(),
+        "http://127.0.0.1:9",
+        "SELECT count(*) FROM big",
+    )
+    .await;
+    assert!(
+        !status.success(),
+        "an over-budget tip must be refused, got:\n{output}"
+    );
+    assert!(
+        output.contains("scan budget"),
+        "the refusal must name the budget, got:\n{output}"
+    );
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(60),
+        "the refusal must be prompt"
+    );
+}
