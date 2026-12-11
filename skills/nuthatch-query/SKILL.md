@@ -12,9 +12,9 @@ You write the SQL, nuthatch runs it. Nothing here calls another LLM.
 `nuthatch` must be on PATH. If `command -v nuthatch` fails, run `bash <skill dir>/install.sh` (official installer, puts it in ~/.local/bin; needs curl and jq).
 
 ## Answer a question
-1. Pick the token or contract (a 0x address, or PEPE / SHIB / WETH / USDC / USDT / LINK / UNI / GRT), the chain (`mainnet`, the default, or `arbitrum-one`) and a window in days ("this week" = 7, the default; 30 takes ~25 s; never above 30).
+1. Pick the token or contract (a 0x address, or PEPE / SHIB / WETH / USDC / USDT / LINK / UNI / GRT), the chain (`mainnet`, the default, or `arbitrum-one`) and a window in days ("this week" = 7, the default; never above 30). Timings below are for mid-volume tokens like PEPE. High-volume tokens (USDC, USDT, probably WETH) are far slower on keyless public RPCs: measured for USDC on mainnet, 1 day = 134 s (592k rows) and 7 days hits the 240 s cap (exit 2, no table). For those use 1 day, or set `NUTHATCH_RPC` to your own endpoint for longer windows.
 2. Index it: `bash <skill dir>/query.sh prepare <token|0xContract> <days> [chain] [events]`
-   `events` is a comma list of event names (default `Transfer`). It prints the table name(s), caveats and, for Transfer, the views and a default top-10 accumulators table (net_position) (~10 s on mainnet, ~20-30 s on Arbitrum for 7 days).
+   `events` is a comma list of event names (default `Transfer`). It prints the table name(s), caveats and, for Transfer, the views and a default top-10 accumulators table (net_position) (PEPE, 7 days: ~5-10 s on mainnet, 31 days ~99 s; ~20-30 s on Arbitrum for 7 days; USDC: see step 1).
    For a non-Transfer event there are no default views: run `SELECT * FROM "<table>" LIMIT 1` first to see the columns.
    Arbitrum uses a keyless public RPC (Tenderly gateway); if it rate-limits, `prepare` retries and may report the 240 s cap: retry with fewer days.
 3. Then answer the user's exact question with ONE read-only SELECT you write yourself, run with
