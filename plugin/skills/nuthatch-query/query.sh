@@ -26,6 +26,11 @@ esac
 tok=${1:?token address or symbol}; days=${2:-7}; chain=${3:-mainnet}; evs=${4:-Transfer}
 [[ "$days" =~ ^[0-9]+$ ]] || { echo "days must be a whole number"; exit 1; }
 [[ "$evs" =~ ^[A-Za-z0-9_,]+$ ]] || { echo "events: comma-separated event names, e.g. Transfer or TokensDelegated,TokensUndelegated"; exit 1; }
+[ "$chain" = "arbitrum" ] && chain=arbitrum-one   # alias
+snake_of(){ echo "$1" | sed -E 's/([a-z0-9])([A-Z])/\1_\2/g' | tr "[:upper:]" "[:lower:]"; }
+if [ -n "${NUTHATCH_QUERY_PARSE_ONLY:-}" ]; then   # offline test hook: print the normalized chain and the per-event table suffixes
+  echo "chain=$chain"; for e in ${evs//,/ }; do echo "table=x__$(snake_of "$e")"; done; exit 0
+fi
 case "$(echo "$tok" | tr "[:lower:]" "[:upper:]")" in   # a few well-known tokens (mainnet, plus GRT/ARB/USDC/WETH on arbitrum-one); anything else: pass the 0x address
   PEPE) tok=0x6982508145454Ce325dDbE47a25d4ec3d2311933;;
   SHIB) tok=0x95aD61b0a150d79219dCF64E1E6Cc01f0B64C4cE;;
@@ -61,7 +66,7 @@ nuthatch init "$tok" --chain "$chain" "${initrpc[@]}" > "$base/init.log" 2>&1 ||
 evlist=$(echo "$evs" | awk -F, '{for(i=1;i<=NF;i++) printf "%s\"%s\"", (i>1?", ":""), $i}')
 echo "events = [$evlist]" >> nuthatch.toml
 alias=$(awk -F'"' '/^alias/{print $2; exit}' nuthatch.toml); first_ev=${evs%%,*}
-snake=$(echo "$first_ev" | sed -E 's/([a-z0-9])([A-Z])/\1_\2/g' | tr "[:upper:]" "[:lower:]")
+snake=$(snake_of "$first_ev")
 table="${alias}__${snake}"
 if [ "$first_ev" = "Transfer" ]; then   # make "Transfer" bind to the standard ERC-20 event (LINK's ABI only has the ERC-677 overload)
   abif=$(awk -F'"' '/^abi *=/{print $2; exit}' nuthatch.toml)
@@ -111,7 +116,14 @@ for rpc in ${NUTHATCH_RPC:-} $tips; do
 done
 if [[ "$dec" =~ ^0x0*([0-9a-fA-F]{1,2})$ ]] && [ $((16#${BASH_REMATCH[1]})) -le 36 ]; then dec=$((16#${BASH_REMATCH[1]})); else dec=18; fi
 scale=1$(printf '%0*d' "$dec" 0); [ "$dec" -eq 0 ] && scale=1
-echo "indexed $(jq '.rows[0].n' <<<"$a") $first_ev rows in $(( ($(now)-T0)/1000 )) s"
+counts=""
+for e in ${evs//,/ }; do   # one count per event, not only the first
+  t="${alias}__$(snake_of "$e")"
+  if [ "$t" = "$table" ]; then n=$(jq '.rows[0].n' <<<"$a")
+  else n=$(curl -sf -G "http://127.0.0.1:$port/sql" --data-urlencode "q=select count(*) n from \"$t\"" 2>/dev/null | jq '.rows[0].n' 2>/dev/null || true); fi
+  counts="$counts${counts:+, }${n:-?} $e"
+done
+echo "indexed $counts rows in $(( ($(now)-T0)/1000 )) s"
 if [ "$first_ev" != "Transfer" ]; then
   cat <<EOT
 
