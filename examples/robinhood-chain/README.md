@@ -47,6 +47,11 @@ followed the tip. Rows at block 133,218,437:
 Cross-check: `usdg__transfer` over blocks 133192864..133193351 holds 1,579 rows; a direct
 `eth_getLogs` over that range returns 1,579 Transfer logs.
 
-Only the ABI's `Transfer` and `Approval` events are indexed. Every stock-token Transfer is paired
-with a second event, topic0 `0x37e7f0db...` (about 1,000 per 4,096 blocks on NVDA and SPY), which
-`abis/erc20.json` does not cover; its meaning was not checked.
+USDG and WETH use `abis/erc20.json` (`Transfer`, `Approval`). SPY, NVDA and AMD are beacon proxies
+onto one `Stock` implementation (`0xb35490d6f9163de4f80d88dc75c3516eb64c5ae2`, verified on
+Sourcify for chain 4663), and `abis/stock.json` carries its events: every stock-token `Transfer`
+is paired with `TransferWithScaledUI(from, to, value, uiValue)` (topic0 `0x37e7f0db...`), where
+`uiValue` is `value` scaled by the token's UI multiplier, and `UIMultiplierUpdated` records a
+multiplier change. The table counts above predate `abis/stock.json`; on a later 500-block spot check
+(133,737,607..133,738,106) every table, `*__transfer_with_scaled_u_i` included, matched
+`eth_getLogs` row for row. USDG's EIP-3009 `AuthorizationUsed` event is not indexed.

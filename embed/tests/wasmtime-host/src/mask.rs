@@ -12,6 +12,8 @@ const MASKED: &[&str] = &[
     "seconds_since_seal_progress",
     "seconds_since_progress",
     "nid",
+    // The tab holds no record of whether its start is the deployment; a node does.
+    "history_from_deployment",
 ];
 
 pub fn mask(body: &str) -> String {

@@ -71,6 +71,25 @@ the view with the reason.
 
 `port-report` and `port-emit` are authoring tools and are not listed in `nuthatch --help`.
 
+### Manifests that are templates
+
+Most large subgraph repositories (Uniswap v3, Aave, Balancer v2) do not keep a `subgraph.yaml`. They keep
+a `*.template.yaml` with `{{network}}`-style placeholders and render it per network at build time.
+`init --from-subgraph` needs the rendered file and says so only obliquely (`manifest declares no
+network on any EVM dataSource`, or `subgraph manifest is not valid YAML`). Render it first with the
+repository's own tool (mustache or handlebars, see its `package.json`), write the result next to the
+`abis/` directory, and point `init` at it. A deployed subgraph's IPFS CID needs no rendering.
+
+Aave's ABI files are Hardhat build artifacts, one JSON object per contract with the ABI array under
+`abi`, and `init` stops on them with `invalid type: map, expected a valid JSON ABI sequence`; extract
+the array first, `jq .abi <artifact>.json > abis/Pool.json`.
+
+A template for a contract a factory creates is written with a warning (`has no creating event in this
+manifest`, or a list of candidate events). The warning names the manifest's PascalCase name while
+`nuthatch.toml` holds the snake_case one (`AToken` / `a_token`); add a `[[factories]]` rule using the
+`toml` name, see [factories.md](factories.md). Until you do, that template's tables stay empty, which
+is what to expect from the Aave v3 `Pool` tables on a short backfill.
+
 ## What it does not check
 
 - **The mappings never run.** [RFC-0038 §8](rfcs/0038-subgraph-parity.md) rules out executing

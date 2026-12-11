@@ -171,3 +171,4 @@ The full list has amendments and exact wording; read it before proposing any new
 
 Notes from finished jobs, one line each, oldest first. Agents add one line at the end of a job and never repeat an existing line. At most 15 lines: when full, merge or replace the oldest. Format: `- YYYY-MM-DD: what went wrong, what was corrected, or what was faster.`
 - 2026-12-10: giving a flag a clap `env` also arms its `conflicts_with` for anyone with the variable exported; `bench --rpc` reads it in code instead.
+- 2026-12-10: a new meta key a node records at start also needs writing in `embed/plain`; `yatr plain-module` plus the `hosts/node/mirror.mjs --follow` leg shows it without browsers.

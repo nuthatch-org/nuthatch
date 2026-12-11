@@ -2240,7 +2240,7 @@ async fn fan_out_window(
         // process_window drops the rows the store already holds.
         let nest_logs: Vec<crate::rpc::Log> = {
             let nest = live_ref(nests, i);
-            let from = overlap_from(nexts[i], nest.start_block.unwrap_or(0));
+            let from = overlap_from(nexts[i], nest.range_floor());
             logs.iter()
                 .filter(|l| l.block_number >= from && nest.owns(l))
                 .cloned()
@@ -2746,7 +2746,7 @@ async fn runtime_index_loop(
             .iter()
             .map(|&i| {
                 let n = live_ref(&nests, i);
-                overlap_from(nexts[i], n.start_block.unwrap_or(0))
+                overlap_from(nexts[i], n.range_floor())
             })
             .min()
             .unwrap_or(global_next);
@@ -7356,6 +7356,19 @@ macro_rules! nest_of {
 }
 
 impl NestIngest {
+    /// The lowest block this nest's range reaches: the configured `start_block`, or the block a cold
+    /// start recorded in `START_BLOCK_KEY` when that is higher (`--backfill N` starts at tip-N). The
+    /// tail overlap (#1144) must not reach behind it, or rows land below the recorded start.
+    fn range_floor(&self) -> u64 {
+        let recorded = self
+            .store
+            .get_meta(START_BLOCK_KEY)
+            .ok()
+            .flatten()
+            .and_then(|s| s.parse::<u64>().ok());
+        self.start_block.unwrap_or(0).max(recorded.unwrap_or(0))
+    }
+
     fn node_hooks(&self) -> NodeHooks {
         NodeHooks {
             dir: self.dir.clone(),
@@ -7759,7 +7772,7 @@ impl NestIngest {
         window: u64,
         join: &CatchUp<'_>,
     ) -> Result<u64> {
-        let range_floor = self.start_block.unwrap_or(0);
+        let range_floor = self.range_floor();
         let mut chunker = tip_window(
             self.ipfs_gate.is_some(),
             self.registry.blocks(),
@@ -8394,10 +8407,10 @@ async fn index_loop(
         window,
     )
     .await?;
-    // The floor for the refetched tail (#1144): the nest's configured start, so a resume reaches
-    // back across the restart into the previous run's unrefetched tail, and a cold start never
-    // reaches behind an explicit `start_block`.
-    let range_floor = nest.start_block.unwrap_or(0);
+    // The floor for the refetched tail (#1144): the higher of the configured start and the recorded
+    // cold-start block, so a resume reaches back across the restart into the previous run's
+    // unrefetched tail, and a cold start never reaches behind `start_block` or `--backfill N`.
+    let range_floor = nest.range_floor();
 
     // Adaptive getLogs sizing (RFC-0004 §2), seeded from the chain's default window.
     //
@@ -13252,6 +13265,53 @@ template = "pool"
                     .unwrap()
                     .as_deref(),
                 Some(want),
+                "start {start:?}, backfill {backfill:?}"
+            );
+        }
+    }
+
+    /// `--backfill N` on a cold start begins at tip-N, and the first tip window's tail overlap
+    /// (#1144) must not reach behind it, whatever `start_block` the contract configures: nothing
+    /// is stored below the recorded `START_BLOCK_KEY`.
+    #[tokio::test]
+    async fn a_backfill_cold_start_does_not_overlap_below_its_own_start() {
+        use crate::rpc::Log;
+
+        struct Tip;
+        #[async_trait::async_trait]
+        impl Source for Tip {
+            async fn tip(&self) -> Result<u64> {
+                Ok(1_000)
+            }
+            async fn block_hash(&self, _n: u64) -> Result<Option<String>> {
+                Ok(None)
+            }
+            async fn logs(
+                &self,
+                _filter: &crate::source::LogFilter,
+                _from: u64,
+                _to: u64,
+            ) -> Result<Vec<Log>> {
+                Ok(Vec::new())
+            }
+        }
+
+        // (configured start_block, backfill, first fetch_from)
+        for (start, backfill, want) in [
+            (Some(10), Some(300), 700),
+            (None, Some(300), 700),
+            (Some(10), None, 10),
+            (Some(990), None, 990),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut nest = build_contract_free_test_nest(dir.path()).await;
+            nest.start_block = start;
+            let next = prepare_retrying(&mut nest, &Tip, backfill, false, 1, 5)
+                .await
+                .unwrap();
+            assert_eq!(
+                overlap_from(next, nest.range_floor()),
+                want,
                 "start {start:?}, backfill {backfill:?}"
             );
         }
