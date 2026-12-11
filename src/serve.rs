@@ -2677,6 +2677,8 @@ fn ready_answer(s: &AppState) -> Answer {
         sealed,
         has_rows,
         first_block_indexed,
+        first_indexed: first_indexed(s),
+        history_from_deployment: history_from_deployment(s),
         freshness: answer::Freshness {
             mode: s.freshness.mode(),
             poll_interval_secs: s.freshness.poll_interval.as_secs(),
@@ -6649,6 +6651,8 @@ fn sql_facts_envelope(
             cached,
             as_of,
             sealed_through,
+            first_indexed: first_indexed(s),
+            history_from_deployment: history_from_deployment(s),
             // `registry_hash` says how the rows were decoded and `nid` which dataset answered, since
             // RFC-0033's early cutoff can adopt data another identity produced (RFC-0035 §3).
             registry_hash: s.nest_info.get("registry_hash").and_then(Value::as_str),
@@ -11482,6 +11486,53 @@ mod tests {
                 .unwrap();
             let (_, body) = get_json(state.clone(), "/").await;
             assert_eq!(body["history_from_deployment"], want, "{body}");
+        }
+    }
+
+    /// #3262: `/ready` and `/sql`'s provenance state where coverage starts and whether that is the
+    /// deployment, from the one record `GET /` and `/schema` read; a store without it says null, and
+    /// `ready` keeps its meaning throughout.
+    #[tokio::test]
+    async fn ready_and_sql_provenance_state_the_lower_bound() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = table_fixture(tmp.path(), 1..=3, 4..=5);
+        let sql = "/sql?q=SELECT%20count(*)%20AS%20n%20FROM%20t";
+        // No record: null, never a guess.
+        for (uri, at) in [("/ready", None), (sql, Some("provenance"))] {
+            let (_, body) = get_json(state.clone(), uri).await;
+            let body = at.map_or(&body, |k| &body[k]);
+            assert_eq!(body["first_indexed"], Value::Null, "{uri}: {body}");
+            assert_eq!(
+                body["history_from_deployment"],
+                Value::Null,
+                "{uri}: {body}"
+            );
+        }
+        // A `--backfill 300` nest and one begun at deployment.
+        for (start, flag, want) in [("26397146", "false", false), ("1000", "true", true)] {
+            state
+                .store
+                .set_meta(crate::indexer::START_BLOCK_KEY, start)
+                .unwrap();
+            state
+                .store
+                .set_meta(crate::indexer::HISTORY_FROM_DEPLOYMENT_KEY, flag)
+                .unwrap();
+            for (uri, at) in [("/ready", None), (sql, Some("provenance"))] {
+                let (status, body) = get_json(state.clone(), uri).await;
+                assert_eq!(status, StatusCode::OK, "{uri}: {body}");
+                let body = at.map_or(&body, |k| &body[k]);
+                assert_eq!(
+                    body["first_indexed"],
+                    json!(start.parse::<u64>().unwrap()),
+                    "{uri}: {body}"
+                );
+                assert_eq!(
+                    body["history_from_deployment"],
+                    json!(want),
+                    "{uri}: {body}"
+                );
+            }
         }
     }
 
@@ -18444,5 +18495,48 @@ type Signer @entity {
                 .contains("no Graph schema"),
             "a nest without graph/schema.graphql must say so, got {body}"
         );
+    }
+
+    /// Property form of #2861: a value under a key path the allowlist does not name is never
+    /// shown, whatever the key spells, dots, `*` and quotes included.
+    mod config_properties {
+        use super::*;
+        use proptest::prelude::*;
+
+        fn key() -> impl Strategy<Value = String> {
+            prop_oneof![
+                "[a-z_*.]{1,10}",
+                Just("*".to_string()),
+                Just("nest.name".to_string()),
+                Just("name".to_string()),
+                Just("where".to_string()),
+                Just("webhooks.*.where".to_string()),
+                "[ -~]{1,8}",
+            ]
+        }
+
+        fn quoted(k: &str) -> String {
+            format!("\"{}\"", k.replace('\\', "\\\\").replace('"', "\\\""))
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(128))]
+            #[test]
+            fn a_key_cannot_spell_its_way_into_the_allowlist(k in key(), j in key()) {
+                // Every allowlisted path has two or more segments and a `*` only stands for an
+                // array element, so none of these is one.
+                let docs = [
+                    format!("{} = \"LEAKMARK\"\n", quoted(&k)),
+                    format!("[webhooks.{}]\nwhere = \"LEAKMARK\"\n", quoted(&k)),
+                    format!("[contracts.{}]\nalias = \"LEAKMARK\"\n", quoted(&k)),
+                    format!("[{}.{}]\nx = \"LEAKMARK\"\n", quoted(&k), quoted(&j)),
+                    format!("webhooks = {{ {} = {{ name = \"LEAKMARK\" }} }}\n", quoted(&k)),
+                ];
+                for text in &docs {
+                    let shown = redact_config_text("nuthatch.toml", text);
+                    prop_assert!(!shown.contains("LEAKMARK"), "{:?} showed {:?}", text, shown);
+                }
+            }
+        }
     }
 }

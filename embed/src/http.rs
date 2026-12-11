@@ -7,7 +7,7 @@ use crate::derived::NestFiles;
 use crate::query::{referenced_tables, TabQuery};
 use crate::tab::{unix_now, TabNest};
 use nuthatch_core::answer::{self, Answer};
-use nuthatch_core::store::SEALED_THROUGH_KEY;
+use nuthatch_core::store::{HISTORY_FROM_DEPLOYMENT_KEY, SEALED_THROUGH_KEY, START_BLOCK_KEY};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::sync::atomic::Ordering::Relaxed;
@@ -204,6 +204,32 @@ fn sealed_through(n: &Nest) -> u64 {
         .unwrap_or(0)
 }
 
+/// The first block this nest covers, from its recorded start; null where the store has no record.
+fn first_indexed(n: &Nest) -> Option<u64> {
+    n.nest
+        .store
+        .get_meta(START_BLOCK_KEY)
+        .ok()
+        .flatten()
+        .and_then(|v| v.parse().ok())
+}
+
+/// Whether that start is the deployment; null for a store that predates the record.
+fn history_from_deployment(n: &Nest) -> Option<bool> {
+    match n
+        .nest
+        .store
+        .get_meta(HISTORY_FROM_DEPLOYMENT_KEY)
+        .ok()
+        .flatten()
+        .as_deref()
+    {
+        Some("true") => Some(true),
+        Some("false") => Some(false),
+        _ => None,
+    }
+}
+
 fn derived(n: &Nest, name: &str, key: Option<&str>, limit: Option<usize>) -> Answer {
     let Some(entity) = n.nest.entities.iter().find(|e| e.facts().name == name) else {
         let known: Vec<&str> = n.nest.entities.iter().map(|e| e.facts().name).collect();
@@ -396,6 +422,8 @@ async fn route_sql(
             cached: false,
             as_of,
             sealed_through: sealed_through(n),
+            first_indexed: first_indexed(n),
+            history_from_deployment: history_from_deployment(n),
             registry_hash: Some(&registry_hash),
             nid: n.nid,
             entities,
@@ -565,6 +593,8 @@ fn ready(n: &Nest) -> Answer {
         sealed: sealed_through(n),
         has_rows,
         first_block_indexed: answer::first_block_indexed(hot_first.as_deref(), sealed_first),
+        first_indexed: first_indexed(n),
+        history_from_deployment: history_from_deployment(n),
         freshness: answer::Freshness {
             mode: "tip",
             poll_interval_secs,

@@ -53,9 +53,10 @@ nuthatch sql "SELECT count(*) FROM weth__transfer"
 `dev --detach` runs in the background and returns once the first row is indexed, so the query works in
 the same terminal. `sql` asks the running instance on `127.0.0.1:8288`.
 `nuthatch stop` stops it.
+If port 8288 is taken, `dev` exits with `127.0.0.1:8288 is already in use`: pass `--listen 127.0.0.1:18288` to `dev` and `--url http://127.0.0.1:18288` to `sql`.
 
-The installer covers macOS Apple Silicon and Linux x86_64 and aarch64, and the `export` adds its
-directory, which a fresh macOS shell lacks. `init` indexes WETH on mainnet. The block
+The installer covers macOS Apple Silicon and Intel, and Linux x86_64 and aarch64, and the `export`
+adds its directory, which a fresh macOS shell lacks. `init` indexes WETH on mainnet. The block
 carries no `#` comments because zsh, the macOS default, does not treat a pasted `#` as one: it
 passes the rest of the line on as arguments.
 
@@ -77,12 +78,19 @@ How fast that is, measured against Ponder, Envio and a subgraph, is in the
 ### Bring your own RPC for real backfills
 
 The endpoints a new nest is given are for this try-out. On the bundled mainnet pair, `nuthatch doctor`
-reports `eth_getLogs` windows of 160 blocks (Tenderly) and 80 (mevblocker), and both are rate-limited.
+recommends `--window` 160 (Tenderly) and 80 (mevblocker), and both are rate-limited.
 A 300-block window of USDC went over Tenderly's 20,000-log cap, so the same `--backfill 300` that
-finishes for WETH can stall on a busier contract.
+finishes for WETH can stall on a busier contract. On a fast chain such as Base the nest can also stay
+behind a tip that moves faster than the shared endpoints answer. When `dev` is more than 50 blocks behind
+the tip and has not closed the gap between two of its once-a-minute checks, it logs a `not catching up`
+warning that points back here.
 
-Use your own node or a paid endpoint. `--rpc` replaces the bundled pool. The first command below keeps
-the recent window. The second backfills from the deployment block:
+Use your own node or a paid endpoint. `--rpc` replaces the bundled pool. Run `nuthatch stop` first if
+the nest is still running, then pick one of the two `dev` commands below. On a nest with no data, the
+first indexes the last 300 blocks and the second backfills from the deployment block. A nest that already
+has data, including the one from the quickstart, resumes where it stopped under either. To backfill that
+one from deployment, stop it and remove `nuthatch.redb` and `segments` (this deletes its indexed data)
+before the second.
 
 ```sh
 export NUTHATCH_RPC=https://your-endpoint.example
@@ -165,7 +173,8 @@ and installs it to `~/.local/bin` (override with `NUTHATCH_INSTALL_DIR`). **No c
 involved.** A stock macOS shell does not have `~/.local/bin` on its `PATH`, which is why the block
 exports it; add the same line to `~/.zshrc` (or `~/.bashrc`) to keep it for new terminals. Prebuilt binaries cover macOS on Apple Silicon and Intel and Linux x86_64 and aarch64 (aarch64 from the release after 4.11.0, Intel Mac from the release after 5.16.0) and are attached to every
 release with their checksums, if you would rather fetch one by hand. The Intel Mac binary is the
-default build only and has not yet been run on Intel hardware.
+default build only. It is cross-compiled on Apple Silicon, and the weekly live smoke runs it on an
+Intel CI runner.
 
 **The Linux binary is dynamically linked and needs one thing**, measured off the published
 artifact with `objdump -T` rather than inferred:
@@ -551,6 +560,20 @@ Its CLI/config references are generated from the binary and CI-checked for drift
 lies about a flag ([RFC-0017](docs/rfcs/0017-builder-skill.md)).
 
 ---
+
+## Use it from Grok Bot
+
+Ask onchain questions in plain English ("who accumulated the most PEPE this week?"). The skill indexes recent ERC-20 Transfers from public RPCs (no API key) into a local SQL store; the bot writes the SQL.
+
+Install:
+
+    npx skills add nuthatch-org/nuthatch --skill nuthatch-query -a claude-code -g
+
+Or paste to Grok Bot: `install the nuthatch-query skill from https://github.com/nuthatch-org/nuthatch/tree/main/skills/nuthatch-query`
+
+By hand: `curl -fsSL https://raw.githubusercontent.com/nuthatch-org/nuthatch/main/skills/nuthatch-query/install.sh | bash`
+
+"Accumulated" = received minus sent inside the window (`net_position`). It is not a balance; pools and exchanges show up too. Ethereum mainnet only.
 
 ## Everything else it can do
 

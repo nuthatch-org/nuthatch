@@ -1012,14 +1012,19 @@ mod tests {
                         return Json(json!({"jsonrpc":"2.0","id":1,
                             "error":{"code":-32012,"message":"requested range too large"}}));
                     }
+                    let at = req["params"][0]["fromBlock"]
+                        .as_str()
+                        .unwrap_or("0x64")
+                        .to_string();
                     let logs: Vec<Value> = topics
                         .iter()
                         .rev()
                         .flat_map(|t| {
+                            let at = at.clone();
                             let n = u64::from_str_radix(&t[2..], 16).unwrap();
                             (0..logs_per_topic).map(move |k| {
                                 json!({"address": "0x01", "topics": [t], "data": "0x",
-                                    "blockNumber": "0x64", "transactionHash": "0x01",
+                                    "blockNumber": at, "transactionHash": "0x01",
                                     "logIndex": format!("0x{:x}", n * logs_per_topic + k)})
                             })
                         })
@@ -2292,21 +2297,20 @@ mod tests {
         );
     }
 
-    /// #2695: a log outside `[fromBlock, toBlock]`, or one the filter does not match, is not
-    /// returned; the next window would otherwise store and fold it a second time.
+    fn stray_log(block: u64, li: u64, address: &str, topic0: &str) -> serde_json::Value {
+        serde_json::json!({"address":address,"topics":[topic0],"data":"0x",
+            "blockNumber":format!("0x{block:x}"),"blockHash":"0xbh","transactionHash":"0xtx",
+            "logIndex":format!("0x{li:x}")})
+    }
+
+    /// #2695: a log the filter does not match is dropped; the next window would otherwise store
+    /// and fold it a second time. (A log outside the block range is an error, tested below.)
     #[tokio::test]
-    async fn a_log_outside_the_request_is_not_returned() {
-        let log = |block: u64, li: u64, address: &str, topic0: &str| {
-            serde_json::json!({"address":address,"topics":[topic0],"data":"0x",
-                "blockNumber":format!("0x{block:x}"),"blockHash":"0xbh","transactionHash":"0xtx",
-                "logIndex":format!("0x{li:x}")})
-        };
+    async fn a_log_the_filter_does_not_match_is_not_returned() {
         let (url, h) = canned_rpc(serde_json::json!({"jsonrpc":"2.0","id":1, "result":[
-            log(9, 0, "0xaa", "0x01"),
-            log(10, 1, "0xAA", "0x01"),
-            log(10, 2, "0xbb", "0x01"),
-            log(10, 3, "0xaa", "0x02"),
-            log(11, 4, "0xaa", "0x01"),
+            stray_log(10, 1, "0xAA", "0x01"),
+            stray_log(10, 2, "0xbb", "0x01"),
+            stray_log(10, 3, "0xaa", "0x02"),
         ]}))
         .await;
         let c = RpcClient::new(vec![url]).unwrap();
@@ -2316,6 +2320,73 @@ mod tests {
             .unwrap();
         h.abort();
         assert_eq!(got.iter().map(|l| l.log_index).collect::<Vec<_>>(), vec![1]);
+    }
+
+    /// A provider that answered `[m, m]` with block m-1's logs and no error (seen on Polygon).
+    /// Taking it as "block m is empty" moves the cursor past logs nobody validated, so the answer
+    /// is refused as an error the caller retries.
+    #[tokio::test]
+    async fn the_tip_block_answered_with_the_previous_blocks_logs_is_an_error() {
+        let (url, h) = canned_rpc(serde_json::json!({"jsonrpc":"2.0","id":1,
+            "result":[stray_log(99, 0, "0xaa", "0x01")]}))
+        .await;
+        let c = RpcClient::new(vec![url]).unwrap();
+        let err = c
+            .get_logs(&["0xaa".into()], &["0x01".into()], 100, 100)
+            .await
+            .unwrap_err();
+        h.abort();
+        assert_eq!(super::class_of(&err), Some(super::FailureClass::Transient));
+        assert!(format!("{err:#}").contains("outside the range"), "{err:#}");
+    }
+
+    /// The backfill shape: a wide range where one log lies past the end, or before the start.
+    #[tokio::test]
+    async fn a_backfill_range_with_one_log_outside_it_is_an_error() {
+        for stray in [99, 111] {
+            let (url, h) = canned_rpc(serde_json::json!({"jsonrpc":"2.0","id":1, "result":[
+                stray_log(100, 0, "0xaa", "0x01"),
+                stray_log(105, 1, "0xaa", "0x01"),
+                stray_log(stray, 2, "0xaa", "0x01"),
+            ]}))
+            .await;
+            let c = RpcClient::new(vec![url]).unwrap();
+            let r = c
+                .get_logs(&["0xaa".into()], &["0x01".into()], 100, 110)
+                .await;
+            h.abort();
+            assert!(
+                r.is_err(),
+                "a log from block {stray} must refuse the answer"
+            );
+        }
+    }
+
+    /// The bad answer cools its endpoint down; the next call is served by the healthy one.
+    #[tokio::test]
+    async fn a_pool_retries_a_range_lie_on_the_next_provider() {
+        let (liar, h1) = canned_rpc(serde_json::json!({"jsonrpc":"2.0","id":1,
+            "result":[stray_log(99, 0, "0xaa", "0x01")]}))
+        .await;
+        let (honest, h2) = canned_rpc(serde_json::json!({"jsonrpc":"2.0","id":1,
+            "result":[stray_log(100, 0, "0xaa", "0x01")]}))
+        .await;
+        let c = RpcClient::new(vec![liar, honest]).unwrap();
+        let mut got = None;
+        for _ in 0..3 {
+            if let Ok(l) = c
+                .get_logs(&["0xaa".into()], &["0x01".into()], 100, 100)
+                .await
+            {
+                got = Some(l);
+                break;
+            }
+        }
+        h1.abort();
+        h2.abort();
+        let got = got.expect("the honest provider answers within a few tries");
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].block_number, 100);
     }
 
     /// #2155: one endpoint refusing our key is not the pool refusing it. The verdict of a call that

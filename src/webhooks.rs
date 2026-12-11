@@ -1652,4 +1652,72 @@ mod tests {
         );
         assert!(!standing(a.path()).is_empty());
     }
+
+    /// Property form of #3132: whatever text a `where` holds, a delivery slice either refuses it
+    /// or returns only rows inside the bounds `(lo, hi]`.
+    mod where_properties {
+        use super::*;
+        use proptest::prelude::*;
+
+        fn sealed() -> &'static std::path::Path {
+            static DIR: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+            DIR.get_or_init(|| {
+                let dir = tempfile::tempdir().unwrap();
+                let rows: Vec<String> = (10..=14).map(|b| transfer(b, 0)).collect();
+                crate::seal::seal_range(dir.path(), &rows, 10, 14).unwrap();
+                dir
+            })
+            .path()
+        }
+
+        fn atom() -> impl Strategy<Value = &'static str> {
+            prop_oneof![
+                Just("1=1"),
+                Just("true"),
+                Just("0=0"),
+                Just("block_number > 0"),
+                Just("block_number >= 10"),
+                Just("log_index = 0"),
+                Just("1=0"),
+                Just("NOT 1=0"),
+                Just("value = '1'"),
+            ]
+        }
+
+        fn glue() -> impl Strategy<Value = &'static str> {
+            prop_oneof![
+                Just(") OR ("),
+                Just(")) OR (("),
+                Just(") OR 1=1 OR ("),
+                Just(") OR true --"),
+                Just(" OR "),
+                Just(" AND "),
+                Just(") --"),
+                Just("; SELECT 1 WHERE "),
+                Just(" /* "),
+                Just(" */ "),
+                Just("\n"),
+                Just(") UNION SELECT * FROM t__transfer WHERE ("),
+            ]
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(40))]
+            #[test]
+            fn a_where_never_returns_a_row_outside_the_bounds(
+                a in atom(), g in glue(), b in atom(), tail in prop_oneof![Just(""), Just(")"), Just(" --")]
+            ) {
+                let text = format!("{a}{g}{b}{tail}");
+                let mut w = wh("w", "t__transfer", "genesis");
+                w.where_clause = Some(text.clone());
+                if let Ok(rows) = slice(sealed(), &w, None, (11, 12, 0), 100,
+                                        std::time::Duration::from_secs(30)) {
+                    for r in &rows {
+                        let b = row_block(r).unwrap();
+                        prop_assert!(b > 11 && b <= 12, "{:?} returned block {}", text, b);
+                    }
+                }
+            }
+        }
+    }
 }

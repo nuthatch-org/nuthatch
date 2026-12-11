@@ -3,7 +3,9 @@
 import { createHash } from "node:crypto";
 
 const MASKED = ["fetch_window_blocks", "version", "last_poll_unixtime", "seconds_since_poll",
-  "seconds_since_seal_progress", "seconds_since_progress", "nid"];
+  "seconds_since_seal_progress", "seconds_since_progress", "nid",
+  // The tab holds no record of whether its start is the deployment; a node does.
+  "history_from_deployment"];
 
 export function mask(body) {
   let out = body;

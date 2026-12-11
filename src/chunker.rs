@@ -279,6 +279,9 @@ impl AdaptiveWindow {
 pub use nuthatch_core::rpc::is_result_too_large;
 
 #[cfg(test)]
+mod window_props;
+
+#[cfg(test)]
 mod tests {
 
     /// **The RFC-0029 regression, at the layer that decides whether to split.**

@@ -89,6 +89,13 @@ found), so it stays cheap on a poll. `first_block_indexed` is the block of the s
 key (`{block:012}-{log_index:06}`), the oldest row still hot; null before any row and once every row
 is sealed away.
 
+`/ready` also carries `first_indexed` and `history_from_deployment`, as does `/sql`'s `provenance`.
+`first_indexed` is the first block the nest covers, from its recorded start: not its first row, so
+after `dev --backfill 300` it is the start of that window. `history_from_deployment` is `true` when
+that start is the contracts' deployment, `false` for a recent window, and `null` for a store that
+predates the record, which is no answer either way. They are facts: `ready` keeps its meaning and
+does not fail on a partial history.
+
 The log and the record of the process are kept in `$XDG_STATE_HOME/nuthatch/dev/` (else
 `~/.local/state/nuthatch/dev/`), one directory per nest, and never in the nest itself: every file in
 a nest counts toward its NID. The record names the executable that was started and when the

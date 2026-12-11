@@ -109,7 +109,8 @@ fn nest_path(dir: &str) -> Result<PathBuf> {
         return Err(tag(
             Code::NoNest,
             anyhow::anyhow!(
-                "no {} or {} in {}",
+                "no {} or {} in {} - run `nuthatch init 0xADDRESS` here first, or pass --dir with the \
+                 nest's directory",
                 crate::config::CONFIG_FILE,
                 crate::runtime::MOUNTS_FILE,
                 path.display()
@@ -657,6 +658,17 @@ mod tests {
         let xdg = state_dir_from(Some("/x".into()), home, Path::new("/n/a")).unwrap();
         assert!(xdg.starts_with("/x/nuthatch/dev"), "{xdg:?}");
         assert!(state_dir_from(Some("rel".into()), None, Path::new("/n/a")).is_none());
+    }
+
+    #[test]
+    fn a_directory_that_is_not_a_nest_is_told_to_run_init() {
+        let dir = tempfile::tempdir().unwrap();
+        let err = nest_path(dir.path().to_str().unwrap())
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("nuthatch.toml"), "{err}");
+        assert!(err.contains("nuthatch init"), "{err}");
+        assert!(err.contains("--dir"), "{err}");
     }
 
     #[test]

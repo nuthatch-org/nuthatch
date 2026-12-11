@@ -5210,6 +5210,36 @@ mod tests {
         );
     }
 
+    /// A find in one solo nest's own `quarantine/` (no shared store) is not another dataset's loss,
+    /// even when that dataset catalogues the same hash: with neither side in a store nothing links them (#3084).
+    #[test]
+    fn a_quarantine_with_no_store_is_not_reported_for_another_dataset_naming_its_hash() {
+        let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        // A value no other test seals, so the global findings hold no other find of this hash.
+        for d in [a.path(), b.path()] {
+            std::fs::write(
+                d.join("schema.json"),
+                r#"{"tables":[{"table":"usdc__transfer","columns":[{"name":"block_number","storage":"u64"},{"name":"value","storage":"varchar"}]}]}"#,
+            )
+            .unwrap();
+            seal_range(d, &[transfer(100, 0, "integrity-3084-unshared")], 100, 100).unwrap();
+        }
+        let seg = load_manifest(a.path()).unwrap().tables["usdc__transfer"][0].clone();
+        let path = segment_path(a.path(), &seg.file, &seg.hash);
+        let other = tempfile::tempdir().unwrap();
+        seal_range(other.path(), &[transfer(100, 0, "999")], 100, 100).unwrap();
+        let o = load_manifest(other.path()).unwrap().tables["usdc__transfer"][0].clone();
+        std::fs::copy(segment_path(other.path(), &o.file, &o.hash), &path).unwrap();
+
+        assert_eq!(verify_and_quarantine(a.path()).unwrap(), 1);
+        assert_eq!(integrity(a.path()).map(|i| i.quarantined_segments), Some(1));
+        assert_eq!(
+            integrity(b.path()),
+            None,
+            "a find in another dataset's own quarantine was reported here"
+        );
+    }
+
     #[test]
     fn a_quarantine_that_cannot_rename_across_filesystems_copies_the_segment_aside() {
         let dir = tempfile::tempdir().unwrap();
