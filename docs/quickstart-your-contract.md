@@ -2,8 +2,8 @@
 
 Point nuthatch at one contract and get its event history as SQL tables on your own machine, with an
 MCP server your coding agent can query. No Postgres, no subgraph, no handlers to write, and no
-`eth_getLogs` windows to hand-roll. Checked against nuthatch 5.24.2. The blocks below were run
-from an empty home directory against Base USDC and the Uniswap V3 USDC/WETH pool, and the timings were measured on 5.24.0.
+`eth_getLogs` windows to hand-roll. Checked against nuthatch 5.25.4 on 8 December 2026. The blocks below were run
+from an empty directory against Base USDC (the pool example is from the earlier 5.24 run), and the timings were measured on 5.24.0. On 5.25.4 the Base USDC `init` took 8 s and `dev --detach --wait-rows --backfill 300` 48 s on the bundled endpoints.
 
 ## 1. Install
 

@@ -19,7 +19,7 @@ use nuthatch_core::redb_store::Store;
 use nuthatch_core::restart::{self, DerivedViews, SealedHistory};
 use nuthatch_core::seal::Sinks;
 use nuthatch_core::source::Source;
-use nuthatch_core::store::{LAST_BLOCK_KEY, START_BLOCK_KEY};
+use nuthatch_core::store::{HISTORY_FROM_DEPLOYMENT_KEY, LAST_BLOCK_KEY, START_BLOCK_KEY};
 use nuthatch_core::velocity::VelocityView;
 use nuthatch_core::views::BalanceView;
 use nuthatch_core::window::{fetch_window, Finality, Wanted};
@@ -233,6 +233,20 @@ impl TabNest {
             .store
             .get_meta(LAST_BLOCK_KEY)?
             .and_then(|v| v.parse().ok()))
+    }
+
+    /// Record, once, whether the stored start is the `nuthatch.toml`'s `start_block`, as a node
+    /// does when it begins indexing. A nest that only serves leaves it unrecorded, as `serve` does.
+    pub fn record_history_flag(&self, configured: Option<u64>) -> Result<()> {
+        if self.store.get_meta(HISTORY_FROM_DEPLOYMENT_KEY)?.is_some() {
+            return Ok(());
+        }
+        let Some(stored) = self.store.get_meta(START_BLOCK_KEY)? else {
+            return Ok(());
+        };
+        let flag = configured.is_some() && configured == stored.parse().ok();
+        self.store
+            .set_meta(HISTORY_FROM_DEPLOYMENT_KEY, &flag.to_string())
     }
 
     fn cursor_nest<'a>(

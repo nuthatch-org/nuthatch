@@ -1,0 +1,97 @@
+{
+  "registry_hash": "0x5454caa741df68d263f32512a2f18047526b7fb2cb61106fa5a7073b2deb8e3a",
+  "tables": [
+    {
+      "table": "usdc_weth_005__swap",
+      "alias": "usdc_weth_005",
+      "event": "Swap(address,address,int256,int256,uint160,uint128,int24)",
+      "topic0": "0xc42079f94a6350d7e6235f29174924f928cc2ac818eb64fed8004e115fbcca67",
+      "columns": [
+        {
+          "name": "block_number",
+          "sol_type": "implicit",
+          "storage": "u64",
+          "indexed": false
+        },
+        {
+          "name": "block_hash",
+          "sol_type": "implicit",
+          "storage": "bytes32",
+          "indexed": false
+        },
+        {
+          "name": "block_timestamp",
+          "sol_type": "implicit",
+          "storage": "u64",
+          "indexed": false
+        },
+        {
+          "name": "tx_hash",
+          "sol_type": "implicit",
+          "storage": "bytes32",
+          "indexed": false
+        },
+        {
+          "name": "log_index",
+          "sol_type": "implicit",
+          "storage": "u64",
+          "indexed": false
+        },
+        {
+          "name": "address",
+          "sol_type": "implicit",
+          "storage": "address",
+          "indexed": false
+        },
+        {
+          "name": "_seq",
+          "sol_type": "implicit",
+          "storage": "u64",
+          "indexed": false
+        },
+        {
+          "name": "sender",
+          "sol_type": "address",
+          "storage": "address",
+          "indexed": true
+        },
+        {
+          "name": "recipient",
+          "sol_type": "address",
+          "storage": "address",
+          "indexed": true
+        },
+        {
+          "name": "amount0",
+          "sol_type": "int256",
+          "storage": "word32",
+          "indexed": false
+        },
+        {
+          "name": "amount1",
+          "sol_type": "int256",
+          "storage": "word32",
+          "indexed": false
+        },
+        {
+          "name": "sqrtPriceX96",
+          "sol_type": "uint160",
+          "storage": "word32",
+          "indexed": false
+        },
+        {
+          "name": "liquidity",
+          "sol_type": "uint128",
+          "storage": "word16",
+          "indexed": false
+        },
+        {
+          "name": "tick",
+          "sol_type": "int24",
+          "storage": "i64",
+          "indexed": false
+        }
+      ]
+    }
+  ]
+}

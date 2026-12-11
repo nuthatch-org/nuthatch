@@ -48,6 +48,9 @@ print(a if key(a) >= key(b) else b)
 rm -rf "$out"
 mkdir -p "$out/.claude-plugin"
 cp -r plugin/skills "$out/skills"
+# nuthatch-query is shell scripts plus an installer that runs a local binary: the directory takes no
+# source files and no local server, so that skill is published through plugin/ and skills/ only.
+rm -rf "$out/skills/nuthatch-query"
 cp plugin/.claude-plugin/icon.png "$out/.claude-plugin/icon.png"
 # The directory wants a licence in the plugin folder; the core is MIT OR Apache-2.0, as the repo root.
 { printf 'nuthatch is licensed under either of\n\n'

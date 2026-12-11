@@ -154,6 +154,8 @@ mod engine_batch_boundary;
 mod entity_provenance_is_atomic;
 #[path = "eval_harness.rs"]
 mod eval_harness;
+#[path = "example_gallery.rs"]
+mod example_gallery;
 #[cfg(feature = "folds")]
 #[path = "fold_cli_stdout.rs"]
 mod fold_cli_stdout;
@@ -174,6 +176,10 @@ mod graph_scaffold_id;
 mod graph_schema_golden;
 #[path = "header_calls_dense_range.rs"]
 mod header_calls_dense_range;
+#[path = "init_subgraph_artifact_abi.rs"]
+mod init_subgraph_artifact_abi;
+#[path = "init_subgraph_legacy_abi.rs"]
+mod init_subgraph_legacy_abi;
 #[path = "ivm_claims.rs"]
 mod ivm_claims;
 #[path = "launch_copy.rs"]
@@ -230,6 +236,8 @@ mod roll_helsinki_script;
 mod rpc_pool_rate_limit;
 #[path = "scheduled_workflow_failure_is_reported.rs"]
 mod scheduled_workflow_failure_is_reported;
+#[path = "seal_fold_props.rs"]
+mod seal_fold_props;
 #[path = "sealed_audit.rs"]
 mod sealed_audit;
 #[path = "secret_isolation.rs"]
@@ -242,6 +250,8 @@ mod shipped_endpoints;
 mod single_host_backfill;
 #[path = "skill_commands.rs"]
 mod skill_commands;
+#[path = "skill_query_erc20_transfer.rs"]
+mod skill_query_erc20_transfer;
 #[path = "tape_clean.rs"]
 mod tape_clean;
 #[path = "tip_gauges_are_published_per_nest.rs"]
