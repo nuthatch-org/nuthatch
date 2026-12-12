@@ -166,6 +166,15 @@ scan when a table's schema has drifted across seals.
 | `block_timestamp` | `UInt64` |
 | every other key | `Utf8`, nullable (missing or JSON null → null) |
 
+**`tx_index`** (#3278) is the log's `transactionIndex` as the RPC reported it, decimal text in a
+`Utf8` column (`"0"`, `"31"`; `CAST(tx_index AS BIGINT)` to compare numerically). A row carries it
+only when the source gave it: segments sealed before nuthatch kept it have no `tx_index` column, and
+rows from a source that omits the field (or that are not logs, such as block or call rows) have no
+value, so a by-name union reads both as **null - unknown, never 0**. A real index of 0 is `"0"`.
+It is not declared in `schema.json` and not reserved: an event whose own parameter is named
+`tx_index` keeps that column. There is no backfill; an older range gets it only by being indexed
+again from the RPC into a fresh nest.
+
 That is the whole type system on disk. A Solidity `uint24` named `fee`, a `bool`, an `address`,
 a `bytes32`, and a `uint256` named `value` are all `Utf8`. The four names above are `UInt64`
 because they are those names, not because of their Solidity type.
