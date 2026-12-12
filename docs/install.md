@@ -69,7 +69,8 @@ publishes no `nuthatch_jemalloc_*` gauges. Prefer the glibc build where it runs;
 The SHA-256 sidecar beside each tarball tells you the file did not corrupt in transit, and nothing
 more: whoever could replace the tarball could replace the sidecar in the same breath. Every release
 binary therefore carries a **build provenance attestation**, signed by GitHub's identity for the
-workflow run that produced it and recorded in a public transparency log. It needs no key from us:
+workflow run that produced it and recorded in a public transparency log. It needs no key from us,
+only the [GitHub CLI](https://cli.github.com) signed in with your own account (`gh auth login`):
 
 ```sh
 gh attestation verify nuthatch-x86_64-unknown-linux-gnu.tar.gz --repo nuthatch-org/nuthatch \

@@ -193,7 +193,7 @@ no glibc floor (from the release after 5.16.0; it uses musl's allocator, not jem
 under load is unmeasured).
 
 **Verify who built it.** Every release binary carries a build provenance attestation, which a
-checksum cannot give you:
+checksum cannot give you. It needs the [GitHub CLI](https://cli.github.com) signed in (`gh auth login`):
 
 ```sh
 gh attestation verify nuthatch-x86_64-unknown-linux-gnu.tar.gz --repo nuthatch-org/nuthatch \
