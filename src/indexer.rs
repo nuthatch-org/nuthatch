@@ -6470,6 +6470,9 @@ pub async fn backfill_direct_pipelined_with(
             .iter()
             .filter_map(|log| decode_or_note(registry, log, &mut undecoded))
             .collect();
+        if let Some(store) = extras.store {
+            record_tx_indexes(store, fetch_from, w_to, &rows)?;
+        }
         if !final_pass {
             note_undecoded(
                 extras.metrics.map(|m| m as &dyn CursorMetrics),
@@ -7032,6 +7035,9 @@ pub async fn backfill_direct_factory_with(
 
         // Headers only for kept rows (#765).
         let (mut rows, found, undecoded) = decoded;
+        if let Some(store) = extras.store {
+            record_tx_indexes(store, fetch_from, chunk_to, &rows)?;
+        }
         if !final_pass {
             note_undecoded(
                 extras.metrics.map(|m| m as &dyn CursorMetrics),
@@ -7968,6 +7974,8 @@ impl NestIngest {
 
     /// Roll this nest back to `ancestor`; see [`nuthatch_core::cursor::rollback_reorg`].
     fn rollback_reorg(&mut self, ancestor: u64) -> Result<u64> {
+        // The sidecar first (#3278): a crash between the two leaves an index unknown, never stale.
+        self.store.drop_tx_indexes_above(ancestor)?;
         let schema = self.registry.schema();
         let children = self.factory.is_some().then_some(&mut self.children);
         nuthatch_core::cursor::rollback_reorg(nest_of!(self, &schema, children), ancestor)
@@ -8017,10 +8025,22 @@ impl NestIngest {
         match processed? {
             Processed::Stored(n) => {
                 self.overruns = 0;
+                // #3278: what this window's logs knew of their transaction positions, beside the rows.
+                let from = logs.iter().map(|l| l.block_number).fold(next, u64::min);
+                self.store.replace_tx_indexes(
+                    from,
+                    to,
+                    &crate::tx_index::known(
+                        logs.iter()
+                            .map(|l| (l.block_number, l.log_index, l.tx_index)),
+                    ),
+                )?;
                 Ok(Some(n))
             }
             Processed::Refused => Ok(None),
             Processed::Rewound(b) => {
+                // Rolled back below `b` inside the window (#2146); the sidecar follows.
+                self.store.drop_tx_indexes_above(b.saturating_sub(1))?;
                 self.rewound = Some(b);
                 self.publish_snapshot().await?;
                 Ok(None)
@@ -9335,6 +9355,25 @@ fn decode_or_note(
             None
         }
     }
+}
+
+/// #3278: record what a seal-direct window's decoded rows knew of their transaction positions in the
+/// local sidecar ([`crate::tx_index`]), replacing whatever it held for blocks `from..=to`. The sealed
+/// rows themselves never carry it.
+fn record_tx_indexes(
+    store: &dyn crate::store::HotStore,
+    from: u64,
+    to: u64,
+    rows: &[crate::registry::DecodedRow],
+) -> Result<()> {
+    store.replace_tx_indexes(
+        from,
+        to,
+        &crate::tx_index::known(
+            rows.iter()
+                .map(|r| (r.block_number, r.log_index, r.tx_index)),
+        ),
+    )
 }
 
 /// Rebuild the discovered-child registry from stored factory events (#373), as
@@ -17498,6 +17537,121 @@ template = "pool"
         let r = nest.process_window(&source, &logs, 5, 5, 5).await;
         assert!(matches!(r, Ok(Some(1))), "{r:?}");
         assert_eq!(nest.overruns, 0, "a committed window clears the count");
+    }
+
+    /// #3278: a committed window records what its logs knew of their transaction positions in the
+    /// local sidecar (a 0 as `Some(0)`, an unknown one as nothing), a reorg drops what lies above the
+    /// ancestor, and the same blocks re-read from a source without the field (a Xatu file) record
+    /// nothing and store exactly the rows they stored before.
+    #[tokio::test]
+    async fn a_window_keeps_tx_indexes_beside_its_rows_and_a_reorg_drops_them() {
+        let d = tempfile::tempdir().unwrap();
+        let mut nest = build_test_nest(d.path(), S0_A).await;
+        let mut logs = vec![
+            s0_transfer(S0_A, 5, 0),
+            s0_transfer(S0_A, 5, 1),
+            s0_transfer(S0_A, 6, 0),
+        ];
+        logs[0].tx_index = Some(0);
+        logs[2].tx_index = Some(4);
+        let source = FilteringSource { logs: logs.clone() };
+        let r = nest.process_window(&source, &logs, 5, 6, 6).await;
+        assert!(matches!(r, Ok(Some(3))), "{r:?}");
+        let rows = nest.store.entities_in_range(0, u64::MAX).unwrap();
+        assert_eq!(rows.len(), 3);
+        assert!(rows.iter().all(|r| !r.contains("tx_index")), "{rows:?}");
+        assert_eq!(nest.store.tx_index_for(5, 0).unwrap(), Some(0));
+        assert_eq!(nest.store.tx_index_for(5, 1).unwrap(), None);
+        assert_eq!(nest.store.tx_index_for(6, 0).unwrap(), Some(4));
+        assert_eq!(nest.store.tx_indexes_in(5, 6).unwrap().len(), 2);
+
+        nest.rollback_reorg(5).unwrap();
+        assert_eq!(nest.store.tx_index_for(5, 0).unwrap(), Some(0));
+        assert_eq!(nest.store.tx_index_for(6, 0).unwrap(), None);
+        nest.rollback_reorg(4).unwrap();
+        assert!(nest.store.tx_indexes_in(0, u64::MAX).unwrap().is_empty());
+
+        let bare: Vec<_> = logs
+            .iter()
+            .cloned()
+            .map(|mut l| {
+                l.tx_index = None;
+                l
+            })
+            .collect();
+        let source = FilteringSource { logs: bare.clone() };
+        let r = nest.process_window(&source, &bare, 5, 6, 6).await;
+        assert!(matches!(r, Ok(Some(3))), "{r:?}");
+        assert_eq!(nest.store.entities_in_range(0, u64::MAX).unwrap(), rows);
+        assert!(nest.store.tx_indexes_in(0, u64::MAX).unwrap().is_empty());
+    }
+
+    /// #3278: seal-direct backfill records what its logs knew in the sidecar, and seals the very same
+    /// segments (same content hashes) as a backfill of the same chain from a source without the field.
+    #[tokio::test]
+    async fn seal_direct_keeps_tx_indexes_out_of_the_segments() {
+        let mut known = vec![
+            s0_transfer(S0_A, 3, 0),
+            s0_transfer(S0_A, 3, 1),
+            s0_transfer(S0_A, 9, 2),
+        ];
+        known[0].tx_index = Some(0);
+        known[2].tx_index = Some(7);
+        let bare: Vec<_> = known
+            .iter()
+            .cloned()
+            .map(|mut l| {
+                l.tx_index = None;
+                l
+            })
+            .collect();
+        let mut hashes = Vec::new();
+        for (logs, want) in [(known, vec![((3, 0), 0), ((9, 2), 7)]), (bare, Vec::new())] {
+            let d = tempfile::tempdir().unwrap();
+            let nest = build_test_nest(d.path(), S0_A).await;
+            // Something stale in range, as a window read before a restart would leave.
+            nest.store.replace_tx_indexes(5, 5, &[(5, 0, 9)]).unwrap();
+            let source = FilteringSource { logs };
+            backfill_direct_pipelined_with(
+                &source,
+                &nest.registry,
+                &nest.dir,
+                &nest.addresses,
+                &nest.topic0s,
+                &[],
+                None,
+                1,
+                1,
+                12,
+                4,
+                SPAN_OFF,
+                2,
+                DirectExtras {
+                    store: Some(nest.store.as_ref()),
+                    ..DirectExtras::default()
+                },
+                |_| Ok(()),
+                |_, _, _| {},
+            )
+            .await
+            .unwrap();
+            let got: Vec<_> = nest
+                .store
+                .tx_indexes_in(0, u64::MAX)
+                .unwrap()
+                .into_iter()
+                .collect();
+            assert_eq!(got, want);
+            let manifest = crate::seal::load_manifest(&nest.dir).unwrap();
+            let segs: Vec<(String, String)> = manifest
+                .tables
+                .iter()
+                .flat_map(|(t, segs)| segs.iter().map(|s| (t.clone(), s.hash.clone())))
+                .collect();
+            assert!(!segs.is_empty());
+            hashes.push(segs);
+        }
+        assert_eq!(hashes[0], hashes[1], "the same chain seals the same bytes");
     }
 
     /// The other half of the deadline: once the commit has begun nothing abandons the window,

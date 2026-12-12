@@ -164,6 +164,7 @@ pub mod store;
 pub mod story;
 pub mod subgraph_import;
 pub mod tape;
+pub mod tx_index;
 #[cfg(feature = "watch")]
 pub mod watch;
 pub mod webhooks;
