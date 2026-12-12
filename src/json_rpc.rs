@@ -17,7 +17,7 @@
 //! "not held", is never given. The rebuilt topics and data are an inference for canonically encoded
 //! events (raw topics and data are not stored); see [`nuthatch_decode::registry::EventDecoder::encode_log`].
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use alloy_primitives::{Address, B256};
@@ -190,15 +190,20 @@ fn hash_of(s: &str) -> Option<B256> {
 fn log_object(
     decoder: &EventDecoder,
     row: &DecodedRow,
+    tx_indexes: &BTreeMap<(u64, u64), u64>,
     want: &[Option<Vec<B256>>],
 ) -> Result<Option<Value>, &'static str> {
-    let tx_index = row.tx_index.ok_or("a row without transactionIndex")?;
     let (topics, data) = decoder
         .encode_log(&row.params)
         .ok_or("a log that cannot be rebuilt exactly")?;
     if !topics_match(&topics, want) {
         return Ok(None);
     }
+    // Only after the topic filter: a log the caller did not ask for need not have an index. The
+    // sidecar's `None` is "unknown", never 0: forward rather than invent a position.
+    let tx_index = *tx_indexes
+        .get(&(row.block_number, row.log_index))
+        .ok_or("a log without a known transactionIndex")?;
     let block_hash = hash_of(&row.block_hash).ok_or("a block hash that is not 32 bytes")?;
     let tx_hash = hash_of(&row.tx_hash).ok_or("a transaction hash that is not 32 bytes")?;
     let mut o = Map::new();
@@ -315,13 +320,14 @@ impl Node {
 
     /// The logs of `f` from sealed segments under `dir`, sorted by block then log index, or `None`
     /// to forward: a segment unreadable or reaching past the watermark, a row that cannot be
-    /// rebuilt exactly or lacks its transaction index, or more logs than [`MAX_LOCAL_LOGS`].
+    /// rebuilt exactly or has no transaction index in the sidecar, or more logs than [`MAX_LOCAL_LOGS`].
     pub fn read(
         &self,
         dir: &std::path::Path,
         f: &Filter,
         decoders: &[&EventDecoder],
         sealed_through: u64,
+        tx_indexes: &BTreeMap<(u64, u64), u64>,
     ) -> Option<Vec<Value>> {
         let manifest = crate::seal::load_manifest(dir)
             .map_err(|e| tracing::warn!("json-rpc: no catalogue to read: {e:#}"))
@@ -354,7 +360,7 @@ impl Node {
                         if !seen.insert((row.table.clone(), row.block_number, row.log_index)) {
                             return Ok(());
                         }
-                        match log_object(decoder, &row, &f.topics) {
+                        match log_object(decoder, &row, tx_indexes, &f.topics) {
                             Ok(Some(v)) => hits.push((row.block_number, row.log_index, v)),
                             Ok(None) => {}
                             Err(why) => {
@@ -620,9 +626,15 @@ async fn local_logs(
     };
     node.eligible(&filter, &cov)?;
     let (node, dir, sealed) = (node.clone(), s.dir.clone(), cov.sealed_through);
+    let store = s.store.clone();
     crate::seal::spawn_blocking(move || {
         let decoders = node.eligible(&filter, &cov).ok()?;
-        node.read(&dir, &filter, &decoders, sealed)
+        // One sidecar read for the range (#3278); a log missing from it forwards the request.
+        let tx_indexes = store
+            .tx_indexes_in(filter.from, filter.to)
+            .map_err(|e| tracing::warn!("json-rpc: no tx_index sidecar to read: {e:#}"))
+            .ok()?;
+        node.read(&dir, &filter, &decoders, sealed, &tx_indexes)
     })
     .await
     .ok()
@@ -815,6 +827,13 @@ mod tests {
         let mut state = crate::serve::bare_state(dir.path());
         state.store.set_meta("start_block", "100").unwrap();
         state.store.set_meta("sealed_through", "200").unwrap();
+        // What ingestion records beside the hot store (#3278): the source's transactionIndex per log,
+        // absent for a log whose source gave none.
+        let known: Vec<(u64, u64, u64)> = made
+            .iter()
+            .filter_map(|(l, _)| l.tx_index.map(|t| (l.block_number, l.log_index, t)))
+            .collect();
+        state.store.replace_tx_indexes(100, 200, &known).unwrap();
         state.tables = Arc::new(schema);
         state.json_rpc = Some(node.clone());
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
