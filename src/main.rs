@@ -970,6 +970,12 @@ fn sql_failure_message(raw: &str) -> String {
 /// (measured, #3315), so 128 MiB is about 1.6 GB, inside the per-cursor budget.
 const SQL_CLI_MAX_HOT_BYTES: u64 = 128 * 1024 * 1024;
 
+/// Rows of unsealed tip `nuthatch sql` materialises. The byte cap alone does not bound memory: rows are
+/// ~8.6 KB of RSS each once materialised regardless of their source size, so 2M small rows would pass
+/// 128 MiB of source and still need ~16 GiB. 200k rows is ~1.7 GB, the same allowance the byte cap
+/// gives; the effective cap is the lower of this and the server's row cap.
+const SQL_CLI_MAX_HOT_ROWS: usize = 200_000;
+
 /// What a hot-only store can actually do about a refused scan; the cap itself cannot be raised.
 const SQL_CLI_HOT_HINT: &str = "\n\nhint: re-run the backfill with --seal-direct";
 
@@ -1229,12 +1235,13 @@ impl SqlBackend {
                 // unsealed row as JSON (then copied it again into the engine), so a 2.2M-row tip held
                 // ~9.6 GB and never finished. An over-size tip is refused, never served cold-only: a
                 // short answer to an aggregate is a wrong one.
-                // The row cap is the server's; the byte cap is the CLI's own (one process, `dev`
+                // The row cap is the lower of the server's and the CLI's own (rows cost the same RSS however small); the byte cap is the CLI's own (one process, `dev`
                 // stopped, no concurrent requests to share it with), so a young nest stays queryable.
                 let caps = nuthatch::limits::Limits::ceilings();
-                let (hot, tip_unavailable) = match store
-                    .hot_rows_by_table_bounded_with_bytes(caps.max_hot_rows, SQL_CLI_MAX_HOT_BYTES)
-                {
+                let (hot, tip_unavailable) = match store.hot_rows_by_table_bounded_with_bytes(
+                    caps.max_hot_rows.min(SQL_CLI_MAX_HOT_ROWS),
+                    SQL_CLI_MAX_HOT_BYTES,
+                ) {
                     Ok(snapshot) => (snapshot.rows, false),
                     Err(e)
                         if e.downcast_ref::<store::HotScanTooLarge>().is_some()
