@@ -714,3 +714,32 @@ async fn a_local_query_under_the_cli_ceiling_but_over_the_server_cap_is_answered
     assert!(status.success(), "{output}");
     assert!(output.contains("100"), "{output}");
 }
+
+/// **The row ceiling holds when the byte ceiling cannot** (#3315, review): 200,001 tiny rows are far
+/// under 128 MiB of source but would materialise at ~8.6 KB each, so the CLI refuses them by count.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_local_query_over_too_many_small_unsealed_rows_is_refused() {
+    let nest = tempfile::tempdir().unwrap();
+    let store = nuthatch::store::Store::open(&nest.path().join("nuthatch.redb")).unwrap();
+    let entries: Vec<(String, String)> = (0..200_001u64)
+        .map(|i| {
+            (
+                format!("{:012}-000000", i + 1),
+                json!({ "table": "tiny", "block_number": i + 1 }).to_string(),
+            )
+        })
+        .collect();
+    store.commit_window(&entries, None, 200_001).unwrap();
+    drop(store);
+    let (status, output) = run_sql(
+        nest.path(),
+        "http://127.0.0.1:9",
+        "SELECT count(*) FROM tiny",
+    )
+    .await;
+    assert!(
+        !status.success(),
+        "a row-heavy tip must be refused, got:\n{output}"
+    );
+    assert!(output.contains("200000 rows"), "{output}");
+}
