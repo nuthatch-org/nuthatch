@@ -252,6 +252,7 @@ pub(super) fn extract_logs(
                 block_hash: c.headers.hashes[(bn - start) as usize].clone(),
                 tx_hash: hex_text(tx.value(i))?.into_owned(),
                 log_index: index.value(i),
+                tx_index: None,
             };
             if filter.matches(&log) {
                 held += heap_size(&log);

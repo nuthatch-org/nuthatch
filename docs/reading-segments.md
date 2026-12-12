@@ -166,6 +166,12 @@ scan when a table's schema has drifted across seals.
 | `block_timestamp` | `UInt64` |
 | every other key | `Utf8`, nullable (missing or JSON null → null) |
 
+**`tx_index` is not stored** (#3278). The RPC's `transactionIndex` is read off each log and carried
+in flight, but no sealed or hot row keeps it: not every source knows it (a Xatu logs file has no such
+column), so a stored value would seal the same chain data to different rows, `/sql` answers and
+content hashes depending on where it was read from. A row's transaction position is recovered from
+the chain by `tx_hash`, never filled in here.
+
 That is the whole type system on disk. A Solidity `uint24` named `fee`, a `bool`, an `address`,
 a `bytes32`, and a `uint256` named `value` are all `Utf8`. The four names above are `UInt64`
 because they are those names, not because of their Solidity type.

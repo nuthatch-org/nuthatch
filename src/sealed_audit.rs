@@ -145,10 +145,14 @@ impl RangeReport {
 }
 
 /// A row as both sides compare it. `block_timestamp` comes from a header rather than the log, and
-/// the audit fetches no headers, so it is zeroed on both sides.
+/// the audit fetches no headers, so it is zeroed on both sides. `tx_index` is dropped on both sides
+/// too (#3278): a segment sealed before nuthatch kept it has none while a re-fetch of the same log
+/// does, and a receipt-built row (`verify --chain`) has none, so comparing it would report every
+/// such row as differing when the decoded event is identical.
 pub(crate) fn canonical(row: &DecodedRow) -> String {
     let mut row = row.clone();
     row.block_timestamp = 0;
+    row.tx_index = None;
     row.to_json().to_string()
 }
 
@@ -687,6 +691,7 @@ events = ["Transfer"]
             block_hash: word(block),
             tx_hash: word(block << 20),
             log_index: 0,
+            tx_index: None,
         }
     }
 
@@ -879,6 +884,7 @@ events = ["Transfer"]
             block_hash: word(10),
             tx_hash: word(99),
             log_index: 0,
+            tx_index: None,
         };
         let row = auditor.registry.decode(&log).unwrap().unwrap();
         let next_log = crate::rpc::Log {

@@ -3197,7 +3197,7 @@ mod sealed_rows {
     }
 
     fn row(block: u64, log_index: u64, value: alloy_primitives::U256) -> DecodedRow {
-        DecodedRow {
+        crate::registry::DecodedRow {
             table: "usdc__transfer".into(),
             params: vec![
                 ("from".into(), DecodedValue::Address([0x11; 20])),
@@ -3216,6 +3216,7 @@ mod sealed_rows {
             block_timestamp: 1_700_000_000 + block,
             timestamps: true,
             log_index,
+            tx_index: None,
             tx_hash: "0xtx".into(),
             address: "0xaa".into(),
         }
@@ -6818,6 +6819,69 @@ mod tests {
                     "0274168838f777a55ae49f1d3d6163029604ae1874f7abbb092df386e827c416"
                 )
             ]
+        );
+    }
+}
+
+/// #3278: `tx_index` is not sealed. A segment sealed before the question was asked is untouched.
+#[cfg(test)]
+mod tx_index_compat {
+    use super::*;
+    use std::path::Path;
+
+    fn content(dir: &Path) -> Vec<(String, String, String)> {
+        let manifest = load_manifest(dir).unwrap();
+        let mut out = Vec::new();
+        for segments in manifest.tables.values() {
+            for s in segments {
+                let bytes = std::fs::read(segment_path(dir, &s.file, &s.hash)).unwrap();
+                out.push((
+                    s.file.clone(),
+                    s.hash.clone(),
+                    nuthatch_seal::content_hash(&bytes),
+                ));
+            }
+        }
+        out
+    }
+
+    /// A nest whose segments an earlier main sealed (the committed `diff/control` fixture) still
+    /// verifies, still queries, and keeps every byte, content address and catalogue entry.
+    #[test]
+    fn a_nest_sealed_before_tx_index_verifies_and_queries_unchanged() {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/diff/control");
+        let dir = tempfile::tempdir().unwrap();
+        crate::project::copy_dir(&fixture, dir.path()).unwrap();
+        let catalogue = std::fs::read(dir.path().join("segments/manifest.json")).unwrap();
+        let before = content(dir.path());
+        assert!(!before.is_empty());
+        for (file, recorded, actual) in &before {
+            assert_eq!(recorded, actual, "{file} hashes to its content address");
+            let bytes = std::fs::read(segment_path(dir.path(), file, recorded)).unwrap();
+            let rows = nuthatch_seal::segment_rows(bytes.into()).unwrap();
+            assert!(rows.iter().all(|r| r.get("tx_index").is_none()), "{file}");
+        }
+
+        assert_eq!(verify_and_quarantine(dir.path()).unwrap(), 0);
+        let manifest = load_manifest(dir.path()).unwrap();
+        let rows: usize = manifest.tables["link__transfer"]
+            .iter()
+            .map(|s| s.rows)
+            .sum();
+        let n =
+            crate::analytics::query(dir.path(), r#"SELECT count(*) AS n FROM "link__transfer""#)
+                .unwrap();
+        assert_eq!(n[0]["n"], serde_json::json!(rows));
+        // Old data never claims an index it did not record.
+        assert!(
+            crate::analytics::query(dir.path(), r#"SELECT tx_index FROM "link__transfer""#)
+                .is_err()
+        );
+
+        assert_eq!(content(dir.path()), before);
+        assert_eq!(
+            std::fs::read(dir.path().join("segments/manifest.json")).unwrap(),
+            catalogue
         );
     }
 }

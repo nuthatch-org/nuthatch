@@ -228,7 +228,9 @@ pub fn logs_of(
 ) -> Result<Vec<Log>> {
     let mut out = Vec::new();
     let mut index = 0u64;
-    for r in receipts {
+    // A receipt's position is its key in the receipts trie `checked` verified, so it is the
+    // transaction's index in the block as authenticated as the logs themselves (#3278).
+    for (tx_index, r) in (0u64..).zip(receipts) {
         for l in r["logs"].as_array().into_iter().flatten() {
             let log = Log {
                 address: hex(&word(field(l, "address")?)?),
@@ -243,6 +245,7 @@ pub fn logs_of(
                 block_hash: block_hash.to_string(),
                 tx_hash: String::new(),
                 log_index: index,
+                tx_index: Some(tx_index),
             };
             index += 1;
             if filters.iter().any(|f| f.matches(&log)) {
@@ -347,11 +350,13 @@ mod tests {
         let logs = logs_of(receipts, 20_000_000, hash, &[&filter(USDT)]).unwrap();
         assert!(!logs.is_empty());
         let (mut index, mut seen) = (0, 0);
-        for r in receipts {
+        for (position, r) in (0u64..).zip(receipts) {
             for l in r["logs"].as_array().unwrap() {
                 if l["address"] == USDT && l["topics"][0] == TRANSFER {
                     let got = &logs[seen];
                     assert_eq!(got.log_index, index);
+                    // #3278: the receipt's position in the verified trie, not a field it reports.
+                    assert_eq!(got.tx_index, Some(position));
                     assert_eq!(got.data, l["data"].as_str().unwrap());
                     assert_eq!(got.tx_hash, r["transactionHash"].as_str().unwrap());
                     assert_eq!(got.block_hash, hash);

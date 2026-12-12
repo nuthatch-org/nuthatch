@@ -427,6 +427,7 @@ pub fn to_row(
         block_timestamp: ctx.timestamp,
         timestamps: ctx.timestamps,
         log_index: crate::registry::IPFS_ROW_LOG_INDEX_BASE + slot as u64,
+        tx_index: None,
         // A document has no transaction. Borrowing the block hash would be a lie that reads like data.
         tx_hash: String::new(),
         address: String::new(),
@@ -533,6 +534,7 @@ pub fn typed_rows(
             block_timestamp: ctx.timestamp,
             timestamps: ctx.timestamps,
             log_index: place.first_log_index + i as u64,
+            tx_index: None,
             tx_hash: String::new(),
             address: String::new(),
         });
