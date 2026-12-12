@@ -50,6 +50,8 @@ pub const GROUPS: &[(&str, &[&str])] = &[
             "migrate",
             "prune",
             "count", // RFC-0054 hook
+            #[cfg(feature = "verifiable")]
+            "repro",
         ],
     ),
 ];
