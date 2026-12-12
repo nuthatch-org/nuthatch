@@ -17,7 +17,7 @@
 //! "not held", is never given. The rebuilt topics and data are an inference for canonically encoded
 //! events (raw topics and data are not stored); see [`nuthatch_decode::registry::EventDecoder::encode_log`].
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use alloy_primitives::{Address, B256};
@@ -190,7 +190,7 @@ fn hash_of(s: &str) -> Option<B256> {
 fn log_object(
     decoder: &EventDecoder,
     row: &DecodedRow,
-    tx_indexes: &BTreeMap<(u64, u64), u64>,
+    tx_index_of: &dyn Fn(u64, u64) -> Option<u64>,
     want: &[Option<Vec<B256>>],
 ) -> Result<Option<Value>, &'static str> {
     let (topics, data) = decoder
@@ -201,8 +201,7 @@ fn log_object(
     }
     // Only after the topic filter: a log the caller did not ask for need not have an index. The
     // sidecar's `None` is "unknown", never 0: forward rather than invent a position.
-    let tx_index = *tx_indexes
-        .get(&(row.block_number, row.log_index))
+    let tx_index = tx_index_of(row.block_number, row.log_index)
         .ok_or("a log without a known transactionIndex")?;
     let block_hash = hash_of(&row.block_hash).ok_or("a block hash that is not 32 bytes")?;
     let tx_hash = hash_of(&row.tx_hash).ok_or("a transaction hash that is not 32 bytes")?;
@@ -327,7 +326,7 @@ impl Node {
         f: &Filter,
         decoders: &[&EventDecoder],
         sealed_through: u64,
-        tx_indexes: &BTreeMap<(u64, u64), u64>,
+        tx_index_of: &dyn Fn(u64, u64) -> Option<u64>,
     ) -> Option<Vec<Value>> {
         let manifest = crate::seal::load_manifest(dir)
             .map_err(|e| tracing::warn!("json-rpc: no catalogue to read: {e:#}"))
@@ -360,7 +359,7 @@ impl Node {
                         if !seen.insert((row.table.clone(), row.block_number, row.log_index)) {
                             return Ok(());
                         }
-                        match log_object(decoder, &row, tx_indexes, &f.topics) {
+                        match log_object(decoder, &row, tx_index_of, &f.topics) {
                             Ok(Some(v)) => hits.push((row.block_number, row.log_index, v)),
                             Ok(None) => {}
                             Err(why) => {
@@ -633,12 +632,16 @@ async fn local_logs(
     let store = s.store.clone();
     crate::seal::spawn_blocking(move || {
         let decoders = node.eligible(&filter, &cov).ok()?;
-        // One sidecar read for the range (#3278); a log missing from it forwards the request.
-        let tx_indexes = store
-            .tx_indexes_in(filter.from, filter.to)
-            .map_err(|e| tracing::warn!("json-rpc: no tx_index sidecar to read: {e:#}"))
-            .ok()?;
-        node.read(&dir, &filter, &decoders, sealed, &tx_indexes)
+        // A point read per log that passed the filter, so memory follows the (capped) answer and not
+        // the width of the range. A read that fails or finds nothing means unknown: forward.
+        let tx_index_of = |block: u64, log_index: u64| {
+            store
+                .tx_index_for(block, log_index)
+                .map_err(|e| tracing::warn!("json-rpc: no tx_index sidecar to read: {e:#}"))
+                .ok()
+                .flatten()
+        };
+        node.read(&dir, &filter, &decoders, sealed, &tx_index_of)
     })
     .await
     .ok()
