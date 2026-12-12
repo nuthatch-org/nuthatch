@@ -1194,6 +1194,15 @@ async fn fetch_and_vendor_abi(
         AbiLink::Path(rel) => {
             let path = crate::subgraph_import::resolve_abi_path(home, rel)
                 .with_context(|| format!("resolving ABI `{}`", abi_ref.name))?;
+            if let crate::subgraph_import::ManifestHome::Local(d) = home {
+                if d.canonicalize().is_ok_and(|d| !path.starts_with(d)) {
+                    say!(
+                        "  note: ABI `{}` read from {} (inside the repository, outside the manifest's directory)",
+                        abi_ref.name,
+                        path.display()
+                    );
+                }
+            }
             std::fs::read_to_string(&path).with_context(|| {
                 format!("reading ABI `{}` from {}", abi_ref.name, path.display())
             })?
