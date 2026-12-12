@@ -1,6 +1,6 @@
 # Agent prompt verification: arc-usdc
 
-Nest: `https://nuthatch-indexer.com/nests/arc-usdc` (nuthatch 5.23.0), run 2026-11-19.
+Nest: `https://nuthatch-indexer.com/nests/arc-usdc` (nuthatch 5.23.0), run 2026-11-19. The nest was stopped 2026-12-02; the page itself still serves a static 200, but its MCP endpoint `https://nuthatch-indexer.com/nests/arc-usdc/mcp` answers 404 (checked 2026-12-09), so the commands below need a re-hosted nest.
 Prompts are the five in `arc-usdc.json`, since removed from `showcase/configs/` with the stopped nest.
 
 ## Status: NOT verified with `claude -p`
