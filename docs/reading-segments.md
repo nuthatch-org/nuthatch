@@ -169,8 +169,13 @@ scan when a table's schema has drifted across seals.
 **`tx_index` is not stored** (#3278). The RPC's `transactionIndex` is read off each log and carried
 in flight, but no sealed or hot row keeps it: not every source knows it (a Xatu logs file has no such
 column), so a stored value would seal the same chain data to different rows, `/sql` answers and
-content hashes depending on where it was read from. A row's transaction position is recovered from
-the chain by `tx_hash`, never filled in here.
+content hashes depending on where it was read from. Instead, the node keeps what a source told it
+in a local sidecar: a `tx_index` table in the nest's own `nuthatch.redb`, keyed by
+`(block_number, log_index)`, which no segment, content hash, feed snapshot or mirror carries. A log
+read from a source that gave no index (a Xatu file, a mirror, a range indexed before the sidecar
+existed) has no entry there and is **unknown, never 0**; a real first transaction is 0. A reorg drops
+the entries above the fork with the hot rows. The sidecar is not part of a segment, so reading the
+Parquet files directly never shows it.
 
 That is the whole type system on disk. A Solidity `uint24` named `fee`, a `bool`, an `address`,
 a `bytes32`, and a `uint256` named `value` are all `Utf8`. The four names above are `UInt64`
