@@ -757,6 +757,7 @@ mod tests {
                 block_hash: "0xbh".into(),
                 block_timestamp: 1,
                 timestamps: true,
+                tx_index: None,
                 log_index,
                 tx_hash: "0xt".into(),
                 address: "0xa".into(),

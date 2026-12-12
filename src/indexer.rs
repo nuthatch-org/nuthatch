@@ -27316,6 +27316,7 @@ template="pool"
             block_hash: format!("0x{:064x}", 5),
             tx_hash: "0xt".into(),
             log_index: 0,
+            tx_index: None,
         };
         let outcome = nest
             .process_window(source.as_ref(), &[log], 5, 5, 100)
