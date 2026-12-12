@@ -173,6 +173,11 @@ async fn run(command: cli::Command) -> Result<()> {
                          audit sealed --dir <nest>` against each nest instead"
                     );
                 }
+                if args.json_rpc {
+                    anyhow::bail!(
+                        "--json-rpc serves a single nest; a runtime directory serves one route per mount"
+                    );
+                }
                 if args.history_source.is_some() {
                     anyhow::bail!(
                         "--history-source backfills a single nest; a runtime directory reads every \

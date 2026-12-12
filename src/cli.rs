@@ -1924,6 +1924,28 @@ pub struct DevArgs {
     #[arg(long = "ipfs", value_name = "URL")]
     pub ipfs: Vec<String>,
 
+    /// Serve a JSON-RPC endpoint at `POST /rpc`, so a wallet app can use this nest as its node.
+    ///
+    /// `eth_getLogs` is answered from the nest's own sealed rows when they provably hold the whole
+    /// answer, and forwarded otherwise; every other method is forwarded unchanged to the upstream.
+    /// It is not an archive node. The upstream is `--json-rpc-upstream` when given, else the pool
+    /// `dev` indexes from. Loopback binds only.
+    #[arg(long, env = "NUTHATCH_JSON_RPC")]
+    pub json_rpc: bool,
+
+    /// Where `--json-rpc` forwards what the nest cannot answer (comma-separated, tried in order).
+    /// Usually carries a key, so it is read from the environment as well as a flag and is never
+    /// logged.
+    #[arg(
+        long,
+        env = "NUTHATCH_JSON_RPC_UPSTREAM",
+        hide_env_values = true,
+        value_delimiter = ',',
+        requires = "json_rpc",
+        value_name = "URL"
+    )]
+    pub json_rpc_upstream: Vec<String>,
+
     /// Archive endpoint(s) for resolving declared `[[calls]]` - RFC-0023 tier 3 (repeatable).
     ///
     /// A pinned `eth_call` needs historical state, which the ingestion endpoints usually cannot

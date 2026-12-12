@@ -438,6 +438,56 @@ pub fn tuple_components(components: &[alloy_json_abi::Param]) -> Vec<Component> 
 }
 
 impl EventDecoder {
+    /// The topics and data this event's log carried, rebuilt from its stored typed `params`, or
+    /// `None` when they cannot be rebuilt exactly.
+    ///
+    /// Raw topics and data are not stored, so this is an inference: it holds for a log whose
+    /// encoding is canonical (zero padding, standard offsets), which is what a compiler emits. It
+    /// is refused, never guessed, for an array or tuple parameter and for a `function`; and the
+    /// result is decoded again and must give back the very values it was built from, so a type
+    /// mismatch between a stored value and its column cannot pass.
+    pub fn encode_log(&self, params: &[(String, Value)]) -> Option<(Vec<B256>, Vec<u8>)> {
+        if params.len() != self.columns.len() {
+            return None;
+        }
+        let mut topics = vec![self.topic0];
+        let mut body = Vec::new();
+        for (col, (name, value)) in self.columns.iter().zip(params) {
+            if *name != col.name {
+                return None;
+            }
+            if col.indexed {
+                topics.push(match (col.kind, value) {
+                    (StorageKind::Hash32, Value::Hash32(h)) => B256::from(*h),
+                    (StorageKind::Hash32, _) => return None,
+                    _ => {
+                        let word = value_to_dynsol(col, value)?.abi_encode();
+                        B256::try_from(word.as_slice()).ok()?
+                    }
+                });
+            } else {
+                body.push(value_to_dynsol(col, value)?);
+            }
+        }
+        let data = DynSolValue::Tuple(body).abi_encode_params();
+        let back = self
+            .event
+            .decode_log_parts(topics.iter().copied(), &data)
+            .ok()?;
+        let (mut indexed, mut body) = (back.indexed.iter(), back.body.iter());
+        for (col, (_, value)) in self.columns.iter().zip(params) {
+            let dv = if col.indexed {
+                indexed.next()
+            } else {
+                body.next()
+            }?;
+            if value_from_dynsol(dv, col) != *value {
+                return None;
+            }
+        }
+        Some((topics, data))
+    }
+
     fn new(alias: &str, contract: Address, event: Event) -> EventDecoder {
         let columns: Vec<Column> = event
             .inputs
@@ -1221,6 +1271,11 @@ impl DecodeRegistry {
         set
     }
 
+    /// The decoders of the contracts the nest declares, in no particular order: not the templates'.
+    pub fn contract_decoders(&self) -> impl Iterator<Item = &EventDecoder> {
+        self.by_topic0.values().flatten()
+    }
+
     /// Every table this registry produces (contract and template), with its columns.
     pub fn tables(&self) -> Vec<&EventDecoder> {
         let mut v: Vec<&EventDecoder> = self
@@ -1414,6 +1469,56 @@ fn build_row(
         tx_index: log.tx_index,
         tx_hash: log.tx_hash.clone(),
         address: format!("0x{}", hex::encode(emitter)),
+    })
+}
+
+/// A stored value as the ABI value it was decoded from, for a column whose encoding is fixed-size
+/// or plain bytes/string. `None` for anything else (arrays, tuples, `function`) and for a value
+/// whose kind does not belong to the column's type.
+fn value_to_dynsol(col: &Column, value: &Value) -> Option<DynSolValue> {
+    let ty = col.sol_type.as_str();
+    let bits = |prefix: &str| -> Option<usize> {
+        let n: usize = ty.strip_prefix(prefix)?.parse().ok()?;
+        (n % 8 == 0 && (8..=256).contains(&n)).then_some(n)
+    };
+    Some(match (value, col.kind) {
+        (Value::Address(a), StorageKind::Address) if ty == "address" => {
+            DynSolValue::Address(Address::from(*a))
+        }
+        (Value::Bool(b), StorageKind::Bool) if ty == "bool" => DynSolValue::Bool(*b),
+        (Value::U64(v), StorageKind::U64) => {
+            let n = bits("uint")?;
+            (n <= 64).then_some(())?;
+            DynSolValue::Uint(U256::from(*v), n)
+        }
+        (Value::Word16(w), StorageKind::Word16) => {
+            DynSolValue::Uint(U256::from_be_slice(w), bits("uint")?)
+        }
+        (Value::Word32(w), StorageKind::Word32) => {
+            DynSolValue::Uint(U256::from_be_slice(w), bits("uint")?)
+        }
+        (Value::I64(v), StorageKind::I64) => {
+            let n = bits("int")?;
+            (n <= 64).then_some(())?;
+            DynSolValue::Int(I256::try_from(*v).ok()?, n)
+        }
+        (Value::IWord16(w), StorageKind::Word16) => {
+            let v = i128::from_be_bytes(*w);
+            DynSolValue::Int(I256::try_from(v).ok()?, bits("int")?)
+        }
+        (Value::IWord32(w), StorageKind::Word32) => {
+            DynSolValue::Int(I256::from_be_bytes(*w), bits("int")?)
+        }
+        (Value::Bytes(b), StorageKind::FixedBytes) => {
+            let n: usize = ty.strip_prefix("bytes")?.parse().ok()?;
+            ((1..=32).contains(&n) && b.len() == n).then_some(())?;
+            let mut word = [0u8; 32];
+            word[..n].copy_from_slice(b);
+            DynSolValue::FixedBytes(B256::from(word), n)
+        }
+        (Value::Bytes(b), StorageKind::Bytes) if ty == "bytes" => DynSolValue::Bytes(b.clone()),
+        (Value::Str(s), StorageKind::Str) if ty == "string" => DynSolValue::String(s.clone()),
+        _ => return None,
     })
 }
 

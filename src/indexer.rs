@@ -91,11 +91,32 @@ pub async fn dev(args: DevArgs) -> Result<()> {
     // empty store behind for `nuthatch sql` to read as a nest (#3145).
     ensure_listen_free(&args.listen)?;
     apply_dev_args(&mut config, &args);
+    // Before a single RPC round trip: an operator's upstream is only ever reached from this machine.
+    // Authentication stays the gateway's job, so a route that relays the operator's own (keyed) node
+    // is not offered on an interface other machines can reach.
+    if args.json_rpc && !crate::serve::is_localhost(&args.listen) {
+        anyhow::bail!(
+            "--json-rpc relays your upstream RPC and has no authentication; it serves loopback \
+             only, but --listen is {}. Bind 127.0.0.1 and put your gateway in front of it",
+            args.listen
+        );
+    }
     // Today: RPC polling. The indexer only sees `dyn Source`, so an ExEx tip source slots in here
     // with no change to anything downstream. An explicit `--rpc` replaces the runtime pool without
     // touching the nest's config on disk.
     let rpc_urls = crate::rpc::select_rpcs(&args.rpc, config.nest.rpc_urls.clone());
     let pool: Vec<String> = rpc_urls.iter().chain(&args.rpc_fallback).cloned().collect();
+    if args.json_rpc {
+        let upstream = if args.json_rpc_upstream.is_empty() {
+            pool.clone()
+        } else {
+            args.json_rpc_upstream.clone()
+        };
+        if upstream.is_empty() {
+            anyhow::bail!("--json-rpc has no upstream to forward to: pass --json-rpc-upstream");
+        }
+        config.json_rpc = Some(upstream);
+    }
     if let Some(note) = chains::keyless_caveat(
         &config.nest.chain,
         &pool,
@@ -3963,6 +3984,15 @@ async fn build_nest(
         // Set by `spawn_runtime` for a co-tenanted nest; a solo `dev` nest has no mounts health surface.
         runtime_health: None,
         address_history: None,
+        json_rpc: match &config.json_rpc {
+            Some(upstream) => Some(Arc::new(crate::json_rpc::Node::new(
+                upstream.clone(),
+                registry.clone(),
+                &served,
+                &config.contracts,
+            )?)),
+            None => None,
+        },
         snapshots: Some(nest.publisher.snapshots.clone()),
         isolation: None,
         sync: None,
