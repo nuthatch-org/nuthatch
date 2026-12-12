@@ -2337,6 +2337,16 @@ fn resolve_start_blocks(provided: &[String], n: usize) -> Result<Vec<Option<u64>
         .collect()
 }
 
+/// What `init` says before it searches the RPC for a deployment block, or `None` when
+/// `--start-block` made the search unnecessary. The search is a binary search of `eth_getCode`
+/// calls, so on a slow endpoint a first run looks hung without it. No duration is claimed: it
+/// depends on the endpoint and was not measured.
+fn probe_notice(provided: Option<u64>) -> Option<&'static str> {
+    provided.is_none().then_some(
+        "  · finding the deployment block (a search over the RPC, slower on public endpoints; or pass --start-block <n>)",
+    )
+}
+
 async fn resolve_contract_start(
     rpc: &RpcClient,
     address: &str,
@@ -2349,6 +2359,9 @@ async fn resolve_contract_start(
         return Some(b);
     }
     let tip = tip?;
+    if let Some(line) = probe_notice(provided) {
+        say!("{line}");
+    }
     match detect_deploy_block(rpc, address, tip).await {
         Ok(b) => {
             say!("  ✓ deployed at block {b}");
@@ -2870,6 +2883,15 @@ mod tests {
         let before = target_dir(&a);
         resolve_dir(&mut a, Path::new("."));
         assert_eq!(target_dir(&a), before);
+    }
+
+    /// The deploy-block search is announced when it will run, and not when `--start-block` is given.
+    #[test]
+    fn the_deploy_block_search_is_announced_only_when_it_runs() {
+        let line = probe_notice(None).expect("searching must be announced");
+        assert!(line.contains("finding the deployment block"), "{line}");
+        assert!(line.contains("--start-block"), "{line}");
+        assert_eq!(probe_notice(Some(1_234)), None);
     }
 
     #[test]

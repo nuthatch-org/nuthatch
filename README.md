@@ -51,7 +51,10 @@ nuthatch sql "SELECT count(*) FROM weth__transfer"
 ```
 
 `dev --detach` runs in the background and returns once the first row is indexed, so the query works in
-the same terminal. `sql` asks the running instance on `127.0.0.1:8288`.
+the same terminal. It does not wait for the 300-block backfill to finish: the count you see first is
+partial and keeps rising while the backfill runs (longer on a slow or rate-limited endpoint), and
+`nuthatch watch` shows how far behind the tip the nest is. `sql` asks the running instance on
+`127.0.0.1:8288`.
 `nuthatch stop` stops it.
 If port 8288 is taken, `dev` exits with `127.0.0.1:8288 is already in use`: pass `--listen 127.0.0.1:18288` to `dev` and `--url http://127.0.0.1:18288` to `sql`.
 
@@ -200,7 +203,13 @@ gh attestation verify nuthatch-x86_64-unknown-linux-gnu.tar.gz --repo nuthatch-o
   --signer-workflow nuthatch-org/nuthatch/.github/workflows/release.yml --source-ref refs/tags/v<version>
 ```
 
-**From source**, which is the only route on a platform we do not publish a binary for:
+**From source**, which is the only route on a platform we do not publish a binary for. Unlike the
+installer above, this one needs a C compiler on every platform (several dependencies compile C, such as
+`ring` and `zstd-sys`), and on Linux with glibc it also needs `make`, because the allocator
+(`tikv-jemalloc-sys`, used only there) builds jemalloc with it. Without `make` that build stops with
+`failed to execute command: No such file or directory`. On Debian or Ubuntu run
+`sudo apt install build-essential`, on Fedora or RHEL `sudo dnf groupinstall "Development Tools"`. On
+macOS `xcode-select --install` supplies the compiler (not verified on macOS).
 
 ```sh
 rustup toolchain install 1.95.0
