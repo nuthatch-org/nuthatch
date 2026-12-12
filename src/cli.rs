@@ -162,6 +162,10 @@ pub enum Command {
     /// It LISTS by default; `--yes` is what deletes.
     Prune(PruneArgs),
     Count(crate::count::CountArgs), // RFC-0054 hook
+    /// Re-seal a nest's segments with the vsf-1 writer and compare BLAKE3 roots to a nest manifest
+    /// (RFC-0082). Read-only; needs a build with the `verifiable` feature.
+    #[cfg(feature = "verifiable")]
+    Repro(crate::repro::ReproArgs),
 
     /// Regenerate the builder skill's machine-generated references from clap metadata (RFC-0017).
     /// Hidden: a dev/authoring tool, not part of the user-facing two-command story.
