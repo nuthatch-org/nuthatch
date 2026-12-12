@@ -391,6 +391,8 @@ pub struct AppState {
     /// RFC-0063: the watched-address history `/api` serves. `None` on a nest without
     /// `[address_history]`, which answers every `/api` request unsupported.
     pub address_history: Option<crate::address_history::AddressHistory>,
+    /// The opt-in JSON-RPC route (`POST /rpc`, `--json-rpc`): `None` serves no such route.
+    pub json_rpc: Option<Arc<crate::json_rpc::Node>>,
     /// Where the nest publishes each window's [`Snapshot`], which a request reads in place of the
     /// live store and views (#2467). `None` reads them live.
     pub snapshots: Option<Snapshots>,
@@ -618,7 +620,8 @@ pub fn mount_router(backing: SharedNest, label: &str) -> Router {
             .route("/at", get(at))
             .route("/nest", get(nest))
             .route("/shape", get(shape))
-            .route("/api", get(etherscan_api)),
+            .route("/api", get(etherscan_api))
+            .route("/rpc", axum::routing::post(crate::json_rpc::route)),
     )))
     .route_layer(axum::middleware::from_fn(crate::cost::layer))
     // Count every served request for `/metrics` (the operator's billing signal), and keep the last
@@ -7340,6 +7343,12 @@ fn hot_held_while_running() -> &'static HotHeld {
     SEEN.get_or_init(Default::default)
 }
 
+/// A bare test state for sibling modules' tests: no tables, an empty store, the default surface.
+#[cfg(test)]
+pub(crate) fn bare_state(dir: &std::path::Path) -> AppState {
+    tests::test_state(dir, 1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -8224,7 +8233,7 @@ mod tests {
         }
     }
 
-    fn test_state(dir: &std::path::Path, permits: usize) -> AppState {
+    pub(super) fn test_state(dir: &std::path::Path, permits: usize) -> AppState {
         AppState {
             store: std::sync::Arc::new(Store::open(&dir.join("t.redb")).unwrap()),
             address: Some("0x0".into()),
@@ -8257,6 +8266,7 @@ mod tests {
             nest_info: Arc::new(json!({ "name": "t" })),
             runtime_health: None,
             address_history: None,
+            json_rpc: None,
             snapshots: None,
             isolation: None,
             sync: None,

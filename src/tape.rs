@@ -450,6 +450,7 @@ mod tests {
                 block_hash: "0xbh".into(),
                 tx_hash: "0xtx".into(),
                 log_index: 0,
+                tx_index: None,
             }])
         }
     }
@@ -587,6 +588,7 @@ mod tests {
                 block_hash: "0xbh".into(),
                 tx_hash: "0xtx".into(),
                 log_index: 0,
+                tx_index: None,
             }])
         }
     }

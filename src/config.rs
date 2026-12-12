@@ -136,6 +136,11 @@ pub struct Config {
     /// their own node, which is what non-negotiable 3 requires of every optional integration.
     #[serde(skip)]
     pub ipfs_gateways: Vec<String>,
+    /// The upstream nodes the opt-in JSON-RPC route forwards to (`--json-rpc`); `None` leaves the
+    /// route off. Supplied at run time and never written to `nuthatch.toml`: an upstream is an
+    /// access path that usually carries a key, so it must stay out of the nest's content address.
+    #[serde(skip)]
+    pub json_rpc: Option<Vec<String>>,
     /// RFC-0037: declared IPFS resolutions. Absent → this nest never touches a gateway.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ipfs: Vec<crate::ipfs::IpfsDecl>,
@@ -510,6 +515,7 @@ impl Config {
             cursor_sql_permits: None,
             strict_isolation: false,
             ipfs_gateways: Vec::new(),
+            json_rpc: None,
             ipfs: Vec::new(),
             nest: Nest {
                 name: "nest".to_string(),
@@ -839,6 +845,7 @@ mod tests {
             cursor_sql_permits: None,
             strict_isolation: false,
             ipfs_gateways: Vec::new(),
+            json_rpc: None,
             ipfs: Vec::new(),
             nest: Nest {
                 name: "my-nest".into(),

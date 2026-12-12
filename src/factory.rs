@@ -124,6 +124,7 @@ template = "pool"
             block_timestamp: 1_700_000_000 + block,
             timestamps: true,
             log_index: log,
+            tx_index: None,
             tx_hash: "0xtx".into(),
             address: "0x1f98431c8ad98523631ae4a59f267346ea31f984".into(),
         }
@@ -310,6 +311,7 @@ template = "pool"
             block_timestamp: 1,
             timestamps: true,
             log_index: 0,
+            tx_index: None,
             tx_hash: "0xtx".into(),
             address: "0xpool".into(),
         };
@@ -384,6 +386,7 @@ template = "module_proxy"
             block_timestamp: 1,
             timestamps: true,
             log_index: 0,
+            tx_index: None,
             tx_hash: "0xtt".into(),
             address: "0x1f98431c8ad98523631ae4a59f267346ea31f984".into(),
         }

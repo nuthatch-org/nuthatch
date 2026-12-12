@@ -83,6 +83,7 @@ fn nft_transfer(
         block_hash: block_hash(block, 0),
         tx_hash: tx_hash.to_string(),
         log_index,
+        tx_index: None,
     }
 }
 

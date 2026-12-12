@@ -3197,7 +3197,7 @@ mod sealed_rows {
     }
 
     fn row(block: u64, log_index: u64, value: alloy_primitives::U256) -> DecodedRow {
-        DecodedRow {
+        crate::registry::DecodedRow {
             table: "usdc__transfer".into(),
             params: vec![
                 ("from".into(), DecodedValue::Address([0x11; 20])),
@@ -3216,6 +3216,7 @@ mod sealed_rows {
             block_timestamp: 1_700_000_000 + block,
             timestamps: true,
             log_index,
+            tx_index: None,
             tx_hash: "0xtx".into(),
             address: "0xaa".into(),
         }
@@ -6819,5 +6820,161 @@ mod tests {
                 )
             ]
         );
+    }
+}
+
+/// #3278: `tx_index` is a key newly indexed rows carry. Nothing about it rewrites, re-hashes or
+/// re-reads a segment sealed before it existed.
+#[cfg(test)]
+mod tx_index_compat {
+    use super::*;
+    use std::path::Path;
+
+    fn content(dir: &Path) -> Vec<(String, String, String)> {
+        let manifest = load_manifest(dir).unwrap();
+        let mut out = Vec::new();
+        for segments in manifest.tables.values() {
+            for s in segments {
+                let bytes = std::fs::read(segment_path(dir, &s.file, &s.hash)).unwrap();
+                out.push((
+                    s.file.clone(),
+                    s.hash.clone(),
+                    nuthatch_seal::content_hash(&bytes),
+                ));
+            }
+        }
+        out
+    }
+
+    /// A nest whose segments an earlier main sealed (the committed `diff/control` fixture) still
+    /// verifies, still queries, and keeps every byte, content address and catalogue entry.
+    #[test]
+    fn a_nest_sealed_before_tx_index_verifies_and_queries_unchanged() {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/diff/control");
+        let dir = tempfile::tempdir().unwrap();
+        crate::project::copy_dir(&fixture, dir.path()).unwrap();
+        let catalogue = std::fs::read(dir.path().join("segments/manifest.json")).unwrap();
+        let before = content(dir.path());
+        assert!(!before.is_empty());
+        for (file, recorded, actual) in &before {
+            assert_eq!(recorded, actual, "{file} hashes to its content address");
+            let bytes = std::fs::read(segment_path(dir.path(), file, recorded)).unwrap();
+            let rows = nuthatch_seal::segment_rows(bytes.into()).unwrap();
+            assert!(rows.iter().all(|r| r.get("tx_index").is_none()), "{file}");
+        }
+
+        assert_eq!(verify_and_quarantine(dir.path()).unwrap(), 0);
+        let manifest = load_manifest(dir.path()).unwrap();
+        let rows: usize = manifest.tables["link__transfer"]
+            .iter()
+            .map(|s| s.rows)
+            .sum();
+        let n =
+            crate::analytics::query(dir.path(), r#"SELECT count(*) AS n FROM "link__transfer""#)
+                .unwrap();
+        assert_eq!(n[0]["n"], serde_json::json!(rows));
+        // Old data never claims an index it did not record.
+        assert!(
+            crate::analytics::query(dir.path(), r#"SELECT tx_index FROM "link__transfer""#)
+                .is_err()
+        );
+
+        assert_eq!(content(dir.path()), before);
+        assert_eq!(
+            std::fs::read(dir.path().join("segments/manifest.json")).unwrap(),
+            catalogue
+        );
+    }
+
+    fn transfer(block: u64, log_index: u64, tx_index: Option<u64>) -> String {
+        crate::registry::DecodedRow {
+            table: "t__transfer".into(),
+            params: vec![("value".into(), crate::registry::Value::Str("1".into()))],
+            block_number: block,
+            block_hash: format!("0x{block:064x}"),
+            block_timestamp: 1_700_000_000 + block,
+            timestamps: true,
+            log_index,
+            tx_index,
+            tx_hash: format!("0x{:064x}", block * 100 + log_index),
+            address: "0x0000000000000000000000000000000000000001".into(),
+        }
+        .to_json()
+        .to_string()
+    }
+
+    /// One table, a segment from before and one from after: the old rows read `tx_index` as NULL
+    /// (unknown), the new ones as the index they were given, a real 0 included, and the old segment
+    /// is untouched by the new one.
+    #[test]
+    fn old_and_new_segments_query_together() {
+        let dir = tempfile::tempdir().unwrap();
+        seal_range(dir.path(), &[transfer(10, 0, None)], 10, 10).unwrap();
+        // Final, as a segment sealed past finality before the upgrade is: the next seal starts a new
+        // segment rather than folding this one.
+        finalise_provisional(dir.path()).unwrap();
+        let old = content(dir.path());
+        seal_range(
+            dir.path(),
+            &[transfer(20, 0, Some(0)), transfer(20, 1, Some(31))],
+            20,
+            20,
+        )
+        .unwrap();
+        assert!(
+            content(dir.path()).contains(&old[0]),
+            "the old segment is kept as it was"
+        );
+
+        let rows = crate::analytics::query(
+            dir.path(),
+            r#"SELECT block_number, tx_index, tx_index IS NULL AS unknown FROM "t__transfer"
+               ORDER BY block_number, log_index"#,
+        )
+        .unwrap();
+        let got: Vec<(u64, Value, bool)> = rows
+            .iter()
+            .map(|r| {
+                (
+                    r["block_number"].as_u64().unwrap(),
+                    r["tx_index"].clone(),
+                    r["unknown"].as_bool().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (10, Value::Null, true),
+                (20, Value::from("0"), false),
+                (20, Value::from("31"), false),
+            ]
+        );
+
+        // And the typed reader brings the index back as the number it was.
+        let mut columns = crate::registry::implicit_columns(true);
+        columns.push(crate::registry::ColumnSchema {
+            name: "value".into(),
+            sol_type: "string".into(),
+            storage: "string".into(),
+            indexed: false,
+            components: Vec::new(),
+        });
+        let schema = crate::registry::TableSchema {
+            table: "t__transfer".into(),
+            alias: "t".into(),
+            kind: Default::default(),
+            event: String::new(),
+            topic0: String::new(),
+            function: String::new(),
+            selector: String::new(),
+            columns,
+        };
+        let typed: Vec<Option<u64>> = read_table_rows(dir.path(), &schema)
+            .unwrap()
+            .iter()
+            .map(|r| r.tx_index)
+            .collect();
+        assert_eq!(typed, [None, Some(0), Some(31)]);
     }
 }

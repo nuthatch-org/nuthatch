@@ -91,11 +91,32 @@ pub async fn dev(args: DevArgs) -> Result<()> {
     // empty store behind for `nuthatch sql` to read as a nest (#3145).
     ensure_listen_free(&args.listen)?;
     apply_dev_args(&mut config, &args);
+    // Before a single RPC round trip: an operator's upstream is only ever reached from this machine.
+    // Authentication stays the gateway's job, so a route that relays the operator's own (keyed) node
+    // is not offered on an interface other machines can reach.
+    if args.json_rpc && !crate::serve::is_localhost(&args.listen) {
+        anyhow::bail!(
+            "--json-rpc relays your upstream RPC and has no authentication; it serves loopback \
+             only, but --listen is {}. Bind 127.0.0.1 and put your gateway in front of it",
+            args.listen
+        );
+    }
     // Today: RPC polling. The indexer only sees `dyn Source`, so an ExEx tip source slots in here
     // with no change to anything downstream. An explicit `--rpc` replaces the runtime pool without
     // touching the nest's config on disk.
     let rpc_urls = crate::rpc::select_rpcs(&args.rpc, config.nest.rpc_urls.clone());
     let pool: Vec<String> = rpc_urls.iter().chain(&args.rpc_fallback).cloned().collect();
+    if args.json_rpc {
+        let upstream = if args.json_rpc_upstream.is_empty() {
+            pool.clone()
+        } else {
+            args.json_rpc_upstream.clone()
+        };
+        if upstream.is_empty() {
+            anyhow::bail!("--json-rpc has no upstream to forward to: pass --json-rpc-upstream");
+        }
+        config.json_rpc = Some(upstream);
+    }
     if let Some(note) = chains::keyless_caveat(
         &config.nest.chain,
         &pool,
@@ -3963,6 +3984,15 @@ async fn build_nest(
         // Set by `spawn_runtime` for a co-tenanted nest; a solo `dev` nest has no mounts health surface.
         runtime_health: None,
         address_history: None,
+        json_rpc: match &config.json_rpc {
+            Some(upstream) => Some(Arc::new(crate::json_rpc::Node::new(
+                upstream.clone(),
+                registry.clone(),
+                &served,
+                &config.contracts,
+            )?)),
+            None => None,
+        },
         snapshots: Some(nest.publisher.snapshots.clone()),
         isolation: None,
         sync: None,
@@ -11513,6 +11543,7 @@ mod tests {
                         block_hash: "0x".into(),
                         tx_hash: "0x".into(),
                         log_index: 0,
+                        tx_index: None,
                     })
                     .collect())
             }
@@ -11614,6 +11645,7 @@ mod tests {
                         block_hash: "0x".into(),
                         tx_hash: "0x".into(),
                         log_index: 0,
+                        tx_index: None,
                     })
                     .collect())
             }
@@ -11808,6 +11840,7 @@ mod tests {
                         block_hash: "0x".into(),
                         tx_hash: "0x".into(),
                         log_index: 0,
+                        tx_index: None,
                     })
                     .collect())
             }
@@ -11985,6 +12018,7 @@ template="pool"
                     block_hash: "0xbh".into(),
                     tx_hash: "0xt1".into(),
                     log_index: 0,
+                    tx_index: None,
                 },
                 Log {
                     address: pool_addr.into(),
@@ -11994,6 +12028,7 @@ template="pool"
                     block_hash: "0xbh".into(),
                     tx_hash: "0xt2".into(),
                     log_index: 0,
+                    tx_index: None,
                 },
             ],
         };
@@ -12135,6 +12170,7 @@ template="pool"
                 block_hash: "0xbh".into(),
                 tx_hash: "0xt1".into(),
                 log_index: 0,
+                tx_index: None,
             }],
         };
         let mut discarded = ChildRegistry::new();
@@ -12234,6 +12270,7 @@ template="pool"
                 block_hash: "0xbh".into(),
                 tx_hash: "0xt2".into(),
                 log_index: 0,
+                tx_index: None,
             },
         };
         nest.prepare(&source, Some(200), true, 1, 100)
@@ -12391,6 +12428,7 @@ template="pool"
                     block_hash: "0xbh".into(),
                     tx_hash: "0xt1".into(),
                     log_index: 0,
+                    tx_index: None,
                 },
                 Log {
                     address: pool_addr.into(),
@@ -12400,6 +12438,7 @@ template="pool"
                     block_hash: "0xbh".into(),
                     tx_hash: "0xt2".into(),
                     log_index: 0,
+                    tx_index: None,
                 },
             ],
         };
@@ -12516,6 +12555,7 @@ template="pool"
             block_hash: "0xbh".into(),
             tx_hash: "0xt".into(),
             log_index: li,
+            tx_index: None,
         };
         let swap = |block, li, pool: &str, amt: u64| Log {
             address: pool.into(),
@@ -12525,6 +12565,7 @@ template="pool"
             block_hash: "0xbh".into(),
             tx_hash: "0xt".into(),
             log_index: li,
+            tx_index: None,
         };
         // Two pools, interleaved swaps across several blocks - a non-trivial discovered set.
         let logs = vec![
@@ -12669,6 +12710,7 @@ template="tok"
             block_hash: "0xbh".into(),
             tx_hash: "0xt".into(),
             log_index: 0,
+            tx_index: None,
         }];
         for b in 11..=13u64 {
             let mut t = transfer_log(b, 0);
@@ -12797,6 +12839,7 @@ template = "pool"
                 block_hash: "0xbh".into(),
                 tx_hash: "0xt1".into(),
                 log_index: 0,
+                tx_index: None,
             },
             Log {
                 address: pool_addr.into(),
@@ -12806,6 +12849,7 @@ template = "pool"
                 block_hash: "0xbh".into(),
                 tx_hash: "0xt2".into(),
                 log_index: 1,
+                tx_index: None,
             },
         ];
 
@@ -15100,6 +15144,7 @@ template = "pool"
                 block_hash: "0xbh".into(),
                 tx_hash: "0xt1".into(),
                 log_index: 0,
+                tx_index: None,
             },
             crate::rpc::Log {
                 address: child.into(),
@@ -15109,6 +15154,7 @@ template = "pool"
                 block_hash: "0xbh".into(),
                 tx_hash: "0xt2".into(),
                 log_index: 1,
+                tx_index: None,
             },
         ]
     }
@@ -15514,6 +15560,7 @@ template = "pool"
             block_hash: "0xbh".into(),
             tx_hash: format!("0xt{log_index}"),
             log_index,
+            tx_index: None,
         };
         let fac = "0x0000000000000000000000000000000000000022";
         let child = "0x0000000000000000000000000000000000000033";
@@ -16026,6 +16073,7 @@ template = "pool"
             block_hash: format!("0x{b:064x}"),
             tx_hash: format!("0x{b:032x}{li:032x}"),
             log_index: li,
+            tx_index: None,
         }
     }
 
@@ -17986,6 +18034,7 @@ template = "pool"
             block_hash: format!("0xbh{block}"),
             tx_hash: "0xt".into(),
             log_index: li,
+            tx_index: None,
         };
         let ping = |child: &str, block, li| crate::rpc::Log {
             address: child.into(),
@@ -17995,6 +18044,7 @@ template = "pool"
             block_hash: format!("0xbh{block}"),
             tx_hash: "0xt".into(),
             log_index: li,
+            tx_index: None,
         };
         vec![
             ping(c, 3, 0),
@@ -18276,6 +18326,7 @@ template = "pool"
             block_hash: "0xbh5".into(),
             tx_hash: "0xt".into(),
             log_index: 1,
+            tx_index: None,
         });
         // A ChildCreated missing its indexed `child` topic.
         logs.push(crate::rpc::Log {
@@ -18286,6 +18337,7 @@ template = "pool"
             block_hash: "0xbh5".into(),
             tx_hash: "0xt".into(),
             log_index: 6,
+            tx_index: None,
         });
         let source = FilteringSource { logs };
 
@@ -18367,6 +18419,7 @@ template = "pool"
             block_hash: String::new(),
             tx_hash: String::new(),
             log_index: 0,
+            tx_index: None,
         };
         let err = anyhow::anyhow!("decode Ping(): topic count");
         let undecoded: Vec<Undecoded> = [3, 4, 5, 6]
@@ -18537,6 +18590,7 @@ template = "pool"
                     block_hash: "0xbh".into(),
                     tx_hash: "0xt1".into(),
                     log_index: 0,
+                    tx_index: None,
                 },
                 crate::rpc::Log {
                     address: child.into(),
@@ -18546,6 +18600,7 @@ template = "pool"
                     block_hash: "0xbh".into(),
                     tx_hash: "0xt2".into(),
                     log_index: 1,
+                    tx_index: None,
                 },
                 crate::rpc::Log {
                     address: token.into(),
@@ -18559,6 +18614,7 @@ template = "pool"
                     block_hash: "0xbh".into(),
                     tx_hash: "0xt3".into(),
                     log_index: 2,
+                    tx_index: None,
                 },
             ],
             calls: std::sync::Mutex::new(Vec::new()),
@@ -18697,6 +18753,7 @@ template = "pool"
                         block_hash: "0xbh".into(),
                         tx_hash: "0xt1".into(),
                         log_index: 0,
+                        tx_index: None,
                     },
                     crate::rpc::Log {
                         address: child.into(),
@@ -18706,6 +18763,7 @@ template = "pool"
                         block_hash: "0xbh".into(),
                         tx_hash: "0xt2".into(),
                         log_index: 1,
+                        tx_index: None,
                     },
                     crate::rpc::Log {
                         address: token.into(),
@@ -18719,6 +18777,7 @@ template = "pool"
                         block_hash: "0xbh".into(),
                         tx_hash: "0xt3".into(),
                         log_index: 2,
+                        tx_index: None,
                     },
                 ],
                 calls: std::sync::Mutex::new(Vec::new()),
@@ -18927,6 +18986,7 @@ template = "pool"
                 block_hash: "0xbh".into(),
                 tx_hash: format!("0xt{li}"),
                 log_index: li,
+                tx_index: None,
             };
             let source: Arc<dyn Source> = Arc::new(UnionOverCap(vec![
                 transfer(&a, a_addr, 0),
@@ -22652,6 +22712,7 @@ template="pool"
             block_hash: "0xbh".into(),
             tx_hash: "0xtx".into(),
             log_index: li,
+            tx_index: None,
         }
     }
 
@@ -24912,6 +24973,7 @@ template="pool"
             block_hash: "0xbh".into(),
             tx_hash: "0xtx".into(),
             log_index: li,
+            tx_index: None,
         };
         let logs: Vec<Log> = std::iter::once(Log {
             address: factory_addr.into(),
@@ -24921,6 +24983,7 @@ template="pool"
             block_hash: "0xbh".into(),
             tx_hash: "0xt1".into(),
             log_index: 0,
+            tx_index: None,
         })
         .chain((200_001u64..=202_000).flat_map(|b| (0..3).map(move |li| swap(b, li))))
         .collect();
@@ -25058,6 +25121,7 @@ template="pool"
                 block_number: b,
                 block_hash: format!("0x{b:064x}"),
                 log_index: 0,
+                tx_index: None,
                 tx_hash: format!("0xaa{b:062x}"),
             })
             .collect()
@@ -25166,6 +25230,7 @@ template="pool"
                 block_hash: "0xbh".into(),
                 tx_hash: "0xt1".into(),
                 log_index: 0,
+                tx_index: None,
             },
             Log {
                 address: pool_addr.into(),
@@ -25175,6 +25240,7 @@ template="pool"
                 block_hash: "0xbh".into(),
                 tx_hash: "0xt2".into(),
                 log_index: 0,
+                tx_index: None,
             },
             Log {
                 address: foreign_addr.into(),
@@ -25184,6 +25250,7 @@ template="pool"
                 block_hash: "0xbh".into(),
                 tx_hash: "0xt3".into(),
                 log_index: 0,
+                tx_index: None,
             },
         ]);
 
@@ -25751,6 +25818,7 @@ template="pool"
                 block_hash: format!("0x{:064x}", 5),
                 tx_hash: "0x1".into(),
                 log_index: 0,
+                tx_index: None,
             }],
         });
         let (mut nest, state, worker, _w) = build_nest(
@@ -26266,6 +26334,7 @@ template="pool"
                 block_hash: "0xbh".into(),
                 tx_hash: format!("0xt{i}"),
                 log_index: i,
+                tx_index: None,
             })
             .collect();
         nest.process_window(source.as_ref(), &logs, 9, 9, 100)
@@ -26738,6 +26807,7 @@ template="pool"
             block_timestamp: 1000 + block,
             timestamps: true,
             log_index: i as u64,
+            tx_index: None,
             tx_hash: format!("0x{i:064x}"),
             address: "0x1111111111111111111111111111111111111111".into(),
         })
@@ -26824,6 +26894,7 @@ template="pool"
                 block_timestamp: 0,
                 timestamps: false,
                 log_index: 0,
+                tx_index: None,
                 tx_hash: String::new(),
                 address: decl.contract.clone(),
             })
@@ -26880,6 +26951,7 @@ template="pool"
                     block_timestamp: 0,
                     timestamps: false,
                     log_index: i,
+                    tx_index: None,
                     tx_hash: String::new(),
                     address: "0x1111111111111111111111111111111111111111".into(),
                 }
@@ -26974,6 +27046,7 @@ template="pool"
                 block_timestamp: 1005 + version,
                 timestamps: true,
                 log_index: 0,
+                tx_index: None,
                 tx_hash: String::new(),
                 address: decl.contract.clone(),
             };
@@ -27025,6 +27098,7 @@ template="pool"
             block_timestamp: 1_700_000_005,
             timestamps: true,
             log_index: 0,
+            tx_index: None,
             tx_hash: String::new(),
             address: "0x1111111111111111111111111111111111111111".into(),
         };
@@ -27134,6 +27208,7 @@ template="pool"
             block_timestamp: 1_700_000_005,
             timestamps: true,
             log_index: 0,
+            tx_index: None,
             tx_hash: String::new(),
             address: "0x1111111111111111111111111111111111111111".into(),
         };
@@ -27271,6 +27346,7 @@ template="pool"
             block_hash: format!("0x{:064x}", 5),
             tx_hash: "0xt".into(),
             log_index: 0,
+            tx_index: None,
         };
         let outcome = nest
             .process_window(source.as_ref(), &[log], 5, 5, 100)
@@ -27351,6 +27427,7 @@ template="pool"
                 block_hash: "0xbh".into(),
                 tx_hash: format!("0xt{i}"),
                 log_index: u64::from(i),
+                tx_index: None,
             })
             .collect();
 
@@ -27524,6 +27601,7 @@ template="pool"
             block_hash: format!("0x{:064x}", 2),
             tx_hash: "0xdeadbeef".into(),
             log_index: 0,
+            tx_index: None,
         }];
 
         nest.process_window(&src, &logs, 1, 3, 100)

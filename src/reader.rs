@@ -2119,6 +2119,7 @@ impl Follower {
             sync: r.sync.clone().map(Arc::new),
             runtime_health: Some((route.to_string(), health)),
             address_history: None,
+            json_rpc: None,
             snapshots: None,
             admin_enabled: false,
             admin_token: None,

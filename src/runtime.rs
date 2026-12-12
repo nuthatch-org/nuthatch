@@ -8809,6 +8809,7 @@ mod tests {
             block_timestamp: 1_700_000_010,
             timestamps: true,
             log_index: 0,
+            tx_index: None,
             tx_hash: "0xtx".into(),
             address: "0xaa".into(),
         }
@@ -11048,6 +11049,7 @@ mod tests {
             nid: None,
             runtime_health: None,
             address_history: None,
+            json_rpc: None,
             snapshots: None,
             isolation: None,
             sync: None,
