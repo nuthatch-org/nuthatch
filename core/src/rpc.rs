@@ -963,6 +963,67 @@ pub struct RpcClient<T: Transport> {
     unverified: Vec<AtomicBool>,
     /// The chain `verify_chain_ids` was asked to hold the pool to.
     chain: AtomicU64,
+    /// Re-asks an empty `eth_getLogs` answer gets when a header's `logsBloom` says it may be wrong
+    /// (`--bloom-check`); `0` = the check is off, which is the default.
+    bloom_retries: AtomicUsize,
+    /// What the bloom check did, for [`Self::bloom_stats`].
+    bloom: BloomCounters,
+}
+
+/// What `--bloom-check` has done, counted per client.
+#[derive(Default)]
+struct BloomCounters {
+    /// Empty windows whose headers were fetched to read their blooms.
+    windows: AtomicU64,
+    /// Windows whose headers all tested negative: nothing to re-ask.
+    negative: AtomicU64,
+    /// `eth_getLogs` re-asked because a bloom said a log may be there.
+    retries: AtomicU64,
+    /// Windows a re-ask turned from empty into logs: answers the check mended.
+    recovered: AtomicU64,
+    /// Windows still empty after every re-ask, accepted as bloom false positives.
+    accepted: AtomicU64,
+    /// Windows whose headers could not be read; accepted empty, unchecked.
+    unchecked: AtomicU64,
+}
+
+/// What `--bloom-check` has done so far. Every `retries` is one extra `eth_getLogs`; every `windows`
+/// is one extra batch of header calls.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct BloomStats {
+    pub windows: u64,
+    pub negative: u64,
+    pub retries: u64,
+    pub recovered: u64,
+    pub accepted: u64,
+    pub unchecked: u64,
+}
+
+/// The pause before the `n`th (from 1) re-ask of an empty answer: 200 ms, doubling.
+fn bloom_backoff(n: usize) -> Duration {
+    Duration::from_millis(200u64 << (n - 1).min(4))
+}
+
+/// Whether a header's `logsBloom` allows a log matching the filter in its block: some address, and
+/// some value at each narrowed topic position, all present in the bloom. `None` when the header
+/// carries no readable bloom, which says nothing either way.
+fn bloom_may_match(
+    header: &Value,
+    addresses: &[String],
+    topic0s: &[String],
+    topics: &[Vec<String>; 3],
+) -> Option<bool> {
+    use alloy_primitives::{hex, Bloom, BloomInput};
+    let bloom: Bloom = header.get("logsBloom")?.as_str()?.parse().ok()?;
+    let any_in = |values: &[String]| {
+        values.is_empty()
+            || values.iter().any(|v| match hex::decode(v) {
+                Ok(raw) => bloom.contains_input(BloomInput::Raw(&raw)),
+                // A value we cannot read cannot be ruled out.
+                Err(_) => true,
+            })
+    };
+    Some(any_in(addresses) && any_in(topic0s) && topics.iter().all(|t| any_in(t)))
 }
 
 impl<T: Transport> RpcClient<T> {
@@ -1005,7 +1066,31 @@ impl<T: Transport> RpcClient<T> {
             log_topic_cap: AtomicUsize::new(usize::MAX),
             unverified: (0..n).map(|_| AtomicBool::new(false)).collect(),
             chain: AtomicU64::new(0),
+            bloom_retries: AtomicUsize::new(0),
+            bloom: BloomCounters::default(),
         })
+    }
+
+    /// Turn the logsBloom cross-check on (`retries` > 0) or off (0). When an `eth_getLogs` window
+    /// answers empty, the headers of its blocks are read and, if any `logsBloom` allows a matching
+    /// log, the window is asked again, up to `retries` times, on a different endpoint where the pool
+    /// has one. An answer still empty after that is accepted: a bloom has false positives.
+    pub fn set_bloom_check(&self, retries: usize) {
+        self.bloom_retries.store(retries, Ordering::Relaxed);
+    }
+
+    /// What the bloom check has done so far.
+    pub fn bloom_stats(&self) -> BloomStats {
+        let c = &self.bloom;
+        let get = |a: &AtomicU64| a.load(Ordering::Relaxed);
+        BloomStats {
+            windows: get(&c.windows),
+            negative: get(&c.negative),
+            retries: get(&c.retries),
+            recovered: get(&c.recovered),
+            accepted: get(&c.accepted),
+            unchecked: get(&c.unchecked),
+        }
     }
 
     /// Ask up to `n` address groups of one getLogs at a time (see `log_group_fanout`).
@@ -1285,12 +1370,30 @@ impl<T: Transport> RpcClient<T> {
         need: Option<u64>,
         body_cap: Option<usize>,
     ) -> Result<(Value, usize)> {
+        self.call_avoiding(method, params, need, body_cap, &[])
+            .await
+    }
+
+    /// [`Self::call_holding_capped`], asking the endpoints in `avoid` only after every other one
+    /// has failed: a re-ask wants a second opinion, not the answer it already has.
+    async fn call_avoiding(
+        &self,
+        method: &str,
+        params: Value,
+        need: Option<u64>,
+        body_cap: Option<usize>,
+        avoid: &[usize],
+    ) -> Result<(Value, usize)> {
         let mut failures = PoolFailures::default();
         let mut attempts = 0usize;
         let mut rate_limited = 0usize;
         let mut order = self.endpoint_order_holding(need);
         if order.is_empty() {
             order = self.wait_out_rate_limits().await;
+        }
+        if !avoid.is_empty() {
+            // Stable: the health order holds within each side.
+            order.sort_by_key(|j| avoid.contains(j));
         }
         for &j in &order {
             let url = &self.urls[j];
@@ -2720,6 +2823,110 @@ impl<T: Transport> RpcClient<T> {
         from: u64,
         to: u64,
     ) -> Result<Vec<Log>> {
+        let (logs, answered_by) = self
+            .get_logs_attempt(addresses, topic0s, topics, from, to, &[])
+            .await?;
+        let retries = self.bloom_retries.load(Ordering::Relaxed);
+        if retries == 0 || !logs.is_empty() || (addresses.is_empty() && topic0s.is_empty()) {
+            return Ok(logs);
+        }
+        self.recheck_empty(addresses, topic0s, topics, from, to, answered_by, retries)
+            .await
+    }
+
+    /// An empty answer for `from..=to`, checked against the headers' `logsBloom` (`--bloom-check`).
+    ///
+    /// Only an answer with no log at all is checked, so the headers are fetched only for windows
+    /// that came back empty; a window with some logs is taken as given (a block missing from it is
+    /// the common case, not evidence). A bloom has no false negatives, so a window where no header
+    /// allows a match is empty for certain. One where some header does is asked again, over the span
+    /// of the blocks that allow it, on an endpoint other than those that already answered empty. The
+    /// bloom also has false positives (about a quarter of the blocks for a sparse address, measured
+    /// 2026-09-04), so an answer still empty after `retries` asks is accepted and counted.
+    #[allow(clippy::too_many_arguments)]
+    async fn recheck_empty(
+        &self,
+        addresses: &[String],
+        topic0s: &[String],
+        topics: &[Vec<String>; 3],
+        from: u64,
+        to: u64,
+        answered_by: usize,
+        retries: usize,
+    ) -> Result<Vec<Log>> {
+        self.bloom.windows.fetch_add(1, Ordering::Relaxed);
+        let blocks: Vec<u64> = (from..=to).collect();
+        let headers = match self.block_headers(&blocks).await {
+            Ok(h) => h,
+            Err(e) => {
+                // The window was answered; failing it over headers would turn a working indexer
+                // into a stopped one for a check that is optional.
+                self.bloom.unchecked.fetch_add(1, Ordering::Relaxed);
+                tracing::warn!(
+                    "bloom check: headers for {from}..={to} unreadable ({e:#}); empty answer accepted"
+                );
+                return Ok(Vec::new());
+            }
+        };
+        let positive: Vec<u64> = blocks
+            .iter()
+            .copied()
+            .filter(|b| {
+                headers
+                    .get(b)
+                    .and_then(|h| bloom_may_match(h, addresses, topic0s, topics))
+                    .unwrap_or(false)
+            })
+            .collect();
+        let (Some(&first), Some(&last)) = (positive.first(), positive.last()) else {
+            self.bloom.negative.fetch_add(1, Ordering::Relaxed);
+            return Ok(Vec::new());
+        };
+        let mut asked = vec![answered_by];
+        for n in 1..=retries {
+            retry_pause(bloom_backoff(n)).await;
+            self.bloom.retries.fetch_add(1, Ordering::Relaxed);
+            let (logs, by) = self
+                .get_logs_attempt(addresses, topic0s, topics, first, last, &asked)
+                .await?;
+            if !logs.is_empty() {
+                self.bloom.recovered.fetch_add(1, Ordering::Relaxed);
+                tracing::warn!(
+                    "bloom check: eth_getLogs for {from}..={to} answered empty, but a header's                      logsBloom allowed a match; asking again on {} returned {} log(s)",
+                    redact_url(&self.urls[by]),
+                    logs.len()
+                );
+                return Ok(logs);
+            }
+            if !asked.contains(&by) {
+                asked.push(by);
+            }
+            // Once every endpoint has answered, asking again reaches the first one first.
+            if asked.len() >= self.urls.len() {
+                asked.clear();
+            }
+        }
+        let n = self.bloom.accepted.fetch_add(1, Ordering::Relaxed) + 1;
+        if n == 1 || n.is_multiple_of(crate::window::REPEAT_WARN_EVERY) {
+            tracing::info!(
+                "bloom check: eth_getLogs for {from}..={to} stayed empty over {retries} re-ask(s)                  though {} of its headers' logsBloom allowed a match; accepted as bloom false                  positive(s) ({n} window(s) so far)",
+                positive.len()
+            );
+        }
+        Ok(Vec::new())
+    }
+
+    /// One `eth_getLogs` for `from..=to`, asking the endpoints in `avoid` last; also which endpoint
+    /// answered.
+    async fn get_logs_attempt(
+        &self,
+        addresses: &[String],
+        topic0s: &[String],
+        topics: &[Vec<String>; 3],
+        from: u64,
+        to: u64,
+        avoid: &[usize],
+    ) -> Result<(Vec<Log>, usize)> {
         let mut filter = serde_json::Map::new();
         // An empty address list means "no address filter" (topic0-only) - the factory tip regime
         // (RFC-0009 §3) fetches this way so a child created and active in the same block is already in
@@ -2733,12 +2940,13 @@ impl<T: Transport> RpcClient<T> {
         filter.insert("fromBlock".into(), json!(format!("0x{from:x}")));
         filter.insert("toBlock".into(), json!(format!("0x{to:x}")));
         let (result, answered_by) = self
-            .call_holding_capped(
+            .call_avoiding(
                 "eth_getLogs",
                 json!([Value::Object(filter)]),
                 Some(to),
                 // One block cannot be narrowed; refusing it would only make its answer an error.
                 (from < to).then_some(self.logs_body_cap),
+                avoid,
             )
             .await
             .map_err(|e| {
@@ -2807,7 +3015,7 @@ impl<T: Transport> RpcClient<T> {
                 );
             }
         }
-        Ok(kept)
+        Ok((kept, answered_by))
     }
 
     /// Nodes that carry `blockTimestamp` on each log (execution-apis, 2025) answer the header

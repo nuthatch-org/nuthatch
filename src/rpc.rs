@@ -4134,3 +4134,263 @@ mod batch_width_tests {
         assert!(seen.rejected.iter().all(|&s| s > 100));
     }
 }
+
+/// `--bloom-check`: an empty `eth_getLogs` is read against the headers' `logsBloom`.
+#[cfg(test)]
+mod bloom_check_tests {
+    use super::{RpcClient, RETRY_PAUSES};
+    use alloy_primitives::{hex, Bloom, BloomInput};
+    use axum::{routing::post, Json, Router};
+    use serde_json::{json, Value};
+    use std::collections::HashSet;
+    use std::sync::{Arc, Mutex};
+
+    const ADDR: &str = "0x0000000000000000000000000000000000000001";
+    const TOPIC: &str = "0x00000000000000000000000000000000000000000000000000000000000000aa";
+
+    /// One endpoint's scripted `eth_getLogs` answers (each a list of blocks to hold one log; empty
+    /// once the script is spent) and the number of getLogs and header calls it took.
+    #[derive(Default)]
+    struct Endpoint {
+        script: Vec<Vec<u64>>,
+        get_logs: usize,
+        get_logs_ranges: Vec<(String, String)>,
+        header_calls: usize,
+    }
+
+    /// A server whose headers carry a `logsBloom` holding ADDR and TOPIC for `hits`, and nothing for
+    /// every other block.
+    async fn endpoint(hits: HashSet<u64>, script: Vec<Vec<u64>>) -> (String, Arc<Mutex<Endpoint>>) {
+        let state = Arc::new(Mutex::new(Endpoint {
+            script,
+            ..Default::default()
+        }));
+        let shared = state.clone();
+        let app = Router::new().route(
+            "/",
+            post(move |Json(req): Json<Value>| {
+                let state = shared.clone();
+                let hits = hits.clone();
+                async move {
+                    let header = |b: u64| {
+                        let mut bloom = Bloom::default();
+                        if hits.contains(&b) {
+                            bloom.accrue(BloomInput::Raw(&hex::decode(ADDR).unwrap()));
+                            bloom.accrue(BloomInput::Raw(&hex::decode(TOPIC).unwrap()));
+                        }
+                        json!({"number": format!("0x{b:x}"), "hash": format!("0x{b:064x}"),
+                            "timestamp": format!("0x{:x}", b * 10),
+                            "logsBloom": hex::encode_prefixed(bloom.as_slice())})
+                    };
+                    let block_of = |item: &Value| {
+                        u64::from_str_radix(
+                            item["params"][0].as_str().unwrap().trim_start_matches("0x"),
+                            16,
+                        )
+                        .unwrap()
+                    };
+                    match &req {
+                        Value::Array(items) => {
+                            state.lock().unwrap().header_calls += 1;
+                            Json(Value::Array(
+                                items
+                                    .iter()
+                                    .map(|i| json!({"jsonrpc":"2.0","id":i["id"],"result":header(block_of(i))}))
+                                    .collect(),
+                            ))
+                        }
+                        item if item["method"] == "eth_getLogs" => {
+                            let mut s = state.lock().unwrap();
+                            s.get_logs += 1;
+                            let f = &item["params"][0];
+                            s.get_logs_ranges.push((
+                                f["fromBlock"].as_str().unwrap().into(),
+                                f["toBlock"].as_str().unwrap().into(),
+                            ));
+                            let blocks = if s.script.is_empty() {
+                                vec![]
+                            } else {
+                                s.script.remove(0)
+                            };
+                            let logs: Vec<Value> = blocks
+                                .iter()
+                                .map(|b| {
+                                    json!({"address": ADDR, "topics": [TOPIC], "data": "0x",
+                                        "blockNumber": format!("0x{b:x}"),
+                                        "transactionHash": format!("0x{b:064x}"),
+                                        "logIndex": "0x0"})
+                                })
+                                .collect();
+                            Json(json!({"jsonrpc":"2.0","id":item["id"],"result":logs}))
+                        }
+                        item => Json(json!({"jsonrpc":"2.0","id":item["id"],"result":"0x1"})),
+                    }
+                }
+            }),
+        );
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(l, app).await;
+        });
+        (format!("http://{addr}/"), state)
+    }
+
+    async fn ask(c: &RpcClient, from: u64, to: u64) -> (Vec<u64>, Vec<std::time::Duration>) {
+        RETRY_PAUSES
+            .scope(std::cell::RefCell::new(Vec::new()), async {
+                let logs = c
+                    .get_logs(&[ADDR.into()], &[TOPIC.into()], from, to)
+                    .await
+                    .unwrap();
+                (
+                    logs.iter().map(|l| l.block_number).collect(),
+                    RETRY_PAUSES.with(|p| p.borrow().clone()),
+                )
+            })
+            .await
+    }
+
+    /// The case the check exists for: block 105's bloom holds the address, the first provider
+    /// answers `[]`, a second one has the log.
+    #[tokio::test]
+    async fn an_empty_answer_a_bloom_contradicts_is_asked_again_elsewhere() {
+        let hits: HashSet<u64> = [105].into();
+        let (liar, liar_state) = endpoint(hits.clone(), vec![]).await;
+        let (honest, honest_state) = endpoint(hits, vec![vec![105]]).await;
+        // The liar is first in the round-robin, so it takes the first ask.
+        let c = RpcClient::new(vec![liar, honest]).unwrap();
+        c.set_bloom_check(2);
+        let (blocks, pauses) = ask(&c, 100, 110).await;
+        assert_eq!(blocks, vec![105], "the log the first answer lacked is kept");
+        assert_eq!(liar_state.lock().unwrap().get_logs, 1);
+        let honest = honest_state.lock().unwrap();
+        assert_eq!(honest.get_logs, 1, "the re-ask went to the other provider");
+        assert_eq!(
+            honest.get_logs_ranges,
+            vec![("0x69".to_string(), "0x69".to_string())],
+            "and only over the blocks whose bloom allowed a match"
+        );
+        assert_eq!(
+            pauses.len(),
+            1,
+            "one backoff before the one re-ask: {pauses:?}"
+        );
+        let s = c.bloom_stats();
+        assert_eq!(
+            (s.windows, s.retries, s.recovered, s.accepted),
+            (1, 1, 1, 0)
+        );
+    }
+
+    /// A window in which no header allows a match is empty for certain: no re-ask, no pause.
+    #[tokio::test]
+    async fn an_empty_answer_every_bloom_agrees_with_is_not_asked_again() {
+        let (url, state) = endpoint(HashSet::new(), vec![]).await;
+        let c = RpcClient::new(vec![url]).unwrap();
+        c.set_bloom_check(3);
+        let (blocks, pauses) = ask(&c, 100, 110).await;
+        assert!(blocks.is_empty());
+        assert!(pauses.is_empty(), "{pauses:?}");
+        assert_eq!(state.lock().unwrap().get_logs, 1);
+        let s = c.bloom_stats();
+        assert_eq!((s.windows, s.negative, s.retries, s.accepted), (1, 1, 0, 0));
+    }
+
+    /// A false positive: the bloom allows a match that is not there. After the bounded re-asks the
+    /// empty answer stands, and is counted.
+    #[tokio::test]
+    async fn a_persistent_false_positive_is_accepted_after_the_retries_and_counted() {
+        let (url, state) = endpoint([103].into(), vec![]).await;
+        let c = RpcClient::new(vec![url]).unwrap();
+        c.set_bloom_check(3);
+        let (blocks, pauses) = ask(&c, 100, 110).await;
+        assert!(blocks.is_empty());
+        assert_eq!(
+            state.lock().unwrap().get_logs,
+            1 + 3,
+            "the ask and three re-asks"
+        );
+        assert_eq!(pauses.len(), 3);
+        assert!(
+            pauses.windows(2).all(|w| w[1] > w[0]),
+            "backing off: {pauses:?}"
+        );
+        let s = c.bloom_stats();
+        assert_eq!((s.retries, s.recovered, s.accepted), (3, 0, 1));
+    }
+
+    /// Off (the default) costs nothing: no header call and no second getLogs.
+    #[tokio::test]
+    async fn without_the_flag_an_empty_answer_is_taken_as_it_comes() {
+        let (url, state) = endpoint([105].into(), vec![vec![]]).await;
+        let c = RpcClient::new(vec![url]).unwrap();
+        let (blocks, _) = ask(&c, 100, 110).await;
+        assert!(blocks.is_empty());
+        let s = state.lock().unwrap();
+        assert_eq!((s.get_logs, s.header_calls), (1, 0));
+        assert_eq!(c.bloom_stats(), Default::default());
+    }
+
+    /// An answer that holds a log is not second-guessed, so a window that is not empty costs nothing.
+    #[tokio::test]
+    async fn an_answer_with_logs_costs_no_header_calls() {
+        let (url, state) = endpoint([105, 107].into(), vec![vec![105]]).await;
+        let c = RpcClient::new(vec![url]).unwrap();
+        c.set_bloom_check(2);
+        let (blocks, _) = ask(&c, 100, 110).await;
+        assert_eq!(blocks, vec![105]);
+        let s = state.lock().unwrap();
+        assert_eq!((s.get_logs, s.header_calls), (1, 0));
+    }
+
+    /// The measurement behind the PR numbers, against a real chain. Reads the endpoint from
+    /// `NUTHATCH_LIVE_RPC` (never printed) and the rest from `LIVE_*`; run by hand:
+    /// `NUTHATCH_LIVE_RPC=... LIVE_ADDRS=0x..,0x.. LIVE_TOPIC=0x.. LIVE_BLOCKS=1000 LIVE_WINDOW=50
+    /// cargo test -p nuthatch --lib live_bloom_overhead -- --ignored --nocapture`
+    #[tokio::test]
+    #[ignore = "needs a live RPC endpoint"]
+    async fn live_bloom_overhead() {
+        let url = std::env::var("NUTHATCH_LIVE_RPC").expect("NUTHATCH_LIVE_RPC");
+        let var = |k: &str, d: &str| std::env::var(k).unwrap_or(d.to_string());
+        let addrs: Vec<String> = var("LIVE_ADDRS", "")
+            .split(',')
+            .filter(|s| !s.is_empty())
+            .map(Into::into)
+            .collect();
+        let topics: Vec<String> = var("LIVE_TOPIC", "")
+            .split(',')
+            .filter(|s| !s.is_empty())
+            .map(Into::into)
+            .collect();
+        let blocks: u64 = var("LIVE_BLOCKS", "1000").parse().unwrap();
+        let window: u64 = var("LIVE_WINDOW", "50").parse().unwrap();
+        let retries: usize = var("LIVE_RETRIES", "2").parse().unwrap();
+        let probe = RpcClient::new(vec![url.clone()]).unwrap();
+        let from: u64 = match std::env::var("LIVE_FROM") {
+            Ok(f) => f.parse().unwrap(),
+            Err(_) => probe.block_number().await.unwrap() - 50_000,
+        };
+        for check in [0, retries, 0, retries] {
+            let c = RpcClient::new(vec![url.clone()]).unwrap();
+            c.set_bloom_check(check);
+            let t0 = std::time::Instant::now();
+            let (mut logs, mut empty_windows) = (0usize, 0usize);
+            let mut b = from;
+            while b < from + blocks {
+                let to = (b + window - 1).min(from + blocks - 1);
+                let got = c.get_logs(&addrs, &topics, b, to).await.unwrap();
+                empty_windows += got.is_empty() as usize;
+                logs += got.len();
+                b = to + 1;
+            }
+            println!(
+                "bloom_check={check} blocks={blocks} window={window} from={from} logs={logs} \
+                 empty_windows={empty_windows} requests={} wall={:?} {:?}",
+                c.request_count(),
+                t0.elapsed(),
+                c.bloom_stats()
+            );
+        }
+    }
+}

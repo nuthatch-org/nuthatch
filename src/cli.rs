@@ -1953,6 +1953,24 @@ pub struct DevArgs {
     #[arg(long = "rpc-fallback", value_name = "URL")]
     pub rpc_fallback: Vec<String>,
 
+    /// Cross-check an empty `eth_getLogs` answer against the block headers' `logsBloom`. When a
+    /// window comes back with no logs but a header's bloom says a log of this nest may be there,
+    /// ask again (up to N times, with backoff, on another endpoint when the pool has one) before
+    /// believing the empty answer. Catches a provider answering `[]` for blocks it has logs for.
+    /// Costs one batch of header calls per window that came back empty, and one more `eth_getLogs`
+    /// per re-ask. A bloom has false positives (about a quarter of the blocks for a sparse
+    /// address), so an answer still empty after N asks is accepted and counted in the log. Off
+    /// unless given; `--bloom-check` alone means 2 re-asks. Only `dev` reads it; a window that
+    /// holds some logs is not checked.
+    #[arg(
+        long = "bloom-check",
+        value_name = "RETRIES",
+        num_args = 0..=1,
+        default_missing_value = "2",
+        value_parser = clap::value_parser!(u8).range(1..=10)
+    )]
+    pub bloom_check: Option<u8>,
+
     /// Backfill old history from a public dataset instead of `eth_getLogs` and per-block header
     /// calls (`xatu`: ethPandaOps' Parquet files, Ethereum mainnet only). The RPC still serves
     /// the tail, which the dataset lags by 9 to 13 hours, and anything the dataset cannot. Off
