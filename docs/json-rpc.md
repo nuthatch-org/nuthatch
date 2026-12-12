@@ -37,8 +37,9 @@ Point the app at `http://127.0.0.1:8288/rpc`.
    history the nest read from the start: no earlier than the nest's recorded start block (and the
    contract's own `start_block`), no later than `sealed_through`. Tags (`latest`, `safe`, `finalized`,
    `pending`) and `blockHash` filters are forwarded, as is a range that reaches the unsealed tip.
-4. Every row in the range carries its `transactionIndex`. Rows sealed before the nest kept it do not, and
-   a range holding one is forwarded; a value is never invented.
+4. Every log in the range has a `transactionIndex` in the nest's local sidecar (`tx_index`, beside the hot
+   store, never in a sealed row). A log read from a source that gave none (a Xatu file, a mirror), or sealed
+   before the sidecar existed, has none, and a range holding one is forwarded; a value is never invented.
 5. No log of a declared event has failed to decode since this process started (those are rows the nest
    does not hold; see `nuthatch_logs_undecoded_total`).
 6. Every row's topics and data can be rebuilt from its stored typed parameters and decode back to the same
