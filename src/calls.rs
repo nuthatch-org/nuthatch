@@ -718,6 +718,7 @@ impl CallResult {
             block_timestamp,
             timestamps,
             log_index: crate::registry::CALL_ROW_LOG_INDEX_BASE + slot as u64,
+            tx_index: None,
             tx_hash: String::new(),
             address: format!("0x{}", hex::encode(addr)),
         }
@@ -966,6 +967,7 @@ mod tests {
             block_timestamp: 7,
             timestamps: true,
             log_index: 3,
+            tx_index: None,
             tx_hash: "0xtx".into(),
             address: "0x1111111111111111111111111111111111111111".into(),
         }

@@ -76,6 +76,7 @@ pub fn transfer_log(
         // Deterministic from (block, log_index) - no wall clock.
         tx_hash: format!("0x{:064x}", (block << 20) | log_index),
         log_index,
+        tx_index: None,
     }
 }
 
@@ -128,6 +129,7 @@ pub fn sync_log(
         block_hash: block_hash.to_string(),
         tx_hash: format!("0x{:064x}", (block << 20) | log_index),
         log_index,
+        tx_index: None,
     }
 }
 

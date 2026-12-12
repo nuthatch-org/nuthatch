@@ -77,6 +77,7 @@ impl Recorded {
                 block_hash: l["blockHash"].as_str().unwrap().into(),
                 tx_hash: l["transactionHash"].as_str().unwrap().into(),
                 log_index: hex(&l["logIndex"]),
+                tx_index: None,
             })
             .collect();
         let headers = serde_json::from_str::<Vec<serde_json::Value>>(

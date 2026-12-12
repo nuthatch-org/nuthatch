@@ -2640,6 +2640,7 @@ pub(crate) mod tests {
             block_timestamp: 1_700_000_000 + block,
             timestamps: true,
             log_index: 0,
+            tx_index: None,
             tx_hash: "0xtx".into(),
             address: "0xaa".into(),
         }

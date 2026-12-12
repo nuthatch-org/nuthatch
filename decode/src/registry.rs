@@ -593,6 +593,7 @@ pub fn block_row(number: u64, header: &Json, timestamps: bool, null: bool) -> Op
         },
         timestamps,
         log_index: BLOCK_ROW_LOG_INDEX,
+        tx_index: None,
         tx_hash: hash,
         address: String::new(),
     })
@@ -628,6 +629,7 @@ pub fn l1_block_row(
         },
         timestamps,
         log_index: BLOCK_ROW_LOG_INDEX,
+        tx_index: None,
         tx_hash: hash,
         address: String::new(),
     })
@@ -661,9 +663,21 @@ pub struct DecodedRow {
     /// block_timestamp` that silently returns arbitrary order, which is worse than an error.
     pub timestamps: bool,
     pub log_index: u64,
+    /// The log's position-of-transaction in its block, as the source reported it (#3278). `None` is
+    /// *unknown* - a source that omitted it, a row that was not a log, a row stored before nuthatch
+    /// kept it - and is written as no `tx_index` key at all, so a row without one stores exactly the
+    /// bytes it did before the field existed. A real 0 is `Some(0)`.
+    pub tx_index: Option<u64>,
     pub tx_hash: String,
     pub address: String,
 }
+
+/// The stored key of [`DecodedRow::tx_index`] (#3278). Deliberately *not* one of
+/// [`implicit_columns`] or [`reserved_column_names`]: declaring it would change every nest's
+/// `schema.json` (and the digests built over it), and reserving it would refuse an ABI that loads
+/// today. A row carries it only when it is known; an event whose own parameter is named `tx_index`
+/// keeps that parameter, and the table simply has no implicit one.
+pub const TX_INDEX: &str = "tx_index";
 
 impl DecodedRow {
     /// A single monotonic ordering key for this row within its table, derived deterministically from
@@ -696,6 +710,11 @@ impl DecodedRow {
         }
         obj.insert("tx_hash".into(), json!(self.tx_hash));
         obj.insert("log_index".into(), json!(self.log_index));
+        if let Some(i) = self.tx_index {
+            if !self.params.iter().any(|(n, _)| n == TX_INDEX) {
+                obj.insert(TX_INDEX.into(), json!(i));
+            }
+        }
         obj.insert("address".into(), json!(self.address));
         obj.insert("_seq".into(), json!(self.seq()));
         for (name, v) in &self.params {
@@ -758,6 +777,13 @@ impl DecodedRow {
         let timestamps = schema.columns.iter().any(|c| c.name == "block_timestamp");
         let block_number = number("block_number")?;
         let log_index = number("log_index")?;
+        // Absent (or null, as a sealed segment holding rows from both sides reads) is unknown. An
+        // event parameter of the same name is a parameter, not this.
+        let tx_index = match obj.get(TX_INDEX) {
+            None | Some(Json::Null) => None,
+            Some(_) if schema.columns.iter().any(|c| c.name == TX_INDEX) => None,
+            Some(_) => Some(number(TX_INDEX)?),
+        };
 
         let mut params = Vec::new();
         for column in schema.columns.iter().filter(|c| c.sol_type != "implicit") {
@@ -787,6 +813,7 @@ impl DecodedRow {
             },
             timestamps,
             log_index,
+            tx_index,
             tx_hash: text("tx_hash")?,
             address: text("address")?,
         };
@@ -1384,6 +1411,7 @@ fn build_row(
         block_timestamp: if null { UNKNOWN_TIMESTAMP } else { 0 },
         timestamps,
         log_index: log.log_index,
+        tx_index: log.tx_index,
         tx_hash: log.tx_hash.clone(),
         address: format!("0x{}", hex::encode(emitter)),
     })
@@ -1981,6 +2009,7 @@ mod stored_roundtrip {
             block_timestamp: if timestamps { 1_700_000_000 } else { 0 },
             timestamps,
             log_index: 12,
+            tx_index: None,
             tx_hash: "0xtx".into(),
             address: "0xaa".into(),
         }
@@ -2042,6 +2071,78 @@ mod stored_roundtrip {
         }
     }
 
+    /// #3278: `tx_index` is stored as the number it is (0 included), read back from the hot form and
+    /// from a sealed segment's text, and a row that never had one stores no key at all - the exact
+    /// bytes it stored before the field existed - and comes back unknown, never 0.
+    #[test]
+    fn tx_index_is_stored_when_known_and_absent_when_not() {
+        let schema = transfer_schema(true);
+        for tx_index in [Some(0), Some(31)] {
+            let mut row = a_row(true);
+            row.tx_index = tx_index;
+            let stored = row.to_json();
+            assert_eq!(stored["tx_index"], json!(tx_index.unwrap()));
+            assert_eq!(DecodedRow::from_stored(&stored, &schema).unwrap(), row);
+            let mut sealed = stored.clone();
+            sealed["tx_index"] = json!(tx_index.unwrap().to_string());
+            assert_eq!(DecodedRow::from_stored(&sealed, &schema).unwrap(), row);
+        }
+
+        let row = a_row(true);
+        let stored = row.to_json();
+        let keys: Vec<&str> = stored
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                "table",
+                "block_number",
+                "block_hash",
+                "block_timestamp",
+                "tx_hash",
+                "log_index",
+                "address",
+                "_seq",
+                "from",
+                "to",
+                "value",
+                "ok",
+                "memo"
+            ],
+            "the keys a row stored before #3278"
+        );
+        assert_eq!(
+            DecodedRow::from_stored(&stored, &schema).unwrap().tx_index,
+            None
+        );
+        // A segment mixing old and new rows reads the old ones' cell as null.
+        let mut null = stored.clone();
+        null["tx_index"] = Json::Null;
+        assert_eq!(
+            DecodedRow::from_stored(&null, &schema).unwrap().tx_index,
+            None
+        );
+    }
+
+    /// #3278: `tx_index` is not reserved, so an ABI with a parameter of that name still loads. The
+    /// parameter keeps the column and the row carries no implicit one beside it.
+    #[test]
+    fn an_event_parameter_named_tx_index_keeps_its_column() {
+        let schema = schema(true, &[("tx_index", "uint256", StorageKind::Word32)]);
+        let mut row = a_row(true);
+        row.params = vec![("tx_index".into(), Value::Word32([7; 32]))];
+        row.tx_index = Some(3);
+        let stored = row.to_json();
+        assert_eq!(stored["tx_index"], Value::Word32([7; 32]).to_json());
+        let back = DecodedRow::from_stored(&stored, &schema).unwrap();
+        assert_eq!(back.tx_index, None);
+        assert_eq!(back.params, row.params);
+    }
+
     /// #3065: a null-mode row is `null` in the store and comes back as the
     /// same in-memory sentinel, never as a number.
     #[test]
@@ -2091,6 +2192,7 @@ mod stored_roundtrip {
             block_hash: "0xbh".into(),
             tx_hash: "0xtx".into(),
             log_index: 0,
+            tx_index: None,
         };
         let null = build().with_null_timestamps(true);
         assert!(null.null_timestamps());
@@ -2652,6 +2754,7 @@ mod tests {
             block_hash: "0xbh".into(),
             tx_hash: "0xtx".into(),
             log_index: li,
+            tx_index: None,
         }
     }
 
@@ -3028,6 +3131,7 @@ mod tests {
             block_timestamp: 0,
             timestamps: false,
             log_index,
+            tx_index: None,
             tx_hash: "0xtx".into(),
             address: "0xa".into(),
         }

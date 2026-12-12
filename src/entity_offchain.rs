@@ -742,6 +742,7 @@ mod through_the_binder {
             block_hash: "0xbh".into(),
             tx_hash: "0xtx".into(),
             log_index: li,
+            tx_index: None,
         }
     }
 
