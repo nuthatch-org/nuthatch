@@ -1479,7 +1479,7 @@ fn value_to_dynsol(col: &Column, value: &Value) -> Option<DynSolValue> {
     let ty = col.sol_type.as_str();
     let bits = |prefix: &str| -> Option<usize> {
         let n: usize = ty.strip_prefix(prefix)?.parse().ok()?;
-        (n % 8 == 0 && (8..=256).contains(&n)).then_some(n)
+        (n.is_multiple_of(8) && (8..=256).contains(&n)).then_some(n)
     };
     Some(match (value, col.kind) {
         (Value::Address(a), StorageKind::Address) if ty == "address" => {
