@@ -268,6 +268,8 @@ async fn run(command: cli::Command) -> Result<()> {
         cli::Command::Sql(args) => run_sql(args).await,
         #[cfg(feature = "watch")]
         cli::Command::Watch(args) => nuthatch::watch::run(args).await,
+        #[cfg(feature = "verifiable")]
+        cli::Command::Repro(args) => nuthatch::repro::run(args),
         cli::Command::Diff(args) => run_diff(args).await,
         cli::Command::Stop(a) => nuthatch::detach::stop(&a.dir, a.json).await,
         cli::Command::Offchain(args) => match args.what {

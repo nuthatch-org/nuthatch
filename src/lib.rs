@@ -136,6 +136,8 @@ pub mod recipes;
 pub mod reconcile;
 pub mod registry;
 pub mod remote_follow;
+#[cfg(feature = "verifiable")]
+pub mod repro;
 pub mod requests;
 pub mod rpc;
 pub mod runtime;
