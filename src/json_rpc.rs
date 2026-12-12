@@ -812,7 +812,7 @@ mod tests {
             )
             .unwrap(),
         );
-        let mut state = crate::serve::tests::test_state(dir.path(), 1);
+        let mut state = crate::serve::bare_state(dir.path());
         state.store.set_meta("start_block", "100").unwrap();
         state.store.set_meta("sealed_through", "200").unwrap();
         state.tables = Arc::new(schema);

@@ -7343,8 +7343,14 @@ fn hot_held_while_running() -> &'static HotHeld {
     SEEN.get_or_init(Default::default)
 }
 
+/// A bare test state for sibling modules' tests: no tables, an empty store, the default surface.
 #[cfg(test)]
-pub(crate) mod tests {
+pub(crate) fn bare_state(dir: &std::path::Path) -> AppState {
+    tests::test_state(dir, 1)
+}
+
+#[cfg(test)]
+mod tests {
     use super::*;
     use crate::store::Store;
 
@@ -8227,7 +8233,7 @@ pub(crate) mod tests {
         }
     }
 
-    pub(crate) fn test_state(dir: &std::path::Path, permits: usize) -> AppState {
+    pub(super) fn test_state(dir: &std::path::Path, permits: usize) -> AppState {
         AppState {
             store: std::sync::Arc::new(Store::open(&dir.join("t.redb")).unwrap()),
             address: Some("0x0".into()),
