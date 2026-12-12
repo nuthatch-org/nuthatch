@@ -654,24 +654,28 @@ async fn sql_over_http_returns_dates_and_timestamps_as_iso_8601() {
     assert!(output.contains("2026-10-05T10:34:56Z"), "{output}");
 }
 
-/// **An unsealed tip past the scan budget is refused, not materialised** (#3315). `nuthatch sql` used
-/// to read every unsealed row into memory with no bound (a 2.2M-row tip held ~9.6 GB and never
-/// finished), while the server's `/sql` refuses such a tip. The local path now shares the server's
-/// byte cap: 68 rows of ~1 MB cross it, and the answer is a prompt, named refusal, not a result.
+/// Writes `rows` unsealed rows of ~1 MB each into a fresh nest's store.
+fn nest_with_big_tip(rows: u64) -> tempfile::TempDir {
+    let nest = tempfile::tempdir().unwrap();
+    let store = nuthatch::store::Store::open(&nest.path().join("nuthatch.redb")).unwrap();
+    let pad = "x".repeat(1_000_000);
+    for i in 0..rows {
+        let row = json!({ "table": "big", "block_number": i + 1, "pad": pad });
+        store
+            .put_entity(&format!("{:012}-000000", i + 1), &row.to_string())
+            .unwrap();
+    }
+    drop(store);
+    nest
+}
+
+/// **An unsealed tip past the CLI's scan ceiling is refused, not materialised** (#3315). `nuthatch sql`
+/// used to read every unsealed row into memory with no bound (a 2.2M-row tip held ~9.6 GB and never
+/// finished). The CLI's own ceiling is 128 MiB; 140 rows of ~1 MB cross it, and the refusal names the
+/// reachable remedy for a hot-only store.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_local_query_over_an_oversized_unsealed_tip_is_refused() {
-    let nest = tempfile::tempdir().unwrap();
-    let db = nest.path().join("nuthatch.redb");
-    {
-        let store = nuthatch::store::Store::open(&db).unwrap();
-        let pad = "x".repeat(1_000_000);
-        for i in 0..68u64 {
-            let row = json!({ "table": "big", "block_number": i + 1, "pad": pad });
-            store
-                .put_entity(&format!("{:012}-000000", i + 1), &row.to_string())
-                .unwrap();
-        }
-    }
+    let nest = nest_with_big_tip(140);
     let started = std::time::Instant::now();
     let (status, output) = run_sql(
         nest.path(),
@@ -688,7 +692,25 @@ async fn a_local_query_over_an_oversized_unsealed_tip_is_refused() {
         "the refusal must name the budget, got:\n{output}"
     );
     assert!(
+        output.contains("re-run the backfill with --seal-direct"),
+        "the refusal must say what to do, got:\n{output}"
+    );
+    assert!(
         started.elapsed() < std::time::Duration::from_secs(60),
         "the refusal must be prompt"
     );
+}
+
+/// A tip between the server's 64 MiB and the CLI's 128 MiB is answered locally (#3315).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_local_query_under_the_cli_ceiling_but_over_the_server_cap_is_answered() {
+    let nest = nest_with_big_tip(100);
+    let (status, output) = run_sql(
+        nest.path(),
+        "http://127.0.0.1:9",
+        "SELECT count(*) FROM big",
+    )
+    .await;
+    assert!(status.success(), "{output}");
+    assert!(output.contains("100"), "{output}");
 }
