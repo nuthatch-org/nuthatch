@@ -622,7 +622,11 @@ async fn local_logs(
     let cov = Coverage {
         start,
         sealed_through: s.store.sealed_through(),
-        undecoded: crate::metrics::METRICS.undecoded_total() > 0,
+        // This nest's own count where the runtime names it; a solo nest is the whole process.
+        undecoded: match &s.runtime_health {
+            Some((name, _)) => crate::metrics::METRICS.nest(name).undecoded_total(),
+            None => crate::metrics::METRICS.undecoded_total(),
+        } > 0,
     };
     node.eligible(&filter, &cov)?;
     let (node, dir, sealed) = (node.clone(), s.dir.clone(), cov.sealed_through);
@@ -835,6 +839,11 @@ mod tests {
             .collect();
         state.store.replace_tx_indexes(100, 200, &known).unwrap();
         state.tables = Arc::new(schema);
+        // A name of its own: the process-wide undecoded count is moved by every indexer test.
+        state.runtime_health = Some((
+            format!("json-rpc-{}", dir.path().display()),
+            Arc::new(crate::health::RuntimeHealth::new()),
+        ));
         state.json_rpc = Some(node.clone());
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let nest = format!("http://{}/rpc", l.local_addr().unwrap());
