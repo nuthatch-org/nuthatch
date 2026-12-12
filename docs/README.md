@@ -26,6 +26,8 @@ not to infer work that remains.
 
 ## Operating and verifying nuthatch
 
+- [Use a nest as a JSON-RPC node](json-rpc.md) - point a wallet app at `--json-rpc`: what `eth_getLogs`
+  the nest answers itself and what it forwards.
 - [Production readiness](prod-readiness.md)
 - [Verification](verification.md)
 - [Production guide](production.md)
