@@ -6823,8 +6823,7 @@ mod tests {
     }
 }
 
-/// #3278: `tx_index` is a key newly indexed rows carry. Nothing about it rewrites, re-hashes or
-/// re-reads a segment sealed before it existed.
+/// #3278: `tx_index` is not sealed. A segment sealed before the question was asked is untouched.
 #[cfg(test)]
 mod tx_index_compat {
     use super::*;
@@ -6884,97 +6883,5 @@ mod tx_index_compat {
             std::fs::read(dir.path().join("segments/manifest.json")).unwrap(),
             catalogue
         );
-    }
-
-    fn transfer(block: u64, log_index: u64, tx_index: Option<u64>) -> String {
-        crate::registry::DecodedRow {
-            table: "t__transfer".into(),
-            params: vec![("value".into(), crate::registry::Value::Str("1".into()))],
-            block_number: block,
-            block_hash: format!("0x{block:064x}"),
-            block_timestamp: 1_700_000_000 + block,
-            timestamps: true,
-            log_index,
-            tx_index,
-            tx_hash: format!("0x{:064x}", block * 100 + log_index),
-            address: "0x0000000000000000000000000000000000000001".into(),
-        }
-        .to_json()
-        .to_string()
-    }
-
-    /// One table, a segment from before and one from after: the old rows read `tx_index` as NULL
-    /// (unknown), the new ones as the index they were given, a real 0 included, and the old segment
-    /// is untouched by the new one.
-    #[test]
-    fn old_and_new_segments_query_together() {
-        let dir = tempfile::tempdir().unwrap();
-        seal_range(dir.path(), &[transfer(10, 0, None)], 10, 10).unwrap();
-        // Final, as a segment sealed past finality before the upgrade is: the next seal starts a new
-        // segment rather than folding this one.
-        finalise_provisional(dir.path()).unwrap();
-        let old = content(dir.path());
-        seal_range(
-            dir.path(),
-            &[transfer(20, 0, Some(0)), transfer(20, 1, Some(31))],
-            20,
-            20,
-        )
-        .unwrap();
-        assert!(
-            content(dir.path()).contains(&old[0]),
-            "the old segment is kept as it was"
-        );
-
-        let rows = crate::analytics::query(
-            dir.path(),
-            r#"SELECT block_number, tx_index, tx_index IS NULL AS unknown FROM "t__transfer"
-               ORDER BY block_number, log_index"#,
-        )
-        .unwrap();
-        let got: Vec<(u64, Value, bool)> = rows
-            .iter()
-            .map(|r| {
-                (
-                    r["block_number"].as_u64().unwrap(),
-                    r["tx_index"].clone(),
-                    r["unknown"].as_bool().unwrap(),
-                )
-            })
-            .collect();
-        assert_eq!(
-            got,
-            [
-                (10, Value::Null, true),
-                (20, Value::from("0"), false),
-                (20, Value::from("31"), false),
-            ]
-        );
-
-        // And the typed reader brings the index back as the number it was.
-        let mut columns = crate::registry::implicit_columns(true);
-        columns.push(crate::registry::ColumnSchema {
-            name: "value".into(),
-            sol_type: "string".into(),
-            storage: "string".into(),
-            indexed: false,
-            components: Vec::new(),
-        });
-        let schema = crate::registry::TableSchema {
-            table: "t__transfer".into(),
-            alias: "t".into(),
-            kind: Default::default(),
-            event: String::new(),
-            topic0: String::new(),
-            function: String::new(),
-            selector: String::new(),
-            columns,
-        };
-        let typed: Vec<Option<u64>> = read_table_rows(dir.path(), &schema)
-            .unwrap()
-            .iter()
-            .map(|r| r.tx_index)
-            .collect();
-        assert_eq!(typed, [None, Some(0), Some(31)]);
     }
 }

@@ -672,13 +672,6 @@ pub struct DecodedRow {
     pub address: String,
 }
 
-/// The stored key of [`DecodedRow::tx_index`] (#3278). Deliberately *not* one of
-/// [`implicit_columns`] or [`reserved_column_names`]: declaring it would change every nest's
-/// `schema.json` (and the digests built over it), and reserving it would refuse an ABI that loads
-/// today. A row carries it only when it is known; an event whose own parameter is named `tx_index`
-/// keeps that parameter, and the table simply has no implicit one.
-pub const TX_INDEX: &str = "tx_index";
-
 impl DecodedRow {
     /// A single monotonic ordering key for this row within its table, derived deterministically from
     /// (block, log_index): `block << 20 | log_index`. Deterministic (re-executable) by construction -
@@ -710,11 +703,8 @@ impl DecodedRow {
         }
         obj.insert("tx_hash".into(), json!(self.tx_hash));
         obj.insert("log_index".into(), json!(self.log_index));
-        if let Some(i) = self.tx_index {
-            if !self.params.iter().any(|(n, _)| n == TX_INDEX) {
-                obj.insert(TX_INDEX.into(), json!(i));
-            }
-        }
+        // `tx_index` is deliberately not stored (#3278): only some sources know it, so a stored
+        // value would seal the same chain data to different rows and content hashes by source.
         obj.insert("address".into(), json!(self.address));
         obj.insert("_seq".into(), json!(self.seq()));
         for (name, v) in &self.params {
@@ -777,13 +767,8 @@ impl DecodedRow {
         let timestamps = schema.columns.iter().any(|c| c.name == "block_timestamp");
         let block_number = number("block_number")?;
         let log_index = number("log_index")?;
-        // Absent (or null, as a sealed segment holding rows from both sides reads) is unknown. An
-        // event parameter of the same name is a parameter, not this.
-        let tx_index = match obj.get(TX_INDEX) {
-            None | Some(Json::Null) => None,
-            Some(_) if schema.columns.iter().any(|c| c.name == TX_INDEX) => None,
-            Some(_) => Some(number(TX_INDEX)?),
-        };
+        // Never stored, so never read back: a stored row's index is unknown.
+        let tx_index = None;
 
         let mut params = Vec::new();
         for column in schema.columns.iter().filter(|c| c.sol_type != "implicit") {
@@ -2071,76 +2056,23 @@ mod stored_roundtrip {
         }
     }
 
-    /// #3278: `tx_index` is stored as the number it is (0 included), read back from the hot form and
-    /// from a sealed segment's text, and a row that never had one stores no key at all - the exact
-    /// bytes it stored before the field existed - and comes back unknown, never 0.
+    /// #3278: `tx_index` is never stored. A row with one and a row without serialise to the same
+    /// bytes, so the same chain data seals identically whichever source knew the index.
     #[test]
-    fn tx_index_is_stored_when_known_and_absent_when_not() {
+    fn tx_index_never_reaches_the_stored_row() {
         let schema = transfer_schema(true);
+        let bare = a_row(true);
         for tx_index in [Some(0), Some(31)] {
             let mut row = a_row(true);
             row.tx_index = tx_index;
-            let stored = row.to_json();
-            assert_eq!(stored["tx_index"], json!(tx_index.unwrap()));
-            assert_eq!(DecodedRow::from_stored(&stored, &schema).unwrap(), row);
-            let mut sealed = stored.clone();
-            sealed["tx_index"] = json!(tx_index.unwrap().to_string());
-            assert_eq!(DecodedRow::from_stored(&sealed, &schema).unwrap(), row);
+            assert_eq!(row.to_json(), bare.to_json());
+            assert_eq!(
+                DecodedRow::from_stored(&row.to_json(), &schema)
+                    .unwrap()
+                    .tx_index,
+                None
+            );
         }
-
-        let row = a_row(true);
-        let stored = row.to_json();
-        let keys: Vec<&str> = stored
-            .as_object()
-            .unwrap()
-            .keys()
-            .map(String::as_str)
-            .collect();
-        assert_eq!(
-            keys,
-            [
-                "table",
-                "block_number",
-                "block_hash",
-                "block_timestamp",
-                "tx_hash",
-                "log_index",
-                "address",
-                "_seq",
-                "from",
-                "to",
-                "value",
-                "ok",
-                "memo"
-            ],
-            "the keys a row stored before #3278"
-        );
-        assert_eq!(
-            DecodedRow::from_stored(&stored, &schema).unwrap().tx_index,
-            None
-        );
-        // A segment mixing old and new rows reads the old ones' cell as null.
-        let mut null = stored.clone();
-        null["tx_index"] = Json::Null;
-        assert_eq!(
-            DecodedRow::from_stored(&null, &schema).unwrap().tx_index,
-            None
-        );
-    }
-
-    /// #3278: `tx_index` is not reserved, so an ABI with a parameter of that name still loads. The
-    /// parameter keeps the column and the row carries no implicit one beside it.
-    #[test]
-    fn an_event_parameter_named_tx_index_keeps_its_column() {
-        let schema = schema(true, &[("tx_index", "uint256", StorageKind::Word32)]);
-        let mut row = a_row(true);
-        row.params = vec![("tx_index".into(), Value::Word32([7; 32]))];
-        row.tx_index = Some(3);
-        let stored = row.to_json();
-        assert_eq!(stored["tx_index"], Value::Word32([7; 32]).to_json());
-        let back = DecodedRow::from_stored(&stored, &schema).unwrap();
-        assert_eq!(back.tx_index, None);
-        assert_eq!(back.params, row.params);
     }
 
     /// #3065: a null-mode row is `null` in the store and comes back as the
