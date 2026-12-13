@@ -366,6 +366,22 @@ block 2,385,188, scaffolded by `init` unedited) against one Base node, measured 
 its first 45 s capped to one window: about 8,500 blocks/s at `--seal-direct --concurrency 16`. Its
 wall clock to the tip and peak RSS at 1, 4 and 16 belong here when a keyed Base RPC can be spent on it.
 
+## RPC transport: connect timeout and HTTP/2 (#3356)
+
+`Http::build` (`src/rpc.rs`) now sets a **3 s connect timeout** beside the request deadline, so an
+endpoint that never completes a TCP handshake fails over in seconds instead of costing the whole
+20 s request timeout. reqwest's `http2` feature is declared in `Cargo.toml` rather than arriving
+transitively through `object_store`, so a `--no-default-features` build still offers h2 over TLS.
+
+The **h2-versus-h1 backfill A/B is owed, not decided**. The experiment is
+`http2_adaptive_window(true)` against `http1_only()`, at `--concurrency 4` and `8`, on at least two
+providers, recording ev/s and error rate for each arm and provider. The default changes only if an
+arm wins by more than run-to-run noise; today the client keeps reqwest's defaults. Each arm's
+report belongs under `docs/bench/` with the provider, hardware and commit, as the house rule above
+requires.
+
+**Owed:** that matrix on a quiet box, against two providers that retain the workload's logs.
+
 ## Baseline matrix (pre-optimization)
 
 _Pending - the full W1-W3 × T1-T3 matrix is populated from archive-node runs (needed for the

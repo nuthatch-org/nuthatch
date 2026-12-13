@@ -117,7 +117,9 @@ alloy-rpc-types-eth = { version = "2.5", default-features = false, features = ["
 base64 = { version = "0.22", optional = true }
 k256 = { version = "0.13", optional = true }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "signal", "sync", "io-std", "process"] }
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
+# `http2` is explicit: with `default-features = false` it otherwise arrives only when object_store
+# pulls it in, so a `--no-default-features` build would silently speak HTTP/1.1 (#3356).
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream", "http2"] }
 serde = { version = "1", features = ["derive"] }
 # The parser role: entities and lowering read its AST.
 sqlparser = { version = "0.62", features = ["visitor"] }
