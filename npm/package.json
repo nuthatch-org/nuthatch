@@ -15,7 +15,7 @@
   "bin": {
     "nuthatch": "bin/nuthatch.js"
   },
-  "files": ["bin/nuthatch.js", "checksums.json"],
+  "files": ["bin/nuthatch.js", "bin/pm-export.js", "checksums.json"],
   "engines": {
     "node": ">=18"
   },

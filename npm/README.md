@@ -26,6 +26,19 @@ glibc). Elsewhere, build from source.
 To check a binary's provenance as well as its checksum, see
 [docs/install.md](https://github.com/nuthatch-org/nuthatch/blob/main/docs/install.md).
 
+## Market export
+
+```sh
+npx -y nuthatch-indexer pm export <slug>
+```
+
+Downloads `<slug>.parquet` from `https://subgraphs.nuthatch-indexer.com/pm/` into
+`./nuthatch-pm/<slug>/` (`--out DIR` to change it). It checks Content-Length and the Parquet
+footer before keeping the file, and prints the footer's row count, sample queries and a feedback
+line. It verifies SHA-256 against `<slug>.sha256` when published and reports when the sidecar is
+absent. The optional `<slug>.json` manifest supplies the table label. The export only needs Node.
+Set `NUTHATCH_PM_HOST` or pass `--host URL` to use another export host.
+
 ## Publishing
 
 The package version is the release version: `scripts/version-check.sh` and a unit test hold

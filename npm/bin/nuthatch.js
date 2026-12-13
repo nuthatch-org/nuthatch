@@ -113,6 +113,11 @@ async function install(version, triple, dest) {
 }
 
 async function main() {
+  // `pm export` is handled here, with no binary: it only downloads and verifies Parquet.
+  if (process.argv[2] === "pm" && process.argv[3] === "export") {
+    require("./pm-export.js").run(process.argv.slice(4));
+    return;
+  }
   const triple = target();
   const dest = path.join(cacheRoot(), pkg.version, triple, "nuthatch");
   if (!fs.existsSync(dest)) await install(pkg.version, triple, dest);
