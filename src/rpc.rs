@@ -4320,6 +4320,45 @@ mod bloom_check_tests {
         assert_eq!((s.retries, s.recovered, s.accepted), (3, 0, 1));
     }
 
+    /// A window wider than the header batch (800) is read in several batches, and a match in the first
+    /// and the last batch still bounds the re-ask over both.
+    #[tokio::test]
+    async fn a_window_wider_than_the_header_batch_is_checked_batch_by_batch() {
+        let (url, state) = endpoint([5, 2500].into(), vec![]).await;
+        let c = RpcClient::new(vec![url]).unwrap();
+        c.set_bloom_check(1);
+        let (blocks, _) = ask(&c, 0, 2599).await;
+        assert!(blocks.is_empty());
+        let s = c.bloom_stats();
+        assert_eq!(
+            (s.windows, s.unchecked, s.negative, s.accepted),
+            (1, 0, 0, 1)
+        );
+        let st = state.lock().unwrap();
+        assert!(st.header_calls >= 4, "{} header calls", st.header_calls);
+        assert_eq!(
+            st.get_logs_ranges.last().unwrap(),
+            &("0x5".to_string(), "0x9c4".to_string()),
+            "re-asked over the first to the last allowed block"
+        );
+    }
+
+    /// The bloom-check log lines read as plain sentences: no run of spaces left by a joined string.
+    #[test]
+    fn the_bloom_log_lines_have_single_spaces() {
+        let lines = [
+            nuthatch_core::rpc::bloom_recovered_message(100, 110, "http://host", 1),
+            nuthatch_core::rpc::bloom_accepted_message(100, 110, 2, 1, 1),
+        ];
+        for l in &lines {
+            assert!(
+                l.starts_with("bloom check: eth_getLogs for 100..=110 "),
+                "{l}"
+            );
+            assert!(!l.contains("  "), "double space in {l:?}");
+        }
+    }
+
     /// Off (the default) costs nothing: no header call and no second getLogs.
     #[tokio::test]
     async fn without_the_flag_an_empty_answer_is_taken_as_it_comes() {

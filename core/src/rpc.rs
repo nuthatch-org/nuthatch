@@ -999,6 +999,24 @@ pub struct BloomStats {
     pub unchecked: u64,
 }
 
+/// Blocks whose headers one bloom-check step asks for; a wider empty window is read in several steps.
+/// Same figure as the header-per-block window cap (`HEADER_WINDOW_CAP`, RFC-0036).
+pub const BLOOM_HEADER_BATCH: u64 = 800;
+
+/// The warn line for a window a re-ask recovered logs for.
+pub fn bloom_recovered_message(from: u64, to: u64, url: &str, logs: usize) -> String {
+    format!(
+        "bloom check: eth_getLogs for {from}..={to} answered empty, but a header's logsBloom allowed a match; asking again on {url} returned {logs} log(s)"
+    )
+}
+
+/// The info line for a window whose empty answer stood after the re-asks.
+pub fn bloom_accepted_message(from: u64, to: u64, retries: usize, allowed: usize, n: u64) -> String {
+    format!(
+        "bloom check: eth_getLogs for {from}..={to} stayed empty over {retries} re-ask(s) though {allowed} of its headers' logsBloom allowed a match; accepted as bloom false positive(s) ({n} window(s) so far)"
+    )
+}
+
 /// The pause before the `n`th (from 1) re-ask of an empty answer: 200 ms, doubling.
 fn bloom_backoff(n: usize) -> Duration {
     Duration::from_millis(200u64 << (n - 1).min(4))
@@ -2855,29 +2873,34 @@ impl<T: Transport> RpcClient<T> {
         retries: usize,
     ) -> Result<Vec<Log>> {
         self.bloom.windows.fetch_add(1, Ordering::Relaxed);
-        let blocks: Vec<u64> = (from..=to).collect();
-        let headers = match self.block_headers(&blocks).await {
-            Ok(h) => h,
-            Err(e) => {
-                // The window was answered; failing it over headers would turn a working indexer
-                // into a stopped one for a check that is optional.
-                self.bloom.unchecked.fetch_add(1, Ordering::Relaxed);
-                tracing::warn!(
-                    "bloom check: headers for {from}..={to} unreadable ({e:#}); empty answer accepted"
-                );
-                return Ok(Vec::new());
-            }
-        };
-        let positive: Vec<u64> = blocks
-            .iter()
-            .copied()
-            .filter(|b| {
+        // Headers are read BLOOM_HEADER_BATCH blocks at a time and only the blocks whose bloom allows a
+        // match are kept, so a window of MAX_WINDOW (100,000) blocks holds one batch of headers, not
+        // all of them.
+        let mut positive: Vec<u64> = Vec::new();
+        let mut start = from;
+        while start <= to {
+            let end = to.min(start.saturating_add(BLOOM_HEADER_BATCH - 1));
+            let blocks: Vec<u64> = (start..=end).collect();
+            let headers = match self.block_headers(&blocks).await {
+                Ok(h) => h,
+                Err(e) => {
+                    // The window was answered; failing it over headers would turn a working indexer
+                    // into a stopped one for a check that is optional.
+                    self.bloom.unchecked.fetch_add(1, Ordering::Relaxed);
+                    tracing::warn!(
+                        "bloom check: headers for {start}..={end} unreadable ({e:#}); empty answer for {from}..={to} accepted"
+                    );
+                    return Ok(Vec::new());
+                }
+            };
+            positive.extend(blocks.iter().copied().filter(|b| {
                 headers
                     .get(b)
                     .and_then(|h| bloom_may_match(h, addresses, topic0s, topics))
                     .unwrap_or(false)
-            })
-            .collect();
+            }));
+            start = end + 1;
+        }
         let (Some(&first), Some(&last)) = (positive.first(), positive.last()) else {
             self.bloom.negative.fetch_add(1, Ordering::Relaxed);
             return Ok(Vec::new());
@@ -2892,9 +2915,8 @@ impl<T: Transport> RpcClient<T> {
             if !logs.is_empty() {
                 self.bloom.recovered.fetch_add(1, Ordering::Relaxed);
                 tracing::warn!(
-                    "bloom check: eth_getLogs for {from}..={to} answered empty, but a header's                      logsBloom allowed a match; asking again on {} returned {} log(s)",
-                    redact_url(&self.urls[by]),
-                    logs.len()
+                    "{}",
+                    bloom_recovered_message(from, to, &redact_url(&self.urls[by]), logs.len())
                 );
                 return Ok(logs);
             }
@@ -2909,8 +2931,8 @@ impl<T: Transport> RpcClient<T> {
         let n = self.bloom.accepted.fetch_add(1, Ordering::Relaxed) + 1;
         if n == 1 || n.is_multiple_of(crate::window::REPEAT_WARN_EVERY) {
             tracing::info!(
-                "bloom check: eth_getLogs for {from}..={to} stayed empty over {retries} re-ask(s)                  though {} of its headers' logsBloom allowed a match; accepted as bloom false                  positive(s) ({n} window(s) so far)",
-                positive.len()
+                "{}",
+                bloom_accepted_message(from, to, retries, positive.len(), n)
             );
         }
         Ok(Vec::new())
