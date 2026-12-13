@@ -2884,7 +2884,8 @@ impl<T: Transport> RpcClient<T> {
     /// non-empty answer is checked like an empty one. A bloom has no false negatives, so a missing
     /// block whose bloom rules out a match holds no log for certain. If some missing block's bloom
     /// allows one, the span of those blocks is asked again on an endpoint other than those that
-    /// already answered, and a re-ask holding a log in one of them is merged into the answer. The
+    /// already answered, and a re-ask holding a log in one of them is merged into the answer; while
+    /// some of them still lack a log and re-asks are left, the next re-ask spans those alone. The
     /// bloom also has false positives (about a quarter of the blocks for a sparse address, measured
     /// 2026-09-04), so an answer still without a log in those blocks after `retries` asks is
     /// accepted as it came and counted.
@@ -2892,8 +2893,8 @@ impl<T: Transport> RpcClient<T> {
     /// Counting, the same for empty and non-empty answers: `windows` once per answer with at least
     /// one missing block (its headers were read); then exactly one of `unchecked` (a header or its
     /// bloom unreadable), `negative` (no missing block's bloom allows a match), `recovered` (a re-ask
-    /// returned a log in a block whose bloom allowed one) or `accepted` (the re-asks ran out);
-    /// `retries` once per re-ask.
+    /// returned a log in a block whose bloom allowed one, even if others of them stayed without one)
+    /// or `accepted` (the re-asks ran out with no such log); `retries` once per re-ask.
     #[allow(clippy::too_many_arguments)]
     async fn recheck_missing_blocks(
         &self,
@@ -2955,22 +2956,31 @@ impl<T: Transport> RpcClient<T> {
             }
             blocks.clear();
         }
-        let (Some(&first), Some(&last)) = (positive.first(), positive.last()) else {
+        if positive.is_empty() {
             self.bloom.negative.fetch_add(1, Ordering::Relaxed);
             return Ok(logs);
-        };
+        }
+        let allowed = positive.len();
+        // `positive` keeps only the blocks still without a log; each re-ask spans those alone.
+        let mut mended = false;
         let mut asked = vec![answered_by];
         for n in 1..=retries {
+            let (Some(&first), Some(&last)) = (positive.first(), positive.last()) else {
+                break;
+            };
             retry_pause(bloom_backoff(n)).await;
             self.bloom.retries.fetch_add(1, Ordering::Relaxed);
             let (retry_logs, by) = self
                 .get_logs_attempt(addresses, topic0s, topics, first, last, &asked)
                 .await?;
-            if retry_logs
+            let found: HashSet<u64> = retry_logs
                 .iter()
-                .any(|log| positive.binary_search(&log.block_number).is_ok())
-            {
-                self.bloom.recovered.fetch_add(1, Ordering::Relaxed);
+                .map(|l| l.block_number)
+                .filter(|b| positive.binary_search(b).is_ok())
+                .collect();
+            // A re-ask with logs only for blocks the answer already held mends nothing.
+            if !found.is_empty() {
+                mended = true;
                 tracing::warn!(
                     "{}",
                     bloom_recovered_message(
@@ -2981,12 +2991,7 @@ impl<T: Transport> RpcClient<T> {
                     )
                 );
                 logs.extend(retry_logs);
-                let mut seen = HashSet::new();
-                logs.retain(|log| {
-                    seen.insert((log.block_number, log.log_index, log.tx_hash.clone()))
-                });
-                logs.sort_by_key(|log| (log.block_number, log.log_index));
-                return Ok(logs);
+                positive.retain(|b| !found.contains(b));
             }
             if !asked.contains(&by) {
                 asked.push(by);
@@ -2996,12 +3001,18 @@ impl<T: Transport> RpcClient<T> {
                 asked.clear();
             }
         }
+        if mended {
+            self.bloom.recovered.fetch_add(1, Ordering::Relaxed);
+            // A re-ask span can run over blocks the answer already held: keep each log once, the
+            // first copy, in the order `get_logs` returns.
+            let mut seen = HashSet::new();
+            logs.retain(|log| seen.insert((log.block_number, log.log_index, log.tx_hash.clone())));
+            logs.sort_by_key(|log| (log.block_number, log.log_index));
+            return Ok(logs);
+        }
         let n = self.bloom.accepted.fetch_add(1, Ordering::Relaxed) + 1;
         if n == 1 || n.is_multiple_of(crate::window::REPEAT_WARN_EVERY) {
-            tracing::info!(
-                "{}",
-                bloom_accepted_message(from, to, retries, positive.len(), n)
-            );
+            tracing::info!("{}", bloom_accepted_message(from, to, retries, allowed, n));
         }
         Ok(logs)
     }

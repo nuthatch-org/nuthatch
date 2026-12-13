@@ -4495,6 +4495,49 @@ mod bloom_check_tests {
         );
     }
 
+    /// A re-ask that mends one left-out block but still lacks another does not end the check: the
+    /// next re-ask spans the block still without a log, and both are merged.
+    #[tokio::test]
+    async fn a_partly_mended_window_keeps_asking_for_the_blocks_still_missing() {
+        let (url, state) = endpoint(
+            [100, 101, 102].into(),
+            vec![vec![100], vec![101], vec![102]],
+        )
+        .await;
+        let c = RpcClient::new(vec![url]).unwrap();
+        c.set_bloom_check(3);
+        let (blocks, pauses) = ask(&c, 100, 102).await;
+        assert_eq!(blocks, vec![100, 101, 102]);
+        assert_eq!(pauses.len(), 2, "{pauses:?}");
+        assert_eq!(
+            state.lock().unwrap().get_logs_ranges[1..],
+            [
+                ("0x65".to_string(), "0x66".to_string()),
+                ("0x66".to_string(), "0x66".to_string())
+            ],
+            "the second re-ask spans only the block still missing"
+        );
+        let s = c.bloom_stats();
+        assert_eq!(
+            (s.windows, s.retries, s.recovered, s.accepted),
+            (1, 2, 1, 0)
+        );
+    }
+
+    /// A partly mended window whose last left-out block never turns up keeps what was mended, uses
+    /// the re-asks left, and counts as recovered, not accepted.
+    #[tokio::test]
+    async fn a_partly_mended_window_keeps_what_it_mended_when_the_retries_run_out() {
+        let (url, _) = endpoint([100, 101, 102].into(), vec![vec![100], vec![101]]).await;
+        let c = RpcClient::new(vec![url]).unwrap();
+        c.set_bloom_check(2);
+        let (blocks, pauses) = ask(&c, 100, 102).await;
+        assert_eq!(blocks, vec![100, 101]);
+        assert_eq!(pauses.len(), 2, "{pauses:?}");
+        let s = c.bloom_stats();
+        assert_eq!((s.retries, s.recovered, s.accepted), (2, 1, 0));
+    }
+
     /// A re-ask whose only logs are in blocks the answer already held mends nothing: the re-asks go
     /// on until they run out, and the window is accepted.
     #[tokio::test]
