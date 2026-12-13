@@ -96,7 +96,7 @@ if [ -n "$same_why" ]; then
 elif [ -n "$previous_tag" ]; then
   asset=nuthatch-$target.tar.gz
   mkdir -p "$out/previous"
-  gh release download "$previous_tag" -R "$repo" -p "$asset" -p "$asset.sha256" -D "$out/previous" \
+  "$(dirname "$0")/release-fetch.sh" rolling-upgrade "$previous_tag" -R "$repo" -p "$asset" -p "$asset.sha256" -D "$out/previous" \
     || die "could not download $asset from $previous_tag"
   if command -v sha256sum >/dev/null; then
     (cd "$out/previous" && sha256sum -c "$asset.sha256" >/dev/null)

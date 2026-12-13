@@ -376,3 +376,26 @@ ThinkPad pulls `~/nuthatch-ops` and `~/kittiwake`, writes `nests.conf`, the six 
 local export config, refreshes every copy and installs the unit, which sets `GATE_NESTS`.
 
 The timer is `deploy/release-gate/release-gate.{service,timer}`, a systemd user unit running `--poll` every 15 minutes from `~/nuthatch-ops`, a worktree of the repo on `main`; the unit file carries the install lines. The unit sets `GATE_NESTS` to `~/release-gate/nests.conf`, so `install-nests-from-mac.sh` copies it over only after writing the config and refreshing every copy. The config names the sets under `~/kittiwake/nuthatch-gate/`, so the ThinkPad needs a clone of the private kittiwake repo at `~/kittiwake` (its `gh` is authenticated as cargopete, which can read it); pull it when a set changes. Without `GATE_NESTS` the runner gates one nest, from `GATE_SET` (required) and `GATE_REFRESH`.
+
+## Release download accounting
+
+Set `NUTHATCH_INTERNAL_LEDGER` to the same local file for the release fetch
+wrapper and the report, for example
+`${XDG_STATE_HOME:-$HOME/.local/state}/nuthatch-downloads/internal.tsv`.
+The wrapper records matched release assets after a successful download.
+
+Run `scripts/release-downloads.sh` daily. It writes `report.tsv` under
+`NUTHATCH_DOWNLOADS_DIR`, which defaults to
+`${XDG_STATE_HOME:-$HOME/.local/state}/nuthatch-downloads`. Use a separate
+directory for each repository and run one report at a time. The first run
+sets a baseline. An upgrade from the date-only ledger and total-only snapshot
+starts a fresh baseline.
+
+Each report gives the UTC date, the change in GitHub's binary tarball
+download count, and the number of local binary tarball fetches recorded from
+the previous snapshot time up to the current snapshot time. The `others`
+column subtracts the local count from the change. It includes untracked
+internal downloads, including ephemeral release CI jobs and partial downloads
+from failed invocations. GitHub's counters are sampled through a paginated
+API, so downloads close to the snapshot time can appear in adjacent intervals.
+An asterisk marks a negative residual clamped to zero.

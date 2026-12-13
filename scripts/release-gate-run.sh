@@ -120,7 +120,7 @@ fetch() {
   if [ ! -x "$dir/nuthatch" ]; then
     rm -rf "$dir"
     mkdir -p "$dir"
-    gh release download "$t" -R "$repo" -p "$asset" -p "$asset.sha256" -D "$dir" >&2 \
+    "$here/release-fetch.sh" release-gate "$t" -R "$repo" -p "$asset" -p "$asset.sha256" -D "$dir" >&2 \
       || die "could not download $asset from $t"
     sha256_check "$dir" "$asset" || die "$asset from $t fails its checksum"
     tar -xzf "$dir/$asset" -C "$dir"
