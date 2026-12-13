@@ -15,8 +15,13 @@ npx -y nuthatch-indexer dev --detach --wait-rows --backfill 300
 ```
 
 Or take the ready-made [nest](https://github.com/nuthatch-org/polymarket-nest), whose `fills` view has `price` and a `BUY`/`SELL` side:
-`npx -y nuthatch-indexer init --from https://github.com/nuthatch-org/polymarket-nest`, then
-`npx -y nuthatch-indexer sql --dir polymarket-nest "select * from fills limit 5"`.
+
+```sh
+npx -y nuthatch-indexer init --from https://github.com/nuthatch-org/polymarket-nest
+npx -y nuthatch-indexer dev --dir polymarket-nest --detach --wait-rows --backfill 300
+npx -y nuthatch-indexer sql --dir polymarket-nest "select * from fills limit 5"
+```
+
 Sample Parquet files to download first: [subgraphs.nuthatch-indexer.com/pm/](https://subgraphs.nuthatch-indexer.com/pm/).
 
 **Measured** on one contract and range, each tool from an empty directory along its own quickstart
