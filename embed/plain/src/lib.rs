@@ -215,6 +215,8 @@ struct Engine {
     nest: Arc<TabNest>,
     verifier: Option<Arc<Verifier>>,
     follows: bool,
+    /// A `nuthatch.toml` nest's `start_block`; `None` for a nest with no config to compare with.
+    configured_start: Option<Option<u64>>,
     hydrated: Option<Hydrated>,
     /// The NID and data identity `files` compute, as a node would from the same directory.
     identity: Value,
@@ -817,6 +819,7 @@ fn build(
         Err(e) => json!({"error": format!("{e:#}")}),
     };
     let start = spec.start.unwrap_or_default();
+    let configured_start = c.contract.is_none().then_some(spec.start);
     let narrowed = spec.narrowed.clone().unwrap_or_default();
     let budget = c.memory_mib.map(TabBudget::mib).unwrap_or_default();
     let mut nest = young::open_nest(store, cellar.clone(), spec, start, budget)?;
@@ -855,6 +858,7 @@ fn build(
         follows: c
             .follow
             .unwrap_or(c.mirror.as_ref().is_none_or(|m| m.postcard.is_none())),
+        configured_start,
         hydrated,
         identity,
         cellar,
@@ -955,7 +959,13 @@ fn step(engine: &mut Engine) -> Result<Value, Fault> {
     }
     let follow = engine.follow.get_or_insert_with(|| {
         let (nest, rpc) = (engine.nest.clone(), engine.rpc.clone());
-        Box::pin(async move { nest.follow(&*rpc).await })
+        let configured = engine.configured_start;
+        Box::pin(async move {
+            if let Some(start) = configured {
+                nest.record_history_flag(start)?;
+            }
+            nest.follow(&*rpc).await
+        })
     });
     match drive(follow.as_mut())? {
         Driven::Blocked(v) => Ok(v),

@@ -69,7 +69,8 @@ publishes no `nuthatch_jemalloc_*` gauges. Prefer the glibc build where it runs;
 The SHA-256 sidecar beside each tarball tells you the file did not corrupt in transit, and nothing
 more: whoever could replace the tarball could replace the sidecar in the same breath. Every release
 binary therefore carries a **build provenance attestation**, signed by GitHub's identity for the
-workflow run that produced it and recorded in a public transparency log. It needs no key from us:
+workflow run that produced it and recorded in a public transparency log. It needs no key from us,
+only the [GitHub CLI](https://cli.github.com) signed in with your own account (`gh auth login`):
 
 ```sh
 gh attestation verify nuthatch-x86_64-unknown-linux-gnu.tar.gz --repo nuthatch-org/nuthatch \
@@ -114,6 +115,20 @@ This is the only route on a platform without a prebuilt binary, and for the `sca
 rustup toolchain install 1.95.0
 cargo +1.95.0 install --git https://github.com/nuthatch-org/nuthatch nuthatch
 ```
+
+You also need a C toolchain **and `make`**. The default build compiles jemalloc (`tikv-jemallocator`,
+the allocator the RSS budget depends on, see `src/main.rs`) from source, and its build script runs
+`./configure && make`. A minimal Debian or Ubuntu image has neither; without `make` the build stops
+partway with an error like `failed to execute command: No such file or directory ... "make"` from
+`jemalloc-sys`. Install them first:
+
+```sh
+sudo apt-get update && sudo apt-get install -y build-essential curl git   # Debian / Ubuntu
+# Fedora/RHEL: sudo dnf groupinstall "Development Tools"    macOS: xcode-select --install
+```
+
+`make` cannot be dropped from this path: jemalloc is load-bearing for the footprint budget, and the
+prebuilt binaries and container images need no compiler at all.
 
 The toolchain pin is load-bearing. `rust-toolchain.toml` pins 1.95.0 because `dbsp` hits a
 next-trait-solver ICE on 1.97, and **that file does not apply to `cargo install --git`**, which builds

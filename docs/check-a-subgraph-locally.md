@@ -75,8 +75,8 @@ the view with the reason.
 
 Most large subgraph repositories (Uniswap v3, Aave, Balancer v2) do not keep a `subgraph.yaml`. They keep
 a `*.template.yaml` with `{{network}}`-style placeholders and render it per network at build time.
-`init --from-subgraph` needs the rendered file and says so only obliquely (`manifest declares no
-network on any EVM dataSource`, or `subgraph manifest is not valid YAML`). Render it first with the
+`init --from-subgraph` needs the rendered file and refuses an unrendered template by name (`this looks
+like an unrendered template, not a manifest`, with the offending line). Render it first with the
 repository's own tool (mustache or handlebars, see its `package.json`), write the result next to the
 `abis/` directory, and point `init` at it. A deployed subgraph's IPFS CID needs no rendering.
 

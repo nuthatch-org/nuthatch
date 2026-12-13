@@ -10,9 +10,23 @@ runs:
     - shell: bash
       run: |
         set -euo pipefail
-        # Refresh the package index first: runner lists can be stale, and install fails on an unknown package.
-        sudo apt-get update -qq
-        sudo apt-get install -y -qq --no-install-recommends mold >/dev/null
+        # mold is only a link-speed optimisation, so a flaky runner mirror must not fail the job (the
+        # merge-group run for #3310 died on "E: Unable to locate package mold" right after a quiet update).
+        # Refresh the index first (runner lists can be stale), retry, and fall back to the default linker.
+        installed=false
+        for attempt in 1 2 3; do
+          if sudo apt-get update -o Acquire::Retries=3 \
+            && sudo apt-get install -y -qq --no-install-recommends mold >/dev/null; then
+            installed=true
+            break
+          fi
+          echo "::warning::mold install attempt $attempt failed"
+          sleep $((attempt * 5))
+        done
+        if [ "$installed" != true ]; then
+          echo "::warning::mold unavailable, linking with the default linker"
+          exit 0
+        fi
         mold --version
         # The CARGO_TARGET_<triple>_RUSTFLAGS env var REPLACES any [target.<triple>] rustflags, it does not
         # append to them. The repo has no host-triple rustflags (embed/.cargo/config.toml only sets

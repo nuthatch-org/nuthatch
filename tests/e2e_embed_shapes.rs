@@ -23,7 +23,7 @@ use serde_json::{json, Value};
 const DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/embed-shapes");
 const SCAFFOLD: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/scaffold");
 /// As `tests/e2e_tab_answers.rs` masks them: the clock, the version, the NID and the getLogs pacing.
-const MASKED: [&str; 7] = [
+const MASKED: [&str; 8] = [
     "fetch_window_blocks",
     "version",
     "last_poll_unixtime",
@@ -31,6 +31,8 @@ const MASKED: [&str; 7] = [
     "seconds_since_seal_progress",
     "seconds_since_progress",
     "nid",
+    // The tab holds no record of whether its start is the deployment; a node does.
+    "history_from_deployment",
 ];
 
 /// One shape: its nest, the chain as each era serves it, and what is asked after each era.

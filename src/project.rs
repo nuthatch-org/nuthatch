@@ -1107,16 +1107,19 @@ async fn init_from_subgraph(source: &str, args: &InitArgs) -> Result<()> {
         );
     }
     for u in &unresolved {
+        // Say the name `[[factories]] template =` takes: the settled alias in nuthatch.toml, not the
+        // manifest's own spelling (`AToken` vs `a_token`).
+        let template_name = template_alias.get(&u.template).unwrap_or(&u.template);
         if u.candidates.is_empty() {
             say!(
                 "  ⚠ template `{}` has no creating event in this manifest - it will index \
                  nothing until you add a [[factories]] rule",
-                u.template
+                template_name
             );
         } else {
             say!(
                 "  ⚠ template `{}` needs a creating event; candidates:\n      {}",
-                u.template,
+                template_name,
                 u.candidates.join("\n      ")
             );
         }
@@ -1198,6 +1201,15 @@ async fn fetch_and_vendor_abi(
     };
     let parsed: serde_json::Value = serde_json::from_str(&raw)
         .with_context(|| format!("ABI `{}` ({key}) is not JSON", abi_ref.name))?;
+    // graph-node accepts a Hardhat/Foundry artifact (`{"abi": [...], "bytecode": ...}`) wherever a
+    // manifest names an ABI file, and Aave v3 and Balancer v2 ship that shape. Vendor the array, as
+    // `read_local_abi` does for `init --abi`.
+    let parsed = match parsed {
+        serde_json::Value::Object(mut o) if o.get("abi").is_some_and(|a| a.is_array()) => {
+            o.remove("abi").unwrap_or_default()
+        }
+        other => other,
+    };
     if !parsed.is_array() {
         notes.push(format!(
             "ABI `{}` is not a JSON array - vendored as-is, but the registry may reject it",

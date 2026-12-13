@@ -20,6 +20,8 @@
         "provenance": {
           "as_of": 26245870,
           "sealed_through": 26245806,
+          "first_indexed": 26239807,
+          "history_from_deployment": true,
           "source": "hot+sealed",
           "registry_hash": "0x94ba85b9815a879678bac1e89f20ed71cd246c099fff458967e3398d0f88f4c3",
           "entities": null
@@ -4093,6 +4095,8 @@
         "provenance": {
           "as_of": 26245870,
           "sealed_through": 26245806,
+          "first_indexed": 26239807,
+          "history_from_deployment": true,
           "source": "hot+sealed",
           "registry_hash": "0x94ba85b9815a879678bac1e89f20ed71cd246c099fff458967e3398d0f88f4c3",
           "entities": null
@@ -4127,6 +4131,8 @@
         "provenance": {
           "as_of": 26245870,
           "sealed_through": 26245806,
+          "first_indexed": 26239807,
+          "history_from_deployment": true,
           "source": "hot+sealed",
           "registry_hash": "0x94ba85b9815a879678bac1e89f20ed71cd246c099fff458967e3398d0f88f4c3",
           "entities": null
@@ -4152,6 +4158,8 @@
         "provenance": {
           "as_of": 26245870,
           "sealed_through": 26245806,
+          "first_indexed": 26239807,
+          "history_from_deployment": true,
           "source": "hot+sealed",
           "registry_hash": "0x94ba85b9815a879678bac1e89f20ed71cd246c099fff458967e3398d0f88f4c3",
           "entities": null
@@ -5376,6 +5384,8 @@
         "provenance": {
           "as_of": 26245870,
           "sealed_through": 26245806,
+          "first_indexed": 26239807,
+          "history_from_deployment": true,
           "source": "hot+sealed",
           "registry_hash": "0x94ba85b9815a879678bac1e89f20ed71cd246c099fff458967e3398d0f88f4c3",
           "entities": [
@@ -5408,6 +5418,8 @@
         "provenance": {
           "as_of": 26245870,
           "sealed_through": 26245806,
+          "first_indexed": 26239807,
+          "history_from_deployment": true,
           "source": "hot+sealed",
           "registry_hash": "0x94ba85b9815a879678bac1e89f20ed71cd246c099fff458967e3398d0f88f4c3",
           "entities": [
@@ -5452,6 +5464,8 @@
         "provenance": {
           "as_of": 26245870,
           "sealed_through": 26245806,
+          "first_indexed": 26239807,
+          "history_from_deployment": true,
           "source": "hot+sealed",
           "registry_hash": "0x94ba85b9815a879678bac1e89f20ed71cd246c099fff458967e3398d0f88f4c3",
           "entities": [
@@ -5490,6 +5504,8 @@
         "provenance": {
           "as_of": 26245870,
           "sealed_through": 26245806,
+          "first_indexed": 26239807,
+          "history_from_deployment": true,
           "source": "hot+sealed",
           "registry_hash": "0x94ba85b9815a879678bac1e89f20ed71cd246c099fff458967e3398d0f88f4c3",
           "entities": [
