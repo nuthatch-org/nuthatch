@@ -134,7 +134,13 @@ async fn main() -> Result<()> {
 
 async fn run(command: cli::Command) -> Result<()> {
     match command {
-        cli::Command::Init(args) => project::init(args).await,
+        cli::Command::Init(args) => {
+            let (json, began) = (args.json, std::time::Instant::now());
+            let result = project::init(args).await;
+            // Before main reports an error, so the line follows the outcome either way.
+            nuthatch::feedback::print("init", began.elapsed(), json);
+            result
+        }
         cli::Command::Count(a) => nuthatch::count::run(a).await, // RFC-0054 hook
         cli::Command::Add(args) => project::add(args).await,
         // **One command for 1..N nests** (RFC-0032). The runtime hosts a single nest or many; which
@@ -143,7 +149,8 @@ async fn run(command: cli::Command) -> Result<()> {
         // means one nest, and the pre-2.0 `mounts dev` split is gone.
         cli::Command::Dev(args) => {
             if args.detach {
-                return nuthatch::detach::start(
+                let began = std::time::Instant::now();
+                let result = nuthatch::detach::start(
                     &args.dir,
                     &args.listen,
                     args.json,
@@ -151,80 +158,10 @@ async fn run(command: cli::Command) -> Result<()> {
                         .then(|| std::time::Duration::from_secs(args.wait_timeout)),
                 )
                 .await;
+                nuthatch::feedback::print("dev", began.elapsed(), args.json);
+                return result;
             }
-            // Before anything binds, so every listener this process opens is recorded (#3095).
-            nuthatch::audit_log::install(&args.audit)?;
-            nuthatch::analytics::check_engine_choice(
-                std::env::var(nuthatch::analytics::ENV_ENGINE).ok().as_deref(),
-            )?;
-            let dir = std::path::PathBuf::from(&args.dir);
-            if dir.join(nuthatch::runtime::MOUNTS_FILE).exists()
-                || dir.join(nuthatch::runtime::LEGACY_ROOST_FILE).exists()
-            {
-                if args.publish_target.is_some() {
-                    anyhow::bail!(
-                        "--publish-target mirrors a single nest; a runtime directory publishes per \
-                         mount, from `[mounts.publish]` in mounts.toml (RFC-0052 S2)"
-                    );
-                }
-                if args.audit_rpc.is_some() {
-                    anyhow::bail!(
-                        "--audit-rpc audits a single nest; for a runtime directory run `nuthatch \
-                         audit sealed --dir <nest>` against each nest instead"
-                    );
-                }
-                if args.bloom_check.is_some() {
-                    anyhow::bail!(
-                        "--bloom-check is read by a single nest's `dev`, not by a runtime directory"
-                    );
-                }
-                if args.history_source.is_some() {
-                    anyhow::bail!(
-                        "--history-source backfills a single nest; a runtime directory reads every \
-                         mount's history from its chain's RPC (docs/history-from-xatu.md)"
-                    );
-                }
-                for (flag, set) in [
-                    ("--trace-rpc", !args.trace_rpc.is_empty()),
-                    ("--write-token-env", args.write_token_env.is_some()),
-                ] {
-                    if set {
-                        anyhow::bail!("{flag} serves an address-history nest, which runs alone, not in a runtime");
-                    }
-                }
-                let flight = args.flight();
-                let hosts = nuthatch::host_names::HostNames::declared(
-                    &args.local_host,
-                    &args.public_host,
-                )?;
-                runtime::dev(
-                    dir,
-                    args.listen,
-                    args.rpc,
-                    args.rpc_fallback,
-                    args.backfill,
-                    args.seal_direct,
-                    args.concurrency,
-                    args.ipfs_window_deadline,
-                    args.ipfs,
-                    args.state_rpc,
-                    args.window,
-                    args.no_admin,
-                    args.fail_fast,
-                    nuthatch::freshness::Freshness::from_flags(
-                        args.poll_interval,
-                        args.finality_only,
-                    ),
-                    args.cors,
-                    args.registry,
-                    args.max_bundle_mb,
-                    flight,
-                    hosts,
-                )
-                .await
-            } else {
-                indexer::dev(*args).await
-            }
+            run_dev_foreground(args).await
         }
         cli::Command::Serve(args) if args.runtime.is_some() || args.follow.is_some() => {
             nuthatch::audit_log::install(&args.audit)?;
@@ -937,6 +874,108 @@ fn caveats(out: &analytics::QueryOutput) -> Vec<String> {
         ));
     }
     lines
+}
+
+/// Foreground `dev`. The feedback line is printed once, at the first of: the first indexed row (the
+/// moment the operator can tell it worked), or the command ending (failure, or a clean stop before
+/// any row). It is never repeated; a signal that kills the process outright prints nothing more.
+async fn run_dev_foreground(args: Box<cli::DevArgs>) -> Result<()> {
+    let (listen, json, began) = (args.listen.clone(), args.json, std::time::Instant::now());
+    let watch =
+        nuthatch::feedback::enabled(json, std::env::var("NUTHATCH_NO_FEEDBACK").ok().as_deref());
+    let inner = dev_foreground_inner(args);
+    tokio::pin!(inner);
+    let mut printed = !watch;
+    let landed = nuthatch::detach::rows_landed(&listen);
+    tokio::pin!(landed);
+    loop {
+        tokio::select! {
+            result = &mut inner => {
+                if !printed {
+                    nuthatch::feedback::print("dev", began.elapsed(), json);
+                }
+                return result;
+            }
+            () = &mut landed, if !printed => {
+                printed = true;
+                nuthatch::feedback::print("dev", began.elapsed(), json);
+            }
+        }
+    }
+}
+
+async fn dev_foreground_inner(args: Box<cli::DevArgs>) -> Result<()> {
+    // Before anything binds, so every listener this process opens is recorded (#3095).
+    nuthatch::audit_log::install(&args.audit)?;
+    nuthatch::analytics::check_engine_choice(
+        std::env::var(nuthatch::analytics::ENV_ENGINE)
+            .ok()
+            .as_deref(),
+    )?;
+    let dir = std::path::PathBuf::from(&args.dir);
+    if dir.join(nuthatch::runtime::MOUNTS_FILE).exists()
+        || dir.join(nuthatch::runtime::LEGACY_ROOST_FILE).exists()
+    {
+        if args.publish_target.is_some() {
+            anyhow::bail!(
+                "--publish-target mirrors a single nest; a runtime directory publishes per \
+                 mount, from `[mounts.publish]` in mounts.toml (RFC-0052 S2)"
+            );
+        }
+        if args.audit_rpc.is_some() {
+            anyhow::bail!(
+                "--audit-rpc audits a single nest; for a runtime directory run `nuthatch \
+                 audit sealed --dir <nest>` against each nest instead"
+            );
+        }
+        if args.bloom_check.is_some() {
+            anyhow::bail!(
+                "--bloom-check is read by a single nest's `dev`, not by a runtime directory"
+            );
+        }
+        if args.history_source.is_some() {
+            anyhow::bail!(
+                "--history-source backfills a single nest; a runtime directory reads every \
+                 mount's history from its chain's RPC (docs/history-from-xatu.md)"
+            );
+        }
+        for (flag, set) in [
+            ("--trace-rpc", !args.trace_rpc.is_empty()),
+            ("--write-token-env", args.write_token_env.is_some()),
+        ] {
+            if set {
+                anyhow::bail!(
+                    "{flag} serves an address-history nest, which runs alone, not in a runtime"
+                );
+            }
+        }
+        let flight = args.flight();
+        let hosts = nuthatch::host_names::HostNames::declared(&args.local_host, &args.public_host)?;
+        runtime::dev(
+            dir,
+            args.listen,
+            args.rpc,
+            args.rpc_fallback,
+            args.backfill,
+            args.seal_direct,
+            args.concurrency,
+            args.ipfs_window_deadline,
+            args.ipfs,
+            args.state_rpc,
+            args.window,
+            args.no_admin,
+            args.fail_fast,
+            nuthatch::freshness::Freshness::from_flags(args.poll_interval, args.finality_only),
+            args.cors,
+            args.registry,
+            args.max_bundle_mb,
+            flight,
+            hosts,
+        )
+        .await
+    } else {
+        indexer::dev(*args).await
+    }
 }
 
 /// Whether text logs may carry colour codes: only to a terminal, and never when `NO_COLOR` is set

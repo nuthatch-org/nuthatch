@@ -178,6 +178,8 @@ mod graph_scaffold_id;
 mod graph_schema_golden;
 #[path = "header_calls_dense_range.rs"]
 mod header_calls_dense_range;
+#[path = "init_dev_feedback.rs"]
+mod init_dev_feedback;
 #[path = "init_subgraph_artifact_abi.rs"]
 mod init_subgraph_artifact_abi;
 #[path = "init_subgraph_legacy_abi.rs"]

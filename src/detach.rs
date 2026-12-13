@@ -400,6 +400,25 @@ async fn first_rows(client: &reqwest::Client, url: &str) -> Option<Option<u64>> 
     None
 }
 
+/// Resolve once the foreground `dev` serving at `listen` reports a first indexed row on its own
+/// `/ready` (loopback only; any mount's, for a runtime). Used to place the feedback line. Polls
+/// every second and never resolves if rows never land: the caller races it against the command.
+pub async fn rows_landed(listen: &str) {
+    let url = local_url(listen);
+    let Ok(client) = reqwest::Client::builder()
+        .timeout(Duration::from_secs(2))
+        .build()
+    else {
+        return std::future::pending().await;
+    };
+    loop {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        if first_rows(&client, &url).await.is_some() {
+            return;
+        }
+    }
+}
+
 /// Start `nuthatch dev` with the same arguments, less `--detach` and `--json`, in its own session,
 /// and return once it serves.
 pub async fn start(dir: &str, listen: &str, json: bool, wait_rows: Option<Duration>) -> Result<()> {
@@ -457,7 +476,9 @@ pub async fn start(dir: &str, listen: &str, json: bool, wait_rows: Option<Durati
         .stdin(std::process::Stdio::null())
         .stdout(log.try_clone()?)
         .stderr(log)
-        .env("NO_COLOR", "1");
+        .env("NO_COLOR", "1")
+        // The parent prints the feedback line once, in the user's terminal; the child's is not wanted.
+        .env("NUTHATCH_NO_FEEDBACK", "1");
     {
         use std::os::unix::process::CommandExt as _;
         // SAFETY: setsid is async-signal-safe. A new session has no controlling terminal, so
