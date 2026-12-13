@@ -1562,6 +1562,7 @@ mod tests {
             block_hash: hash_of(block),
             tx_hash: hash_of(block),
             log_index,
+            tx_index: None,
         }
     }
 
@@ -1878,6 +1879,7 @@ mod tests {
                 block_timestamp: stamp_of(10),
                 timestamps: true,
                 log_index: nuthatch_decode::registry::TX_CALL_ROW_LOG_INDEX_BASE,
+                tx_index: None,
                 tx_hash: FORK_B.into(),
                 address: TOKEN.into(),
             };
@@ -1950,6 +1952,7 @@ mod tests {
                 block_timestamp: stamp_of(10),
                 timestamps: true,
                 log_index: nuthatch_decode::registry::CALL_ROW_LOG_INDEX_BASE,
+                tx_index: None,
                 tx_hash: String::new(),
                 address: TOKEN.into(),
             }])

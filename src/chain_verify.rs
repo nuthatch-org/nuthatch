@@ -136,6 +136,7 @@ fn decoded_logs(auditor: &Auditor, b: u64, hash: B256, body: &Body) -> BTreeMap<
                 block_hash: format!("{hash:#x}"),
                 tx_hash: format!("{tx_hash:#x}"),
                 log_index: index,
+                tx_index: None,
             };
             index += 1;
             // `decode` matches the nest's contract decoders only, as the indexer's own decode does.
@@ -583,6 +584,7 @@ mod tests {
                     block_hash: format!("{:#x}", chain[1].hash),
                     tx_hash: format!("{:#x}", chain[1].tx_hashes[0]),
                     log_index: 0,
+                    tx_index: None,
                 };
                 let row = auditor.registry.decode(&log).unwrap().unwrap();
                 row.to_json().to_string()
@@ -774,6 +776,7 @@ mod tests {
                     block_hash: format!("{:#x}", chain[1].hash),
                     tx_hash,
                     log_index,
+                    tx_index: None,
                 };
                 let row = auditor.registry.decode(&log).unwrap().unwrap();
                 row.to_json().to_string()
@@ -893,6 +896,7 @@ mod tests {
                     block_hash: format!("{:#x}", chain[1].hash),
                     tx_hash,
                     log_index,
+                    tx_index: None,
                 };
                 let row = auditor.registry.decode(&log).unwrap().unwrap();
                 row.to_json().to_string()

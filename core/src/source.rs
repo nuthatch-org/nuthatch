@@ -290,6 +290,7 @@ mod log_filter_tests {
             block_hash: "0x01".into(),
             tx_hash: "0x02".into(),
             log_index: 0,
+            tx_index: None,
         };
         let plain = LogFilter::new(&["0xabc".to_string()], &["0xddf2".to_string()]).unwrap();
         assert!(plain.matches(&log("0x01")));

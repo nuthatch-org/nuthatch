@@ -1070,6 +1070,7 @@ mod tests {
             block_timestamp: 1_700_000_000 + block,
             timestamps: true,
             log_index: log,
+            tx_index: None,
             tx_hash: format!("0x{:064x}", block * 1_000 + log),
             address: "0xaf88d065e77c8cc2239327c5edb3a432268e5831".into(),
         };

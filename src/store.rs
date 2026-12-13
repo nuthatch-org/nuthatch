@@ -54,6 +54,38 @@ pub trait HotStore: nuthatch_core::store::HotStore {
     fn feed_stream(&self, _out: &mut dyn std::io::Write) -> Result<Option<FeedDeltas>> {
         Ok(None)
     }
+
+    /// #3278: the `transactionIndex` the source gave for the log at `(block, log_index)`, from the
+    /// local sidecar ([`crate::tx_index`]), never from a row. `Some(0)` is a real first transaction;
+    /// `None` means no source this nest read that log from gave one (a Xatu file or a mirror, a range
+    /// sealed before the sidecar existed, or a backend without a sidecar). Never answer 0 for `None`:
+    /// an `eth_getLogs` answer that needs the field and gets `None` must say it does not know.
+    fn tx_index_for(&self, _block: u64, _log_index: u64) -> Result<Option<u64>> {
+        Ok(None)
+    }
+
+    /// [`HotStore::tx_index_for`] for every log in blocks `from..=to` at once, keyed
+    /// `(block, log_index)`: one read for a whole `eth_getLogs` range. A log missing from the map has
+    /// no known index (`None`), exactly as [`HotStore::tx_index_for`] would answer it.
+    fn tx_indexes_in(
+        &self,
+        _from: u64,
+        _to: u64,
+    ) -> Result<std::collections::BTreeMap<(u64, u64), u64>> {
+        Ok(Default::default())
+    }
+
+    /// Clear the sidecar over blocks `from..=to` and record `known`, each
+    /// `(block, log_index, tx_index)`: what one committed window's logs knew. A no-op where the
+    /// backend keeps no sidecar.
+    fn replace_tx_indexes(&self, _from: u64, _to: u64, _known: &[(u64, u64, u64)]) -> Result<()> {
+        Ok(())
+    }
+
+    /// Drop every sidecar entry above `block`, as a reorg to `block` does with rows.
+    fn drop_tx_indexes_above(&self, _block: u64) -> Result<()> {
+        Ok(())
+    }
 }
 
 impl HotStore for Store {
@@ -67,6 +99,26 @@ impl HotStore for Store {
 
     fn feed_stream(&self, out: &mut dyn std::io::Write) -> Result<Option<FeedDeltas>> {
         feed_stream(self, out).map(Some)
+    }
+
+    fn tx_index_for(&self, block: u64, log_index: u64) -> Result<Option<u64>> {
+        crate::tx_index::get(self.database(), block, log_index)
+    }
+
+    fn tx_indexes_in(
+        &self,
+        from: u64,
+        to: u64,
+    ) -> Result<std::collections::BTreeMap<(u64, u64), u64>> {
+        crate::tx_index::range(self.database(), from, to)
+    }
+
+    fn replace_tx_indexes(&self, from: u64, to: u64, known: &[(u64, u64, u64)]) -> Result<()> {
+        crate::tx_index::replace(self.database(), from, to, known)
+    }
+
+    fn drop_tx_indexes_above(&self, block: u64) -> Result<()> {
+        crate::tx_index::drop_above(self.database(), block)
     }
 }
 
@@ -83,6 +135,22 @@ impl<T: HotStore + ?Sized> HotStore for Arc<T> {
     }
     fn feed_stream(&self, out: &mut dyn std::io::Write) -> Result<Option<FeedDeltas>> {
         (**self).feed_stream(out)
+    }
+    fn tx_index_for(&self, block: u64, log_index: u64) -> Result<Option<u64>> {
+        (**self).tx_index_for(block, log_index)
+    }
+    fn tx_indexes_in(
+        &self,
+        from: u64,
+        to: u64,
+    ) -> Result<std::collections::BTreeMap<(u64, u64), u64>> {
+        (**self).tx_indexes_in(from, to)
+    }
+    fn replace_tx_indexes(&self, from: u64, to: u64, known: &[(u64, u64, u64)]) -> Result<()> {
+        (**self).replace_tx_indexes(from, to, known)
+    }
+    fn drop_tx_indexes_above(&self, block: u64) -> Result<()> {
+        (**self).drop_tx_indexes_above(block)
     }
 }
 

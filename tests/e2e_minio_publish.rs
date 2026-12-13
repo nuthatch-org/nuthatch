@@ -109,6 +109,7 @@ fn row(table: &str, block: u64, log_index: u64, value: u64) -> String {
         block_timestamp: 1_700_000_000 + block,
         timestamps: true,
         log_index,
+        tx_index: None,
         tx_hash: format!("0x{block:064x}"),
         address: "0xaa".into(),
     }

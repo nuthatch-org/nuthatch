@@ -313,6 +313,7 @@ impl Gate {
             },
             timestamps: v.get("block_timestamp").is_some(),
             log_index: head.log_index,
+            tx_index: None,
             tx_hash: String::new(),
             address: String::new(),
         }
@@ -970,6 +971,7 @@ mod tests {
             block_timestamp: 1_700_000_000,
             timestamps: true,
             log_index,
+            tx_index: None,
             tx_hash: "0xt".into(),
             address: "0xa".into(),
         }

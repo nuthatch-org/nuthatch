@@ -392,6 +392,7 @@ impl CallContext {
             block_timestamp: self.block_timestamp,
             timestamps: self.timestamps,
             log_index: self.call_index,
+            tx_index: None,
             tx_hash: self.tx_hash.clone(),
             address: format!("0x{}", hex::encode(to)),
         }

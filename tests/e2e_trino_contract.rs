@@ -137,6 +137,7 @@ fn row(table: &str, block: u64, value: u128, sender: Option<[u8; 20]>) -> String
         block_timestamp: 1_700_000_000 + block,
         timestamps: true,
         log_index: 0,
+        tx_index: None,
         tx_hash: format!("0x{block:064x}"),
         address: "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48".into(),
     }
