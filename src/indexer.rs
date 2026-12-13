@@ -115,6 +115,10 @@ pub async fn dev(args: DevArgs) -> Result<()> {
         if upstream.is_empty() {
             anyhow::bail!("--json-rpc has no upstream to forward to: pass --json-rpc-upstream");
         }
+        // An upstream named on the command line is in no indexing pool, so no other check reaches it.
+        if !args.json_rpc_upstream.is_empty() {
+            crate::json_rpc::verify_upstreams(&upstream, config.nest.chain_id).await?;
+        }
         config.json_rpc = Some(upstream);
     }
     if let Some(note) = chains::keyless_caveat(
@@ -6514,6 +6518,7 @@ pub async fn backfill_direct_pipelined_with(
             .collect();
         if let Some(store) = extras.store {
             record_tx_indexes(store, fetch_from, w_to, &rows)?;
+            record_undecoded(store, &undecoded)?;
         }
         if !final_pass {
             note_undecoded(
@@ -7079,6 +7084,7 @@ pub async fn backfill_direct_factory_with(
         let (mut rows, found, undecoded) = decoded;
         if let Some(store) = extras.store {
             record_tx_indexes(store, fetch_from, chunk_to, &rows)?;
+            record_undecoded(store, &undecoded)?;
         }
         if !final_pass {
             note_undecoded(
@@ -9402,6 +9408,13 @@ fn decode_or_note(
 /// #3278: record what a seal-direct window's decoded rows knew of their transaction positions in the
 /// local sidecar ([`crate::tx_index`]), replacing whatever it held for blocks `from..=to`. The sealed
 /// rows themselves never carry it.
+/// Persist which blocks held a log that matched a declared event and did not decode, before the
+/// window commits, so `/rpc` still knows after a restart that it does not hold that row.
+fn record_undecoded(store: &dyn crate::store::HotStore, undecoded: &[Undecoded]) -> Result<()> {
+    let blocks: Vec<u64> = undecoded.iter().map(|u| u.block).collect();
+    store.mark_undecoded_blocks(&blocks)
+}
+
 fn record_tx_indexes(
     store: &dyn crate::store::HotStore,
     from: u64,

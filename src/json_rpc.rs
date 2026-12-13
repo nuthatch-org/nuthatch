@@ -51,6 +51,9 @@ pub struct Coverage {
     /// Whether any declared event's log has failed to decode since start. Such a log is a row the
     /// nest does not hold, so no range can be called complete once one has been seen.
     pub undecoded: bool,
+    /// Whether the persisted decode-failure marker covers a block of the filter's range (or could not
+    /// be read). Survives a restart, which the in-memory count above does not.
+    pub range_undecoded: bool,
 }
 
 /// A parsed `eth_getLogs` filter the nest could consider answering.
@@ -232,6 +235,47 @@ fn log_object(
     Ok(Some(Value::Object(o)))
 }
 
+/// How long one `eth_chainId` check of an explicit upstream may take.
+const CHAIN_ID_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Refuse any of `urls` that is not on chain `expected`, or whose chain cannot be read. An upstream
+/// the operator named for forwarding is not in the indexing pool, so nothing else has checked it: a
+/// mainnet nest forwarding `eth_call` to another chain would answer wrongly with no error. Unlike
+/// the indexing pool, an unreachable upstream is refused too, since this route has no fallback.
+pub async fn verify_upstreams(urls: &[String], expected: u64) -> anyhow::Result<()> {
+    let client = reqwest::Client::builder()
+        .timeout(CHAIN_ID_TIMEOUT)
+        .user_agent(concat!("nuthatch/", env!("CARGO_PKG_VERSION")))
+        .build()?;
+    for url in urls {
+        let shown = crate::rpc::redact_url(url);
+        let body = json!({"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]});
+        let reply: Value = client
+            .post(url)
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| anyhow::anyhow!("--json-rpc-upstream {shown} did not answer eth_chainId: {}", e.without_url()))?
+            .json()
+            .await
+            .map_err(|_| anyhow::anyhow!("--json-rpc-upstream {shown} answered eth_chainId with something that is not JSON"))?;
+        let got = reply
+            .get("result")
+            .and_then(Value::as_str)
+            .and_then(|h| u64::from_str_radix(h.trim_start_matches("0x"), 16).ok())
+            .ok_or_else(|| {
+                anyhow::anyhow!("--json-rpc-upstream {shown} gave no readable chain id")
+            })?;
+        if got != expected {
+            anyhow::bail!(
+                "--json-rpc-upstream {shown} is on chain {got}, but this nest indexes chain {expected}; \
+                 /rpc is not served. Point it at a node for chain {expected}"
+            );
+        }
+    }
+    Ok(())
+}
+
 /// The JSON-RPC node a nest serves: what it can answer itself, and where the rest goes.
 pub struct Node {
     upstream: Vec<String>,
@@ -290,6 +334,9 @@ impl Node {
     pub fn eligible(&self, f: &Filter, cov: &Coverage) -> Result<Vec<&EventDecoder>, &'static str> {
         if cov.undecoded {
             return Err("a log failed to decode");
+        }
+        if cov.range_undecoded {
+            return Err("a log in this range failed to decode");
         }
         let nest_start = cov.start.ok_or("no recorded start block")?;
         if f.to > cov.sealed_through {
@@ -618,7 +665,13 @@ async fn local_logs(
         .ok()
         .flatten()
         .and_then(|v| v.parse().ok());
+    // Fail closed: a marker that cannot be read is a range that is not proven complete.
+    let range_undecoded = s
+        .store
+        .has_undecoded_in(filter.from, filter.to)
+        .unwrap_or(true);
     let cov = Coverage {
+        range_undecoded,
         start,
         sealed_through: s.store.sealed_through(),
         // This nest's own count where the runtime names it; a solo nest is the whole process.
@@ -789,6 +842,11 @@ mod tests {
     /// A nest with the Graph staking contract declared from block 100, sealed through 200 with logs
     /// at 120, 150 and 150 (two in one block), and a mock upstream holding the same logs.
     async fn fixture(tx_index_on_150: Option<u64>) -> Fixture {
+        fixture_with(tx_index_on_150, &[]).await
+    }
+
+    /// [`fixture`] over a store that, in an earlier run, recorded a decode failure in each of `bad`.
+    async fn fixture_with(tx_index_on_150: Option<u64>, bad: &[u64]) -> Fixture {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("abis")).unwrap();
         std::fs::write(dir.path().join("abis/staking.json"), ABI).unwrap();
@@ -831,6 +889,11 @@ mod tests {
             )
             .unwrap(),
         );
+        {
+            // The earlier run: it records the failure and exits, closing the store.
+            let before = crate::store::Store::open(&dir.path().join("t.redb")).unwrap();
+            crate::store::HotStore::mark_undecoded_blocks(&before, bad).unwrap();
+        }
         let mut state = crate::serve::bare_state(dir.path());
         state.store.set_meta("start_block", "100").unwrap();
         state.store.set_meta("sealed_through", "200").unwrap();
@@ -879,6 +942,41 @@ mod tests {
 
     fn covered() -> Value {
         json!({"fromBlock":"0x64","toBlock":"0xc8","address":STAKING,"topics":[topic0()]})
+    }
+
+    /// A decode failure recorded before a restart (the in-memory count is zero again) keeps the
+    /// affected range going upstream; a range without one is still answered by the nest.
+    #[tokio::test]
+    async fn an_explicit_upstream_must_be_on_the_nests_chain() {
+        let m = mock().await; // answers eth_chainId with 0x1
+        verify_upstreams(std::slice::from_ref(&m.url), 1)
+            .await
+            .expect("matching chain serves");
+        let e = verify_upstreams(std::slice::from_ref(&m.url), 42161)
+            .await
+            .unwrap_err();
+        assert!(
+            format!("{e}").contains("is on chain 1, but this nest indexes chain 42161"),
+            "{e}"
+        );
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let dead = format!("http://{}", l.local_addr().unwrap());
+        drop(l);
+        let e = verify_upstreams(&[dead], 1).await.unwrap_err();
+        assert!(format!("{e}").contains("did not answer eth_chainId"), "{e}");
+    }
+
+    #[tokio::test]
+    async fn a_decode_failure_recorded_before_a_restart_forwards_its_range() {
+        let f = fixture_with(Some(5), &[150]).await;
+        let hit = call(&f, get_logs(1, covered())).await;
+        assert_eq!(f.mock.getlogs(), 1, "the range holds a failure: forwarded");
+        assert_eq!(hit["result"].as_array().unwrap().len(), 3);
+        let clean =
+            json!({"fromBlock":"0x64","toBlock":"0x8c","address":STAKING,"topics":[topic0()]});
+        let got = call(&f, get_logs(2, clean)).await;
+        assert_eq!(f.mock.getlogs(), 1, "a range with no failure stays local");
+        assert_eq!(got["result"].as_array().unwrap().len(), 1);
     }
 
     #[tokio::test]
@@ -1175,6 +1273,7 @@ mod tests {
             start: Some(100),
             sealed_through: 200,
             undecoded: false,
+            range_undecoded: false,
         };
         let filter = parse_filter(&json!([covered()])).unwrap();
         assert_eq!(f.node.eligible(&filter, &cov).unwrap().len(), 1);
