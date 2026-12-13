@@ -34,6 +34,12 @@ pub async fn retry_pause(pause: Duration) {
     crate::time::sleep(pause).await;
 }
 
+#[cfg(any(test, feature = "test-hooks"))]
+tokio::task_local! {
+    // The block count of each header read the bloom check makes, scoped to one test future.
+    pub static BLOOM_HEADER_READS: std::cell::RefCell<Vec<usize>>;
+}
+
 /// Max block numbers per `eth_getBlockByNumber` JSON-RPC batch. Many providers cap batch size and
 /// **silently drop** an oversized batch (returning nothing), which the strict no-partial-map guard
 /// then correctly rejects - so a dense window that needs 1000+ distinct timestamps would fail on such
@@ -2887,6 +2893,8 @@ impl<T: Transport> RpcClient<T> {
         while start <= to {
             let end = to.min(start.saturating_add(BLOOM_HEADER_BATCH - 1));
             let blocks: Vec<u64> = (start..=end).collect();
+            #[cfg(any(test, feature = "test-hooks"))]
+            let _ = BLOOM_HEADER_READS.try_with(|r| r.borrow_mut().push(blocks.len()));
             let headers = match self.block_headers(&blocks).await {
                 Ok(h) => h,
                 Err(e) => {
@@ -2899,12 +2907,23 @@ impl<T: Transport> RpcClient<T> {
                     return Ok(Vec::new());
                 }
             };
-            positive.extend(blocks.iter().copied().filter(|b| {
-                headers
-                    .get(b)
+            for b in blocks {
+                match headers
+                    .get(&b)
                     .and_then(|h| bloom_may_match(h, addresses, topic0s, topics))
-                    .unwrap_or(false)
-            }));
+                {
+                    Some(true) => positive.push(b),
+                    Some(false) => {}
+                    // A header without a readable bloom says nothing, so the window is not verified.
+                    None => {
+                        self.bloom.unchecked.fetch_add(1, Ordering::Relaxed);
+                        tracing::warn!(
+                            "bloom check: header for block {b} has no readable logsBloom; empty answer for {from}..={to} accepted unchecked"
+                        );
+                        return Ok(Vec::new());
+                    }
+                }
+            }
             start = end + 1;
         }
         let (Some(&first), Some(&last)) = (positive.first(), positive.last()) else {

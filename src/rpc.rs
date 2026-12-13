@@ -4138,7 +4138,7 @@ mod batch_width_tests {
 /// `--bloom-check`: an empty `eth_getLogs` is read against the headers' `logsBloom`.
 #[cfg(test)]
 mod bloom_check_tests {
-    use super::{RpcClient, RETRY_PAUSES};
+    use super::{RpcClient, BLOOM_HEADER_BATCH, BLOOM_HEADER_READS, RETRY_PAUSES};
     use alloy_primitives::{hex, Bloom, BloomInput};
     use axum::{routing::post, Json, Router};
     use serde_json::{json, Value};
@@ -4156,6 +4156,8 @@ mod bloom_check_tests {
         get_logs: usize,
         get_logs_ranges: Vec<(String, String)>,
         header_calls: usize,
+        /// Blocks whose header is served without a `logsBloom`.
+        bare: HashSet<u64>,
     }
 
     /// A server whose headers carry a `logsBloom` holding ADDR and TOPIC for `hits`, and nothing for
@@ -4178,9 +4180,13 @@ mod bloom_check_tests {
                             bloom.accrue(BloomInput::Raw(&hex::decode(ADDR).unwrap()));
                             bloom.accrue(BloomInput::Raw(&hex::decode(TOPIC).unwrap()));
                         }
-                        json!({"number": format!("0x{b:x}"), "hash": format!("0x{b:064x}"),
+                        let mut h = json!({"number": format!("0x{b:x}"), "hash": format!("0x{b:064x}"),
                             "timestamp": format!("0x{:x}", b * 10),
-                            "logsBloom": hex::encode_prefixed(bloom.as_slice())})
+                            "logsBloom": hex::encode_prefixed(bloom.as_slice())});
+                        if state.lock().unwrap().bare.contains(&b) {
+                            h.as_object_mut().unwrap().remove("logsBloom");
+                        }
+                        h
                     };
                     let block_of = |item: &Value| {
                         u64::from_str_radix(
@@ -4340,6 +4346,44 @@ mod bloom_check_tests {
             st.get_logs_ranges.last().unwrap(),
             &("0x5".to_string(), "0x9c4".to_string()),
             "re-asked over the first to the last allowed block"
+        );
+    }
+
+    /// The header read is capped at BLOOM_HEADER_BATCH blocks per call, not left to the transport's
+    /// own chunking: a 2600-block empty window takes four reads of 800, 800, 800 and 200 blocks.
+    #[tokio::test]
+    async fn a_wide_window_reads_its_headers_in_capped_batches() {
+        let (url, _) = endpoint(HashSet::new(), vec![]).await;
+        let c = RpcClient::new(vec![url]).unwrap();
+        c.set_bloom_check(1);
+        let reads = BLOOM_HEADER_READS
+            .scope(std::cell::RefCell::new(Vec::new()), async {
+                let (blocks, _) = ask(&c, 0, 2599).await;
+                assert!(blocks.is_empty());
+                BLOOM_HEADER_READS.with(|r| r.borrow().clone())
+            })
+            .await;
+        assert_eq!(reads, vec![800, 800, 800, 200]);
+        assert!(reads.iter().all(|&n| n as u64 <= BLOOM_HEADER_BATCH));
+        assert_eq!(c.bloom_stats().negative, 1);
+    }
+
+    /// A header without a `logsBloom` says nothing either way: the window is accepted unchecked,
+    /// not counted as verified empty.
+    #[tokio::test]
+    async fn a_header_without_a_logs_bloom_leaves_the_window_unchecked() {
+        let (url, state) = endpoint(HashSet::new(), vec![]).await;
+        state.lock().unwrap().bare.insert(105);
+        let c = RpcClient::new(vec![url]).unwrap();
+        c.set_bloom_check(2);
+        let (blocks, pauses) = ask(&c, 100, 110).await;
+        assert!(blocks.is_empty());
+        assert!(pauses.is_empty(), "{pauses:?}");
+        assert_eq!(state.lock().unwrap().get_logs, 1, "no re-ask");
+        let s = c.bloom_stats();
+        assert_eq!(
+            (s.windows, s.unchecked, s.negative, s.retries, s.accepted),
+            (1, 1, 0, 0, 0)
         );
     }
 
