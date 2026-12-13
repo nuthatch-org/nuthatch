@@ -260,7 +260,7 @@ impl Config {
         let raw = std::fs::read_to_string(&path).map_err(|e| {
             let absent = e.kind() == std::io::ErrorKind::NotFound;
             let e = anyhow::Error::new(e).context(format!(
-                "no {CONFIG_FILE} in {} - run `nuthatch init` first",
+                "no {CONFIG_FILE} in {} - run `nuthatch init` first, or pass `--dir`",
                 dir.display()
             ));
             if absent {
@@ -388,7 +388,7 @@ impl Config {
         let path = dir.join(CONFIG_FILE);
         let raw = std::fs::read_to_string(&path).with_context(|| {
             format!(
-                "no {CONFIG_FILE} in {} - run `nuthatch init` first",
+                "no {CONFIG_FILE} in {} - run `nuthatch init` first, or pass `--dir`",
                 dir.display()
             )
         })?;

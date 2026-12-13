@@ -7,6 +7,24 @@
 [![nuthatch-org/nuthatch MCP server](https://glama.ai/mcp/servers/nuthatch-org/nuthatch/badges/score.svg)](https://glama.ai/mcp/servers/nuthatch-org/nuthatch)
 · Website: [nuthatch-indexer.com](https://nuthatch-indexer.com)
 
+## Five-minute path
+
+```sh
+curl -fsSL https://nuthatch-indexer.com/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
+mkdir weth-nest && cd weth-nest
+nuthatch init 0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2 --chain mainnet --alias weth
+nuthatch dev --detach --wait-rows --backfill 300
+nuthatch sql "SELECT count(*) FROM weth__transfer"
+```
+
+`init` prints `✓ ABI resolved via Sourcify`, and `dev` prints `✓ nuthatch dev is serving at http://127.0.0.1:8288`.
+The query returns a single row, the number of WETH `Transfer` events indexed so far. That first count is
+partial: `--wait-rows` returns at the first indexed row, not when the backfill has caught up, so run the
+query again in a few seconds and the number grows. `nuthatch stop` stops it. Install notes, other
+platforms and the full walk-through are below and in [docs/install.md](docs/install.md); for your own
+contract see [docs/quickstart-your-contract.md](docs/quickstart-your-contract.md).
+
 **Measured** on one contract and range, each tool from an empty directory along its own quickstart
 (WETH, 1,000 blocks, 49,354 logs, one keyless RPC; method and caveats in the
 [comparison](docs/comparison-time-to-first-query.md), 17 November 2026, nuthatch 5.22.0):
