@@ -292,7 +292,9 @@ nuthatch doctor --rpc https://your-endpoint.example --address 0xADDR
 
 The last line on stderr is a "Worked? Broke?" pair of prefilled GitHub issue links (version, OS,
 architecture, command and duration; no paths, hosts or addresses). Nothing is sent: it only prints.
-`--json` omits it, and `NUTHATCH_NO_FEEDBACK=1` turns it off.
+`--json` omits it, and `NUTHATCH_NO_FEEDBACK=1` turns it off. `nuthatch init` and `nuthatch dev` print
+the same line, under the same two rules: `init` at the end (success or failure), `dev --detach` when it
+returns, and a foreground `dev` once, when the first rows land (or when it ends, if none did).
 
 **Use your own endpoint for anything you care about** - your own node, or a paid provider:
 
