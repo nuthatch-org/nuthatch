@@ -186,9 +186,9 @@ fn collect_skill_md(dir: &Path, out: &mut Vec<(String, PathBuf)>) {
 
 #[test]
 fn committed_cli_reference_is_not_stale() {
-    // The reference documents the default build; `flight` adds `--flight`, so its leg leaves this
-    // to the default one.
-    if cfg!(feature = "flight") {
+    // The reference documents the default build; `flight` adds `--flight` and `verifiable` adds
+    // `repro`, so their legs leave this to the default one.
+    if cfg!(feature = "flight") || cfg!(feature = "verifiable") {
         return;
     }
     let committed = std::fs::read_to_string(skill_dir().join("cli-reference.md"))
