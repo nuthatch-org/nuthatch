@@ -49,6 +49,8 @@ mod diff_range;
 mod diff_story;
 #[path = "doc_command_check.rs"]
 mod doc_command_check;
+#[path = "doctor_feedback.rs"]
+mod doctor_feedback;
 #[path = "e2e_bare_help.rs"]
 mod e2e_bare_help;
 #[path = "e2e_cli_errors.rs"]

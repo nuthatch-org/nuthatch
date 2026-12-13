@@ -273,6 +273,10 @@ measured, not taken from the provider's documentation:
 nuthatch doctor --rpc https://your-endpoint.example --address 0xADDR
 ```
 
+The last line on stderr is a "Worked? Broke?" pair of prefilled GitHub issue links (version, OS,
+architecture, command and duration; no paths, hosts or addresses). Nothing is sent: it only prints.
+`--json` omits it, and `NUTHATCH_NO_FEEDBACK=1` turns it off.
+
 **Use your own endpoint for anything you care about** - your own node, or a paid provider:
 
 ```sh
