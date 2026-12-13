@@ -50,6 +50,25 @@ nuthatch dev --detach --wait-rows --backfill 300
 nuthatch sql "SELECT count(*) FROM weth__transfer"
 ```
 
+**Needs `curl` (and `git`, until `init --from` stops needing it) on the machine; nothing else.**
+
+**How long it takes (measured 15 December 2026, nuthatch 5.25.6, three cold runs each on Debian 13 and
+Ubuntu 24.04 in a docker-less rootfs with an empty `HOME` and no caches, one host, one network, not a
+fresh VM).** Seconds, min / median / max over the 3 runs on each:
+
+| step | Debian 13 | Ubuntu 24.04 |
+|---|---|---|
+| install | 2.0 / 2.1 / 2.2 | 2.0 / 2.0 / 2.1 |
+| `init` | 2.9 / 22.2 / 22.4 | 21.9 / 22.0 / 22.2 |
+| `dev --detach --wait-rows --backfill 300` | 0.78 / 0.79 / 0.81 | 0.78 / 0.80 / 0.80 |
+| `sql` | 0.03 / 0.04 / 0.04 | 0.03 / 0.03 / 0.04 |
+| **total** | **5.9 / 25.1 / 25.3** | **24.8 / 24.8 / 25.2** |
+
+`init` took about 2.5 s in 3 of the 8 runs we made (one of them is the Debian 5.9 s total) and about 22 s in
+the other 5, with the same command; we have not isolated why. Your time depends on your link and on
+the bundled public RPCs: `init` prints an ETA, and `--wait-rows` gives up after 300 s (exit 11, the nest
+keeps running). Six runs on one host, so a floor and a typical case, not a promise.
+
 `dev --detach` runs in the background and returns once the first row is indexed, so the query works in
 the same terminal. `sql` asks the running instance on `127.0.0.1:8288`; if `dev` was started with
 `--listen 127.0.0.1:8299` (because 8288 is taken), add `--url http://127.0.0.1:8299` to `sql` and `mcp`.
