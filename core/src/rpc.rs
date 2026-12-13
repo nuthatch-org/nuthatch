@@ -1011,7 +1011,13 @@ pub fn bloom_recovered_message(from: u64, to: u64, url: &str, logs: usize) -> St
 }
 
 /// The info line for a window whose empty answer stood after the re-asks.
-pub fn bloom_accepted_message(from: u64, to: u64, retries: usize, allowed: usize, n: u64) -> String {
+pub fn bloom_accepted_message(
+    from: u64,
+    to: u64,
+    retries: usize,
+    allowed: usize,
+    n: u64,
+) -> String {
     format!(
         "bloom check: eth_getLogs for {from}..={to} stayed empty over {retries} re-ask(s) though {allowed} of its headers' logsBloom allowed a match; accepted as bloom false positive(s) ({n} window(s) so far)"
     )
