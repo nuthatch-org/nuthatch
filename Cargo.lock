@@ -4969,7 +4969,7 @@ dependencies = [
 
 [[package]]
 name = "nuthatch"
-version = "5.25.5"
+version = "5.25.6"
 dependencies = [
  "Inflector",
  "alloy-consensus",
