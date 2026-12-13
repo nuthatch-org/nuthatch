@@ -967,7 +967,7 @@ and `--concurrency`):
 | `--listen` | bind address. Defaults to `127.0.0.1:8288` |
 | `--rpc` | override configured endpoints without editing config. Repeatable. Single-chain runtimes only (ambiguous once a runtime spans chains) |
 | `--rpc-fallback` | endpoint(s) asked only while every other endpoint is failing. Repeatable. Put a paid key here behind free endpoints and it bills only for what they could not answer. Otherwise endpoints share the load round-robin, so a paid key in `--rpc` takes its share of every call. Single-chain runtimes only |
-| `--bloom-check [N]` | when a window's `eth_getLogs` comes back empty, read its blocks' header `logsBloom` and, if one allows a log of this nest, ask again (up to N times, default 2, backing off 200 ms and doubling, on another endpoint when the pool has one). Off unless given. `dev` of a single nest only. See [Checking an empty answer against the bloom](#checking-an-empty-answer-against-the-bloom) |
+| `--bloom-check [N]` | for every block a window's `eth_getLogs` answer holds no log for (all of them when it comes back empty), read the header `logsBloom` and, if one allows a log of this nest, ask again over those blocks (up to N times, default 2, backing off 200 ms and doubling, on another endpoint when the pool has one). Off unless given. `dev` of a single nest only. See [Checking an answer against the bloom](#checking-an-answer-against-the-bloom) |
 | `--history-source xatu` | **Since 5.24.2.** Read old logs and block timestamps from ethPandaOps' public Xatu Parquet, the RPC for the tail and anything it lacks. Ethereum mainnet only; off unless named. No checksum is checked on the files; two blocks per file are spot-checked against the RPC, a sample only. [Details and trust limit](history-from-xatu.md#log-content-the-trust-model) |
 | `--seal-direct` | backfill finalised history straight to Parquet, bypassing the hot store. Prerequisite for `--concurrency`; the storage path alone is not a speedup. Current figures: [benchmarks.md](benchmarks.md) |
 | `--concurrency` | concurrent window fetches during seal-direct backfill. 8-16 against your own node; low on rate-limited public RPC |
@@ -1038,21 +1038,21 @@ bundle hash, so it neither invalidates segment reuse nor forces a re-index.
 
 ---
 
-## Checking an empty answer against the bloom
+## Checking an answer against the bloom
 
-An empty `[]` from `eth_getLogs` is a valid answer, so nuthatch believes it. A provider that is behind, or serving from a lagging backend, answers `[]` for blocks that do hold logs, and the gap is then sealed. `--bloom-check` is a way to catch that, off by default:
+An empty `[]` from `eth_getLogs` is a valid answer, so nuthatch believes it. A provider that is behind, or serving from a lagging backend, answers `[]` for blocks that do hold logs, or answers a window `[m-1, m]` with block m-1's logs and silently leaves out block m, and the gap is then sealed. `--bloom-check` is a way to catch that, off by default:
 
 ```
 nuthatch dev --bloom-check
 ```
 
-When a window comes back with **no** logs, nuthatch fetches the headers of its blocks and tests each `logsBloom` for the nest's addresses and event topics. A bloom has no false negatives, so if none matches the window is empty for certain and nothing more happens. If some block's bloom matches, the window is asked again, over the span of the blocks that matched, up to N times (`--bloom-check 3` for three), after a pause of 200 ms that doubles each time, and on an endpoint other than the ones that already answered empty when the pool has one. A re-ask that returns logs replaces the empty answer (the log line says so, at `warn`).
+For every block the answer holds **no** log for (every block of the window when it comes back empty), nuthatch fetches the header and tests its `logsBloom` for the nest's addresses and event topics. A bloom has no false negatives, so if none matches those blocks hold nothing for certain and nothing more happens. If some block's bloom matches, those blocks are asked again, over the span of the ones that matched, up to N times (`--bloom-check 3` for three), after a pause of 200 ms that doubles each time, and on an endpoint other than the ones that already answered when the pool has one. A re-ask that returns a log in one of the matching blocks is merged into the answer, duplicates dropped, in block and log order (the log line says so, at `warn`), and matching blocks still without a log are asked again while re-asks are left.
 
-A bloom also has false positives: a sparse address tests positive in about a quarter of the blocks it has nothing to do with. So an answer still empty after N re-asks is **accepted**, and counted: the first one and every hundredth after it logs an `info` line starting `bloom check:` with the running total.
+A bloom also has false positives: a sparse address tests positive in about a quarter of the blocks it has nothing to do with. So an answer still without a log in those blocks after N re-asks is **accepted** as it came, and counted: the first one and every hundredth after it logs an `info` line starting `bloom check:` with the running total.
 
-What it costs, per window that came back empty: one batch of `eth_getBlockByNumber` calls (one header per block in the window) and, if a bloom matched, N more `eth_getLogs` plus the backoff. Windows that hold any log cost nothing. A busy contract rarely has an empty window; a sparse one has mostly empty windows, and wide windows make the header batch large. The PR that added it carries measurements.
+What it costs, per window: one `eth_getBlockByNumber` per block the answer holds no log for, in batches of at most 800, and, if a bloom matched, N more `eth_getLogs` plus the backoff. A window with a log in every block costs nothing; a two-block tip window with one block's logs costs one header. A sparse contract has mostly empty windows, and wide windows make the header reads many.
 
-Limits: a window that holds some logs but misses others is not checked (the headers would have to be fetched for every window); only `nuthatch dev` on a single nest reads the flag, and a runtime directory refuses it; on a pool of one endpoint a re-ask goes to the same endpoint.
+Limits: only `nuthatch dev` on a single nest reads the flag, and a runtime directory refuses it; on a pool of one endpoint a re-ask goes to the same endpoint.
 
 ## Running an unlisted EVM chain
 

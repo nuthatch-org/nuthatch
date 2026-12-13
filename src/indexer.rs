@@ -107,7 +107,7 @@ pub async fn dev(args: DevArgs) -> Result<()> {
     if let Some(n) = args.bloom_check {
         rpc.set_bloom_check(n as usize);
         tracing::info!(
-            "bloom check on: an empty eth_getLogs answer a header's logsBloom contradicts is asked again up to {n} time(s)"
+            "bloom check on: blocks omitted from an eth_getLogs answer with a matching logsBloom are re-asked up to {n} time(s)"
         );
     }
     // Every endpoint must be on this nest's chain before a single block is indexed (issue #150): a

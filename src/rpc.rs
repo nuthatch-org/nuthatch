@@ -4135,7 +4135,7 @@ mod batch_width_tests {
     }
 }
 
-/// `--bloom-check`: an empty `eth_getLogs` is read against the headers' `logsBloom`.
+/// `--bloom-check`: blocks without logs are checked against their header `logsBloom`.
 #[cfg(test)]
 mod bloom_check_tests {
     use super::{RpcClient, BLOOM_HEADER_BATCH, BLOOM_HEADER_READS, RETRY_PAUSES};
@@ -4156,6 +4156,7 @@ mod bloom_check_tests {
         get_logs: usize,
         get_logs_ranges: Vec<(String, String)>,
         header_calls: usize,
+        header_blocks: Vec<u64>,
         /// Blocks whose header is served without a `logsBloom`.
         bare: HashSet<u64>,
     }
@@ -4197,7 +4198,11 @@ mod bloom_check_tests {
                     };
                     match &req {
                         Value::Array(items) => {
-                            state.lock().unwrap().header_calls += 1;
+                            {
+                                let mut s = state.lock().unwrap();
+                                s.header_calls += 1;
+                                s.header_blocks.extend(items.iter().map(block_of));
+                            }
                             Json(Value::Array(
                                 items
                                     .iter()
@@ -4415,16 +4420,224 @@ mod bloom_check_tests {
         assert_eq!(c.bloom_stats(), Default::default());
     }
 
-    /// An answer that holds a log is not second-guessed, so a window that is not empty costs nothing.
+    /// The tip race a user hit: a lagging provider answers [100, 101] with block 100's log and
+    /// silently leaves out block 101, whose bloom holds the address. The answer is not empty, yet the
+    /// missing block is asked again on the other provider, over that block alone, and merged.
     #[tokio::test]
-    async fn an_answer_with_logs_costs_no_header_calls() {
-        let (url, state) = endpoint([105, 107].into(), vec![vec![105]]).await;
+    async fn a_partially_omitted_window_recovers_from_another_endpoint() {
+        let hits = HashSet::from([100, 101]);
+        let (first, first_state) = endpoint(hits.clone(), vec![vec![100]]).await;
+        let (second, second_state) = endpoint(hits, vec![vec![101]]).await;
+        let c = RpcClient::new(vec![first, second]).unwrap();
+        c.set_bloom_check(2);
+        let (blocks, pauses) = ask(&c, 100, 101).await;
+        assert_eq!(
+            blocks,
+            vec![100, 101],
+            "block 101 recovered, block 100 not doubled"
+        );
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(
+            pauses.len(),
+            1,
+            "one backoff before the one re-ask: {pauses:?}"
+        );
+        assert_eq!(first_state.lock().unwrap().get_logs, 1);
+        let second = second_state.lock().unwrap();
+        assert_eq!(second.get_logs, 1, "the re-ask went to the other provider");
+        assert_eq!(
+            second.get_logs_ranges,
+            vec![("0x65".into(), "0x65".into())],
+            "and only over the block the answer left out"
+        );
+        let s = c.bloom_stats();
+        assert_eq!(
+            (s.windows, s.retries, s.recovered, s.accepted),
+            (1, 1, 1, 0)
+        );
+    }
+
+    /// A block missing from a non-empty answer whose bloom rules the nest out is empty for certain:
+    /// one header read for that block alone, no re-ask, no pause.
+    #[tokio::test]
+    async fn a_negative_bloom_on_the_trailing_block_needs_no_retry() {
+        let (url, state) = endpoint([100].into(), vec![vec![100]]).await;
         let c = RpcClient::new(vec![url]).unwrap();
         c.set_bloom_check(2);
-        let (blocks, _) = ask(&c, 100, 110).await;
-        assert_eq!(blocks, vec![105]);
+        let (blocks, pauses) = ask(&c, 100, 101).await;
+        assert_eq!(blocks, vec![100]);
+        assert!(pauses.is_empty());
+        let state = state.lock().unwrap();
+        assert_eq!(state.get_logs, 1);
+        assert_eq!(state.header_blocks, vec![101]);
+        let s = c.bloom_stats();
+        assert_eq!((s.windows, s.negative, s.retries), (1, 1, 0));
+    }
+
+    /// The bloom of the left-out block allows a match but no provider ever has a log there: after
+    /// the re-asks the answer stands as it came (a bloom false positive), counted, never an error.
+    #[tokio::test]
+    async fn a_partial_answer_the_retries_never_mend_is_accepted_as_it_came() {
+        let hits = HashSet::from([100, 101]);
+        let (first, first_state) = endpoint(hits.clone(), vec![vec![100]]).await;
+        let (second, second_state) = endpoint(hits, vec![]).await;
+        let c = RpcClient::new(vec![first, second]).unwrap();
+        c.set_bloom_check(2);
+        let (blocks, pauses) = ask(&c, 100, 101).await;
+        assert_eq!(blocks, vec![100]);
+        assert_eq!(pauses.len(), 2, "{pauses:?}");
+        let asks = first_state.lock().unwrap().get_logs + second_state.lock().unwrap().get_logs;
+        assert_eq!(asks, 1 + 2, "the ask and two re-asks");
+        let s = c.bloom_stats();
+        assert_eq!(
+            (s.windows, s.retries, s.recovered, s.accepted, s.negative),
+            (1, 2, 0, 1, 0)
+        );
+    }
+
+    /// A re-ask that mends one left-out block but still lacks another does not end the check: the
+    /// next re-ask spans the block still without a log, and both are merged.
+    #[tokio::test]
+    async fn a_partly_mended_window_keeps_asking_for_the_blocks_still_missing() {
+        let (url, state) = endpoint(
+            [100, 101, 102].into(),
+            vec![vec![100], vec![101], vec![102]],
+        )
+        .await;
+        let c = RpcClient::new(vec![url]).unwrap();
+        c.set_bloom_check(3);
+        let (blocks, pauses) = ask(&c, 100, 102).await;
+        assert_eq!(blocks, vec![100, 101, 102]);
+        assert_eq!(pauses.len(), 2, "{pauses:?}");
+        assert_eq!(
+            state.lock().unwrap().get_logs_ranges[1..],
+            [
+                ("0x65".to_string(), "0x66".to_string()),
+                ("0x66".to_string(), "0x66".to_string())
+            ],
+            "the second re-ask spans only the block still missing"
+        );
+        let s = c.bloom_stats();
+        assert_eq!(
+            (s.windows, s.retries, s.recovered, s.accepted),
+            (1, 2, 1, 0)
+        );
+    }
+
+    /// A partly mended window whose last left-out block never turns up keeps what was mended, uses
+    /// the re-asks left, and counts as recovered, not accepted.
+    #[tokio::test]
+    async fn a_partly_mended_window_keeps_what_it_mended_when_the_retries_run_out() {
+        let (url, _) = endpoint([100, 101, 102].into(), vec![vec![100], vec![101]]).await;
+        let c = RpcClient::new(vec![url]).unwrap();
+        c.set_bloom_check(2);
+        let (blocks, pauses) = ask(&c, 100, 102).await;
+        assert_eq!(blocks, vec![100, 101]);
+        assert_eq!(pauses.len(), 2, "{pauses:?}");
+        let s = c.bloom_stats();
+        assert_eq!((s.retries, s.recovered, s.accepted), (2, 1, 0));
+    }
+
+    /// A re-ask whose only logs are in blocks the answer already held mends nothing: the re-asks go
+    /// on until they run out, and the window is accepted.
+    #[tokio::test]
+    async fn retries_with_only_already_covered_blocks_keep_the_original_answer() {
+        let (url, state) = endpoint(
+            [100, 101, 102, 103].into(),
+            vec![vec![100, 102], vec![102], vec![102]],
+        )
+        .await;
+        let c = RpcClient::new(vec![url]).unwrap();
+        c.set_bloom_check(2);
+        let (blocks, pauses) = ask(&c, 100, 103).await;
+        assert_eq!(blocks, vec![100, 102]);
+        assert_eq!(pauses.len(), 2);
+        assert_eq!(state.lock().unwrap().get_logs, 3);
+        let s = c.bloom_stats();
+        assert_eq!((s.retries, s.recovered, s.accepted), (2, 0, 1));
+    }
+
+    /// The re-ask span runs over a block the answer already held: its log is not doubled, and the
+    /// merged answer is in block order.
+    #[tokio::test]
+    async fn recovered_logs_are_sorted_and_overlap_is_deduplicated() {
+        let (url, _) = endpoint(
+            [100, 101, 102, 103].into(),
+            vec![vec![100, 102], vec![103, 102, 101]],
+        )
+        .await;
+        let c = RpcClient::new(vec![url]).unwrap();
+        c.set_bloom_check(2);
+        let (blocks, _) = ask(&c, 100, 103).await;
+        assert_eq!(blocks, vec![100, 101, 102, 103]);
+        assert_eq!(c.bloom_stats().recovered, 1);
+    }
+
+    /// A 2600-block answer with logs in two blocks reads the headers of the other 2598, still at
+    /// most BLOOM_HEADER_BATCH blocks per call.
+    #[tokio::test]
+    async fn a_wide_partial_window_reads_only_missing_headers_in_capped_batches() {
+        let (url, state) = endpoint([100, 900].into(), vec![vec![100, 900]]).await;
+        let c = RpcClient::new(vec![url]).unwrap();
+        c.set_bloom_check(1);
+        let reads = BLOOM_HEADER_READS
+            .scope(std::cell::RefCell::new(Vec::new()), async {
+                let (blocks, _) = ask(&c, 0, 2599).await;
+                assert_eq!(blocks, vec![100, 900]);
+                BLOOM_HEADER_READS.with(|r| r.borrow().clone())
+            })
+            .await;
+        assert_eq!(reads, vec![800, 800, 800, 198]);
+        assert!(reads.iter().all(|&n| n as u64 <= BLOOM_HEADER_BATCH));
+        let expected: Vec<_> = (0..2600).filter(|b| ![100, 900].contains(b)).collect();
+        let mut read = state.lock().unwrap().header_blocks.clone();
+        read.sort_unstable();
+        assert_eq!(read, expected);
+        assert_eq!(c.bloom_stats().negative, 1);
+    }
+
+    /// A left-out block whose header has no `logsBloom` says nothing: the answer's logs come back
+    /// unchanged, counted unchecked, not verified.
+    #[tokio::test]
+    async fn an_unreadable_bloom_keeps_a_partial_answer_unchecked() {
+        let (url, state) = endpoint([100, 101].into(), vec![vec![100]]).await;
+        state.lock().unwrap().bare.insert(101);
+        let c = RpcClient::new(vec![url]).unwrap();
+        c.set_bloom_check(2);
+        let (blocks, pauses) = ask(&c, 100, 101).await;
+        assert_eq!(blocks, vec![100]);
+        assert!(pauses.is_empty());
+        assert_eq!(state.lock().unwrap().get_logs, 1);
+        let s = c.bloom_stats();
+        assert_eq!(
+            (s.windows, s.unchecked, s.negative, s.retries),
+            (1, 1, 0, 0)
+        );
+    }
+
+    /// An answer with a log in every block of the window leaves nothing to check: no header call.
+    #[tokio::test]
+    async fn an_answer_covering_every_block_costs_no_header_calls() {
+        let (url, state) = endpoint([100, 101].into(), vec![vec![100, 101]]).await;
+        let c = RpcClient::new(vec![url]).unwrap();
+        c.set_bloom_check(2);
+        let (blocks, _) = ask(&c, 100, 101).await;
+        assert_eq!(blocks, vec![100, 101]);
         let s = state.lock().unwrap();
         assert_eq!((s.get_logs, s.header_calls), (1, 0));
+        assert_eq!(c.bloom_stats(), Default::default());
+    }
+
+    /// Off (the default), a partial answer is taken as it comes: one getLogs, no header call.
+    #[tokio::test]
+    async fn without_the_flag_a_partial_answer_costs_no_header_calls() {
+        let (url, state) = endpoint([100, 101].into(), vec![vec![100]]).await;
+        let c = RpcClient::new(vec![url]).unwrap();
+        let (blocks, _) = ask(&c, 100, 101).await;
+        assert_eq!(blocks, vec![100]);
+        let s = state.lock().unwrap();
+        assert_eq!((s.get_logs, s.header_calls), (1, 0));
+        assert_eq!(c.bloom_stats(), Default::default());
     }
 
     /// The measurement behind the PR numbers, against a real chain. Reads the endpoint from

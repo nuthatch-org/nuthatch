@@ -1953,15 +1953,15 @@ pub struct DevArgs {
     #[arg(long = "rpc-fallback", value_name = "URL")]
     pub rpc_fallback: Vec<String>,
 
-    /// Cross-check an empty `eth_getLogs` answer against the block headers' `logsBloom`. When a
-    /// window comes back with no logs but a header's bloom says a log of this nest may be there,
-    /// ask again (up to N times, with backoff, on another endpoint when the pool has one) before
-    /// believing the empty answer. Catches a provider answering `[]` for blocks it has logs for.
-    /// Costs one batch of header calls per window that came back empty, and one more `eth_getLogs`
-    /// per re-ask. A bloom has false positives (about a quarter of the blocks for a sparse
-    /// address), so an answer still empty after N asks is accepted and counted in the log. Off
-    /// unless given; `--bloom-check` alone means 2 re-asks. Only `dev` reads it; a window that
-    /// holds some logs is not checked.
+    /// Cross-check an `eth_getLogs` answer against the block headers' `logsBloom`. When a block of
+    /// the window has no log in the answer (every block, if it came back empty) but its header's
+    /// bloom says a log of this nest may be there, ask again over those blocks (up to N times, with
+    /// backoff, on another endpoint when the pool has one) and merge what comes back. Catches a
+    /// provider answering `[]`, or leaving out its newest block, for blocks it has logs for. Costs
+    /// one header call per block the answer holds no log for, and one more `eth_getLogs` per
+    /// re-ask. A bloom has false positives (about a quarter of the blocks for a sparse address), so
+    /// an answer still without those logs after N asks is accepted and counted in the log. Off
+    /// unless given; `--bloom-check` alone means 2 re-asks. Only `dev` reads it.
     #[arg(
         long = "bloom-check",
         value_name = "RETRIES",
