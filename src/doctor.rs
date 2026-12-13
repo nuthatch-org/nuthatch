@@ -544,6 +544,18 @@ fn catalogue_json(check: &crate::seal::CatalogueCheck) -> Result<String> {
 
 /// `nuthatch doctor` - probe each endpoint and print what it can do.
 pub async fn run(args: crate::cli::DoctorArgs) -> Result<()> {
+    let started = std::time::Instant::now();
+    let json = args.json;
+    run_probe(args).await?;
+    // Text only: `--json` keeps stdout machine-readable. A failed run exits through `?` above.
+    if !json {
+        println!();
+        println!("{}", crate::feedback::line("doctor", started.elapsed()));
+    }
+    Ok(())
+}
+
+async fn run_probe(args: crate::cli::DoctorArgs) -> Result<()> {
     let dir = std::path::Path::new(&args.dir);
     // Catalogue JSON alone is only for `--json` with no `--rpc`. An explicit `--rpc` is still
     // probed; the two results share one object so the live-endpoints gate (JSON array, no
