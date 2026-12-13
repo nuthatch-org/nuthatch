@@ -7,6 +7,18 @@
 [![nuthatch-org/nuthatch MCP server](https://glama.ai/mcp/servers/nuthatch-org/nuthatch/badges/score.svg)](https://glama.ai/mcp/servers/nuthatch-org/nuthatch)
 · Website: [nuthatch-indexer.com](https://nuthatch-indexer.com)
 
+**Polymarket fills, live, two commands.** Every `OrderFilled` on the current Polymarket exchange, as local SQL and Parquet, from the bundled public RPCs, no key:
+
+```sh
+npx -y nuthatch-indexer init 0xe3333700ca9d93003f00f0f71f8515005f6c00aa --chain polygon
+npx -y nuthatch-indexer dev --detach --wait-rows --backfill 300
+```
+
+Or take the ready-made [nest](https://github.com/nuthatch-org/polymarket-nest), whose `fills` view has `price` and a `BUY`/`SELL` side:
+`npx -y nuthatch-indexer init --from https://github.com/nuthatch-org/polymarket-nest`, then
+`npx -y nuthatch-indexer sql --dir polymarket-nest "select * from fills limit 5"`.
+Sample Parquet files to download first: [subgraphs.nuthatch-indexer.com/pm/](https://subgraphs.nuthatch-indexer.com/pm/).
+
 **Measured** on one contract and range, each tool from an empty directory along its own quickstart
 (WETH, 1,000 blocks, 49,354 logs, one keyless RPC; method and caveats in the
 [comparison](docs/comparison-time-to-first-query.md), 17 November 2026, nuthatch 5.22.0):
