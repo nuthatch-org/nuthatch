@@ -173,6 +173,11 @@ async fn run(command: cli::Command) -> Result<()> {
                          audit sealed --dir <nest>` against each nest instead"
                     );
                 }
+                if args.bloom_check.is_some() {
+                    anyhow::bail!(
+                        "--bloom-check is read by a single nest's `dev`, not by a runtime directory"
+                    );
+                }
                 if args.history_source.is_some() {
                     anyhow::bail!(
                         "--history-source backfills a single nest; a runtime directory reads every \
