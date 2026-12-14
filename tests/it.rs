@@ -186,6 +186,8 @@ mod init_subgraph_artifact_abi;
 mod init_subgraph_legacy_abi;
 #[path = "ivm_claims.rs"]
 mod ivm_claims;
+#[path = "jules_queue_verdict_script.rs"]
+mod jules_queue_verdict_script;
 #[path = "launch_copy.rs"]
 mod launch_copy;
 #[path = "lodestar_panel.rs"]
