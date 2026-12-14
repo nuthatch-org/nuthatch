@@ -204,11 +204,15 @@ function exportHost(files) {
   });
 }
 
-async function runExport(t, files) {
+async function runExport(t, files, existingParquet) {
   const { server, hits, url } = await exportHost(files);
   t.after(() => server.close());
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "nuthatch-pm-"));
   const out = path.join(cwd, "out");
+  if (existingParquet) {
+    fs.mkdirSync(out);
+    fs.writeFileSync(path.join(out, existingParquet), parquet);
+  }
   const cache = path.join(cwd, "cache");
   const r = await run(publishedPkg(null), { NUTHATCH_PM_HOST: url, NUTHATCH_NPM_CACHE: cache },
     ["pm", "export", market, "--out", out]);
@@ -230,6 +234,23 @@ test("pm export uses the flat host layout and prints the footer row count withou
   assert.match(r.stdout, /table fills/);
   assert.match(r.stdout, /Feedback:/);
   assert.equal(fs.existsSync(r.cache), false, "no binary was downloaded");
+});
+
+test("pm export defaults to the endpoint documented in npm/README.md", () => {
+  const { DEFAULT_HOST } = require("../bin/pm-export.js");
+  assert.equal(DEFAULT_HOST, "https://subgraphs.nuthatch-indexer.com/pm");
+});
+
+test("pm export sample queries name only the exported file in a reused output directory", async (t) => {
+  const r = await runExport(t, { "/pm/demo-market.parquet": { bytes: parquet } }, "other-market.parquet");
+  assert.equal(r.code, 0, r.stderr);
+  const source = `read_parquet('${path.join(r.out, parquetName)}')`;
+  const queries = r.stdout.split("\n").filter((line) => /^\s*\d+\. /.test(line));
+  assert.deepEqual(queries, [
+    `  1. SELECT count(*) FROM ${source};`,
+    `  2. SELECT * FROM ${source} LIMIT 10;`,
+    `  3. DESCRIBE SELECT * FROM ${source};`,
+  ]);
 });
 
 test("pm export reports when the checksum sidecar is absent", async (t) => {
