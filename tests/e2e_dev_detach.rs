@@ -77,20 +77,20 @@ fn serve_empty_rpc(chain_id: u64) -> String {
 }
 
 fn serve_rpc_with(chain_id: u64, with_logs: bool) -> String {
-    async fn handler(
-        axum::extract::State((chain_id, with_logs)): axum::extract::State<(u64, bool)>,
-        axum::Json(req): axum::Json<Value>,
-    ) -> axum::Json<Value> {
-        axum::Json(match req.as_array() {
-            Some(batch) => Value::Array(
-                batch
-                    .iter()
-                    .map(|r| answer(r, chain_id, with_logs))
-                    .collect(),
-            ),
-            None => answer(&req, chain_id, with_logs),
-        })
-    }
+    serve_rpc_with_answer(move |req| answer(req, chain_id, with_logs))
+}
+
+fn serve_rpc_with_answer(respond: impl Fn(&Value) -> Value + Send + Sync + 'static) -> String {
+    let respond = std::sync::Arc::new(respond);
+    let app = axum::Router::new().fallback(move |axum::Json(req): axum::Json<Value>| {
+        let respond = respond.clone();
+        async move {
+            axum::Json(match req.as_array() {
+                Some(batch) => Value::Array(batch.iter().map(|r| respond(r)).collect()),
+                None => respond(&req),
+            })
+        }
+    });
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
@@ -101,9 +101,6 @@ fn serve_rpc_with(chain_id: u64, with_logs: bool) -> String {
             .unwrap()
             .block_on(async move {
                 let listener = tokio::net::TcpListener::from_std(listener).unwrap();
-                let app = axum::Router::new()
-                    .fallback(handler)
-                    .with_state((chain_id, with_logs));
                 axum::serve(listener, app).await.unwrap();
             })
     });
@@ -181,6 +178,87 @@ fn files_in(dir: &Path) -> Vec<String> {
         .collect();
     names.sort();
     names
+}
+
+#[test]
+fn foreground_dev_recovers_a_tip_log_from_an_initially_empty_answer() {
+    use alloy_primitives::{hex as alloy_hex, Bloom, BloomInput};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    let mut bloom = Bloom::default();
+    for value in [USDC, TRANSFER_TOPIC0] {
+        bloom.accrue(BloomInput::Raw(&alloy_hex::decode(value).unwrap()));
+    }
+    let bloom = alloy_hex::encode_prefixed(bloom.as_slice());
+    let tip_asks = Arc::new(AtomicUsize::new(0));
+    let asks = tip_asks.clone();
+    let rpc = serve_rpc_with_answer(move |req| {
+        let mut reply = answer(req, 42_161, true);
+        let method = req["method"].as_str();
+        if method == Some("eth_getBlockByNumber") && reply["result"]["number"] == hex(TIP) {
+            reply["result"]["logsBloom"] = json!(bloom);
+        }
+        if method == Some("eth_getLogs") && parse(&req["params"][0]["toBlock"]) == TIP {
+            assert_eq!(parse(&req["params"][0]["fromBlock"]), TIP);
+            if asks.fetch_add(1, Ordering::Relaxed) == 0 {
+                reply["result"] = json!([]);
+            }
+        }
+        reply
+    });
+
+    let nest = tempfile::tempdir().unwrap();
+    scaffold_nest(nest.path(), "usdc", USDC);
+    let config = nest.path().join("nuthatch.toml");
+    let toml = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(
+        config,
+        toml.replace("start_block = 1", &format!("start_block = {TIP}")),
+    )
+    .unwrap();
+    let listen = format!("127.0.0.1:{}", free_port());
+    let mut child = Command::new(env!("CARGO_BIN_EXE_nuthatch"))
+        .args([
+            "dev",
+            "--dir",
+            nest.path().to_str().unwrap(),
+            "--rpc",
+            &rpc,
+            "--listen",
+            &listen,
+            "--no-admin",
+        ])
+        .env_remove("NUTHATCH_DETACHED_CHILD")
+        .stdin(Stdio::null())
+        .spawn()
+        .unwrap();
+    let reap = Reap(u64::from(child.id()));
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let ready = loop {
+        assert!(child.try_wait().unwrap().is_none(), "dev exited early");
+        if std::net::TcpStream::connect(&listen).is_ok() {
+            let ready = get_ready(&listen);
+            if ready["last_block"] == TIP {
+                break ready;
+            }
+        }
+        assert!(Instant::now() < deadline, "dev did not commit the tip");
+        std::thread::sleep(Duration::from_millis(25));
+    };
+    drop(reap);
+    child.wait().unwrap();
+    assert_eq!(
+        tip_asks.load(Ordering::Relaxed),
+        2,
+        "the tip must be re-asked"
+    );
+    assert_eq!(
+        ready["first_block_indexed"], TIP,
+        "the recovered log must be stored"
+    );
 }
 
 #[test]

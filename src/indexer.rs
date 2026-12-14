@@ -104,12 +104,18 @@ pub async fn dev(args: DevArgs) -> Result<()> {
         tracing::warn!("{note}");
     }
     let rpc = RpcClient::with_fallbacks(rpc_urls, args.rpc_fallback.clone())?;
-    if let Some(n) = args.bloom_check {
+    if let Some(n) = args.bloom_check.filter(|&n| n > 0) {
         rpc.set_bloom_check(n as usize);
         tracing::info!(
             "bloom check on: blocks omitted from an eth_getLogs answer with a matching logsBloom are re-asked up to {n} time(s)"
         );
     }
+    let rpc = if args.bloom_check.is_none() && std::env::var_os("NUTHATCH_DETACHED_CHILD").is_none()
+    {
+        rpc.with_tip_bloom_check(8, 2)
+    } else {
+        rpc
+    };
     // Every endpoint must be on this nest's chain before a single block is indexed (issue #150): a
     // wrong-network endpoint in the pool corrupts silently, because failover hides it.
     rpc.verify_chain_ids(config.nest.chain_id).await?;
