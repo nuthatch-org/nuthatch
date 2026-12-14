@@ -201,7 +201,7 @@ fn malformed_input_fails_closed() {
             format!("{}\n", review("pete;rm -rf", "APPROVED", HEAD, "10:00:00")),
             good_perms,
         ),
-        ("bad permissions line", good.clone(), "pete write\n"),
+        ("bad permissions line", good.clone(), "pete\twrite\tjunk\n"),
     ] {
         let (ok, out) = decide_raw("neutral", Some(&reviews), Some(perms));
         assert!(!ok, "{what} passed: {out}");
