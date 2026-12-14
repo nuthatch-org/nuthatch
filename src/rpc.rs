@@ -17,6 +17,10 @@ pub type RpcClient = nuthatch_core::rpc::RpcClient<Http>;
 /// operator, so non-negotiable 3 holds.
 const USER_AGENT: &str = concat!("nuthatch/", env!("CARGO_PKG_VERSION"));
 
+/// Bound on the connect phase alone. A dead or blackholed endpoint then costs this before failover,
+/// not the whole request deadline (#3356). Capped by the request timeout for short-lived clients.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+
 /// reqwest, counting into the process's Prometheus series.
 pub struct Http(reqwest::Client);
 
@@ -36,6 +40,7 @@ impl Transport for Http {
     fn build(timeout: Duration) -> anyhow::Result<Self> {
         Ok(Self(
             reqwest::Client::builder()
+                .connect_timeout(CONNECT_TIMEOUT.min(timeout))
                 .timeout(timeout)
                 .user_agent(USER_AGENT)
                 .build()?,
@@ -190,6 +195,15 @@ mod tests {
             *seen.lock().unwrap(),
             vec![concat!("nuthatch/", env!("CARGO_PKG_VERSION")).to_string()]
         );
+    }
+
+    /// #3356: `http2_prior_knowledge` exists only when reqwest is built with its `http2` feature,
+    /// so this fails to compile if Cargo.toml drops it. Without the explicit feature h2 is only
+    /// there when a transitive dependency happens to enable it, so a dependency change could
+    /// silently negotiate down to HTTP/1.1.
+    #[test]
+    fn reqwest_is_built_with_http2() {
+        let _ = reqwest::Client::builder().http2_prior_knowledge();
     }
 
     /// An endpoint that answers every request with `body`.
@@ -2025,6 +2039,60 @@ mod tests {
             elapsed < std::time::Duration::from_secs(12),
             "four hanging endpoints took {elapsed:?} - the checks are not concurrent/bounded, and \
              that time is paid before a single block is indexed"
+        );
+        h.abort();
+    }
+
+    /// The URL, the listener that must stay alive, and the sockets filling its accept queue.
+    type Saturated = (String, tokio::net::TcpListener, Vec<tokio::net::TcpStream>);
+
+    /// A loopback address whose TCP connect hangs: a listener nobody accepts, with its accept queue
+    /// deliberately filled. Unlike a TEST-NET address, which some networks route to a middlebox
+    /// that completes the handshake, this needs no network and no root. `None` when the queue could
+    /// not be filled (a low fd limit), so the caller can say it measured nothing.
+    async fn saturated_listener() -> Option<Saturated> {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut held = Vec::new();
+        for _ in 0..2048 {
+            match tokio::time::timeout(
+                std::time::Duration::from_millis(50),
+                tokio::net::TcpStream::connect(addr),
+            )
+            .await
+            {
+                Ok(Ok(s)) => held.push(s),
+                Ok(Err(_)) => return None,
+                Err(_) => return Some((format!("http://{addr}/"), listener, held)),
+            }
+        }
+        None
+    }
+
+    /// #3356: a request against a blackholed endpoint must fail over inside the connect timeout,
+    /// not wait out the whole request deadline. Before the connect timeout this took the client's
+    /// full 20 s.
+    #[tokio::test]
+    async fn an_unroutable_endpoint_fails_over_within_the_connect_timeout() {
+        let Some((dead, _listener, _held)) = saturated_listener().await else {
+            // The environment could not fill an accept queue, so there is nothing to measure.
+            return;
+        };
+        let (good, h) = fake_rpc(1).await;
+        let c = RpcClient::new(vec![dead, good]).unwrap();
+
+        let started = std::time::Instant::now();
+        let tip = tokio::time::timeout(std::time::Duration::from_secs(10), c.block_number())
+            .await
+            .expect("failover hung past the request deadline")
+            .expect("the healthy endpoint must answer");
+        let elapsed = started.elapsed();
+
+        assert_eq!(tip, HEALTHY_TIP);
+        assert!(
+            elapsed < std::time::Duration::from_secs(6),
+            "a blackholed endpoint held the call for {elapsed:?} - the connect timeout is not \
+             bounding it"
         );
         h.abort();
     }
