@@ -5,6 +5,12 @@
 # `pull_request_target` runs this trusted default-branch workflow with the App key, but PR code is
 # never checked out or executed. Only same-repository PRs by trusted authors are reviewed; others
 # get an explicit neutral required check rather than spending model tokens or waiting forever.
+#
+# **How a fork PR gets through the merge queue.** The neutral check satisfies the PR's required
+# context, and the `queue` job accepts it on the queue commit only when a maintainer (admin, maintain
+# or write permission, not the PR author) has submitted an approving review of the PR's current head
+# and no write-access reviewer has changes requested. Push again and the approval must be renewed. A
+# `/approve` comment is not accepted; the approving review is the supported path.
 name: Jules review
 
 on:
@@ -356,12 +362,14 @@ jobs:
         run: |
           set -euo pipefail
           jq -n --arg sha "$HEAD_SHA" '{name:"Jules approval",head_sha:$sha,status:"completed",conclusion:"neutral",
-            output:{title:"Jules review not available",summary:"Reviews are limited to same-repository pull requests by trusted authors."}}' |
+            output:{title:"Jules review not available",summary:"Reviews are limited to same-repository pull requests by trusted authors. To pass the merge queue, a maintainer must approve this head in a pull request review."}}' |
             gh api --method POST "repos/$REPO/check-runs" --input - > /dev/null
 
-  # A merge-queue commit is never a PR head, so no review is ever posted on it. Every PR entered the
-  # queue with its own `Jules approval` green; this carries the named PR's verdict onto the queue
-  # commit, as the App, and posts red if that verdict is not success.
+  # A merge-queue commit is never a PR head, so no review is ever posted on it. This carries the named
+  # PR's verdict onto the queue commit, as the App: `success` is green; a `neutral` (the `untrusted`
+  # job's verdict on a fork or outside author, which Jules never reviewed) is green only when a
+  # maintainer has approved that exact head (scripts/jules-queue-verdict.sh); anything else, or any
+  # error, is red. Fork code is never checked out here: the script comes from the default branch.
   queue:
     name: Jules approval (merge queue)
     if: github.event_name == 'merge_group'
@@ -377,27 +385,101 @@ jobs:
           permission-checks: write
           permission-pull-requests: read
 
-      - name: carry the PR's verdict onto the queue commit
+      # Never fails the job: whatever it cannot read is left as verdict `error`, which the last step
+      # posts as red.
+      - name: read the PR's verdict
+        id: pr
         shell: bash
         env:
           GH_TOKEN: ${{ steps.jules.outputs.token }}
           REPO: ${{ github.repository }}
           QUEUE_REF: ${{ github.event.merge_group.head_ref }}
-          QUEUE_SHA: ${{ github.event.merge_group.head_sha }}
         run: |
-          set -euo pipefail
+          set -uo pipefail
           pr="$(sed -nE 's#^refs/heads/gh-readonly-queue/.+/pr-([0-9]+)-[0-9a-f]+$#\1#p' <<<"$QUEUE_REF")"
-          [ -n "$pr" ] || { echo "::error::no PR number in $QUEUE_REF"; exit 1; }
-          head="$(gh api "repos/$REPO/pulls/$pr" --jq '.head.sha')"
-          # 4779024 is the Jules App, the source branch protection pins for this context.
-          verdict="$(gh api "repos/$REPO/commits/$head/check-runs?check_name=Jules%20approval&filter=latest" \
-            --jq '[.check_runs[] | select(.app.id == 4779024)][0].conclusion // "missing"')"
+          head="" author="" verdict=error
+          if [ -z "$pr" ]; then
+            echo "::error::no PR number in the queue ref"
+          elif ! target="$(gh api "repos/$REPO/pulls/$pr" --jq '[.head.sha, .user.login] | @tsv')"; then
+            echo "::error::could not read PR #$pr"
+          else
+            IFS=$'\t' read -r head author <<<"$target"
+            if [[ ! "$head" =~ ^[0-9a-f]{40}$ ]] || [[ ! "$author" =~ ^[A-Za-z0-9-]+(\[bot\])?$ ]]; then
+              echo "::error::PR #$pr returned a malformed head or author"; head="" author=""
+            # 4779024 is the Jules App, the source branch protection pins for this context.
+            elif v="$(gh api "repos/$REPO/commits/$head/check-runs?check_name=Jules%20approval&filter=latest" \
+                   --jq '[.check_runs[] | select(.app.id == 4779024)][0].conclusion // "missing"')" &&
+                 [[ "$v" =~ ^[a-z_]+$ ]]; then
+              verdict="$v"
+            else
+              echo "::error::could not read the Jules approval on PR #$pr's head"
+            fi
+          fi
           echo "PR #$pr head $head: Jules approval $verdict"
+          { echo "number=$pr"; echo "head=$head"; echo "author=$author"; echo "verdict=$verdict"; } >> "$GITHUB_OUTPUT"
+
+      # Only a neutral verdict needs the decision script, and only from the default branch: this
+      # event's own sha carries the PR's code.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.pr.outputs.verdict == 'neutral'
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: carry the PR's verdict onto the queue commit
+        if: always() && steps.jules.outputs.token != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.jules.outputs.token }}
+          READ_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          QUEUE_SHA: ${{ github.event.merge_group.head_sha }}
+          PR: ${{ steps.pr.outputs.number }}
+          HEAD: ${{ steps.pr.outputs.head }}
+          AUTHOR: ${{ steps.pr.outputs.author }}
+          VERDICT: ${{ steps.pr.outputs.verdict }}
+        run: |
+          set -uo pipefail
+          verdict="${VERDICT:-error}"
           conclusion=failure
-          if [ "$verdict" = success ]; then conclusion=success; fi
-          payload="$(jq -n --arg sha "$QUEUE_SHA" --arg c "$conclusion" --arg pr "$pr" --arg v "$verdict" \
+          reason="Jules approval is $verdict"
+          if [ "$verdict" = success ]; then
+            conclusion=success
+          elif [ "$verdict" = neutral ]; then
+            # The PR was deliberately not reviewed. Pass it only on a maintainer's approving review of
+            # this head; reviews and permissions are read with the workflow token, as data.
+            reason="neutral verdict, but the maintainer approval could not be checked"
+            if GH_TOKEN="$READ_TOKEN" gh api --paginate "repos/$REPO/pulls/$PR/reviews?per_page=100" \
+                 --jq '.[]' > reviews.jsonl &&
+               logins="$(jq -r '.user.login // empty' reviews.jsonl | sort -u)"; then
+              : > permissions.tsv
+              ok=true
+              while IFS= read -r login; do
+                [ -n "$login" ] || continue
+                if [[ ! "$login" =~ ^[A-Za-z0-9-]+(\[bot\])?$ ]]; then ok=false; break; fi
+                if [[ "$login" == *'[bot]' ]]; then
+                  perm=none
+                else
+                  perm="$(GH_TOKEN="$READ_TOKEN" gh api "repos/$REPO/collaborators/$login/permission" \
+                    --jq '.permission' 2>/dev/null)" || perm=error
+                  [[ "$perm" =~ ^[a-z_]+$ ]] || perm=error
+                fi
+                printf '%s\t%s\n' "$login" "$perm" >> permissions.tsv
+              done <<<"$logins"
+              if [ "$ok" = true ] && [ -f scripts/jules-queue-verdict.sh ]; then
+                decision="$(bash scripts/jules-queue-verdict.sh --verdict neutral --head "$HEAD" \
+                  --author "$AUTHOR" --reviews reviews.jsonl --permissions permissions.tsv)" &&
+                  conclusion=success
+                reason="${decision#*: }"
+                [ -n "$reason" ] || reason="neutral verdict, and the approval check returned nothing"
+              fi
+            fi
+          fi
+          echo "PR #$PR: $conclusion ($reason)"
+          payload="$(jq -n --arg sha "$QUEUE_SHA" --arg c "$conclusion" --arg pr "$PR" --arg v "$verdict" \
+            --arg why "$reason" \
             '{name:"Jules approval",head_sha:$sha,status:"completed",conclusion:$c,
               output:{title:"Merge queue: PR #\($pr) Jules approval is \($v)",
-                      summary:"Carried from the PR head. The review itself ran on the pull request."}}')"
-          gh api --method POST "repos/$REPO/check-runs" --input - <<<"$payload" > /dev/null
+                      summary:"Carried from the PR head. The review itself ran on the pull request. \($why)."}}')"
+          gh api --method POST "repos/$REPO/check-runs" --input - <<<"$payload" > /dev/null || exit 1
           [ "$conclusion" = success ]
