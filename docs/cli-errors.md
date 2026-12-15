@@ -103,7 +103,8 @@ process began, and a pid counts as that `dev` only while it is the same process 
 executable, whatever the file is called. A pid that has exited and not been reaped, belongs to
 another user, or began at another time (after a reboot, say) is treated as gone. `nuthatch stop`
 sends the process SIGTERM and waits for it to finish; with no detached `dev` running for the
-directory it fails with `nest_not_running`. Only a process that is the recorded one by its start
+directory it fails with `nest_not_running`, unless `--dir` was left off and exactly one detached `dev`
+is running elsewhere, which it then stops; with several it names them and asks for `--dir`. Only a process that is the recorded one by its start
 time but whose executable cannot be read is refused rather than signalled, by `stop` and by a
 second `--detach`. When `dev` is not serving in time, `--detach` stops it the same way, with
 SIGKILL only if it has not exited ten seconds after SIGTERM.

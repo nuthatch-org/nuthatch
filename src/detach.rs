@@ -611,19 +611,60 @@ pub async fn start(dir: &str, listen: &str, json: bool, wait_rows: Option<Durati
     Ok(())
 }
 
-/// `nuthatch stop`: SIGTERM to the detached `dev` for `dir`, then wait for it to finish.
-pub async fn stop(dir: &str, json: bool) -> Result<()> {
-    let nest = std::fs::canonicalize(dir)
-        .with_context(|| format!("no directory at {dir}"))
+/// Every detached `dev` of this user still running, as `(state dir, record)`.
+fn running_detached(any_nest_state: &Path) -> Vec<(PathBuf, Record)> {
+    let Some(root) = any_nest_state.parent() else {
+        return Vec::new();
+    };
+    let mut found: Vec<(PathBuf, Record)> = std::fs::read_dir(root)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter_map(|state| read_record(&state).map(|r| (state, r)))
+        .filter(|(_, r)| identify(r.pid, &r.exe, r.started) == Identity::Ours)
+        .collect();
+    found.sort_by(|a, b| a.1.dir.cmp(&b.1.dir));
+    found
+}
+
+/// `nuthatch stop`: SIGTERM to the detached `dev` for `dir`, then wait for it to finish. Without
+/// `--dir`, and with nothing recorded for the cwd, the one detached `dev` that is running is stopped.
+pub async fn stop(dir: Option<&str>, json: bool) -> Result<()> {
+    let mut nest = std::fs::canonicalize(dir.unwrap_or("."))
+        .with_context(|| format!("no directory at {}", dir.unwrap_or(".")))
         .map_err(|e| tag(Code::NoNest, e))?;
-    let state = state_dir(&nest)?;
+    let mut state = state_dir(&nest)?;
     let record_path = state.join(RECORD);
-    let record = match read_record(&state) {
+    let mut record = match read_record(&state) {
         Some(r) if still_ours(&r, &record_path)? => Some(r),
         _ => None,
     };
+    if record.is_none() && dir.is_none() {
+        let mut running = running_detached(&state);
+        if running.len() > 1 {
+            let list: Vec<String> = running
+                .iter()
+                .map(|(_, r)| format!("{} (pid {})", r.dir.display(), r.pid))
+                .collect();
+            return Err(tag(
+                Code::NestNotRunning,
+                anyhow::anyhow!(
+                    "no nuthatch dev started with --detach is running for {}, and several are \
+                     running elsewhere: {} - pass --dir with the nest to stop",
+                    nest.display(),
+                    list.join(", ")
+                ),
+            ));
+        }
+        if let Some((found_state, found)) = running.pop() {
+            state = found_state;
+            nest = found.dir.clone();
+            record = Some(found);
+        }
+    }
     let Some(record) = record else {
-        let _ = std::fs::remove_file(&record_path);
+        let _ = std::fs::remove_file(state.join(RECORD));
         return Err(tag(
             Code::NestNotRunning,
             anyhow::anyhow!(
