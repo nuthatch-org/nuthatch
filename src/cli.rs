@@ -2154,9 +2154,10 @@ impl DevArgs {
 
 #[derive(Args)]
 pub struct StopArgs {
-    /// The directory `nuthatch dev --detach` was started for.
-    #[arg(long, default_value = ".")]
-    pub dir: String,
+    /// The directory `nuthatch dev --detach` was started for. Omitted: the current directory, else the
+    /// one detached `dev` that is running.
+    #[arg(long)]
+    pub dir: Option<String>,
 
     /// Print one JSON object on stdout: `stopped` (the pid), `dir` and `log`.
     #[arg(long)]

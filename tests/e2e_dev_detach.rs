@@ -642,3 +642,68 @@ fn wait_rows_times_out_with_its_own_code_and_leaves_the_nest_running() {
     let (code, _, stderr) = nuthatch(state.path(), &["stop", "--dir", dir]);
     assert_eq!(code, 0, "the nest was left running: {stderr}");
 }
+
+/// A bare `stop` from a directory that is not the nest's stops the one detached `dev` that is running,
+/// rather than reporting nothing for the cwd while the process is alive.
+#[test]
+fn bare_stop_elsewhere_stops_the_single_running_detached_dev() {
+    let rpc = serve_rpc(42_161);
+    let nest = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    scaffold_nest(nest.path(), "usdc", USDC);
+    let listen = format!("127.0.0.1:{}", free_port());
+    let dir = nest.path().to_str().unwrap();
+    let (code, stdout, stderr) = nuthatch(
+        state.path(),
+        &[
+            "dev",
+            "--detach",
+            "--json",
+            "--dir",
+            dir,
+            "--rpc",
+            &rpc,
+            "--listen",
+            &listen,
+            "--no-admin",
+        ],
+    );
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    let started: Value = serde_json::from_str(stdout.trim()).unwrap();
+    let pid = started["pid"].as_u64().unwrap();
+    let _reap = Reap(pid);
+
+    let bare = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_nuthatch"))
+            .args(args)
+            .current_dir(elsewhere.path())
+            .env("XDG_STATE_HOME", state.path())
+            .stdin(Stdio::null())
+            .output()
+            .expect("run nuthatch");
+        (
+            out.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+
+    // An explicit --dir that holds nothing is still an answer about that directory, not a search.
+    let (code, _, stderr) = bare(&["stop", "--dir", elsewhere.path().to_str().unwrap()]);
+    assert_eq!(code, 4, "{stderr}");
+    assert!(
+        !has_exited(pid),
+        "a --dir naming another directory must not stop it"
+    );
+
+    let (code, stdout, stderr) = bare(&["stop", "--json"]);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    let stopped: Value = serde_json::from_str(stdout.trim()).unwrap();
+    assert_eq!(stopped["stopped"], pid);
+    assert_eq!(
+        std::fs::canonicalize(stopped["dir"].as_str().unwrap()).unwrap(),
+        std::fs::canonicalize(nest.path()).unwrap()
+    );
+    assert!(has_exited(pid));
+}

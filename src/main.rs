@@ -211,7 +211,7 @@ async fn run(command: cli::Command) -> Result<()> {
         #[cfg(feature = "watch")]
         cli::Command::Watch(args) => nuthatch::watch::run(args).await,
         cli::Command::Diff(args) => run_diff(args).await,
-        cli::Command::Stop(a) => nuthatch::detach::stop(&a.dir, a.json).await,
+        cli::Command::Stop(a) => nuthatch::detach::stop(a.dir.as_deref(), a.json).await,
         cli::Command::Offchain(args) => match args.what {
             cli::OffchainWhat::Drop(args) => offchain::drop_file(
                 std::path::Path::new(&args.dir),

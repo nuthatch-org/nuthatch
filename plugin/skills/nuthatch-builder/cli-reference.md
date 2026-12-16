@@ -582,7 +582,7 @@ Query a nest's data with SQL - the live tip and sealed history, one surface. Pri
 
 Stop a `nuthatch dev --detach` started for this directory, and wait for it to finish
 
-- `--dir <DIR>` - The directory `nuthatch dev --detach` was started for
+- `--dir <DIR>` - The directory `nuthatch dev --detach` was started for. Omitted: the current directory, else the one detached `dev` that is running
 - `--json` - Print one JSON object on stdout: `stopped` (the pid), `dir` and `log`
 
 ## `nuthatch watch`
