@@ -770,9 +770,16 @@ async fn init_from_subgraph(source: &str, args: &InitArgs) -> Result<()> {
         Some(name) => chains::resolve(name, &args.rpc).await?,
         None => chains::lookup(&network)
             .with_context(|| {
+                let known = chains::all()
+                    .iter()
+                    .map(|c| c.name)
+                    .collect::<Vec<_>>()
+                    .join(", ");
                 format!(
-                    "the manifest indexes '{network}', which nuthatch has no built-in chain for - \
-                     re-run with --chain <name> --rpc <url> to point at it yourself"
+                    "the manifest indexes '{network}', which nuthatch has no built-in chain for \
+                     (built-in: {known}). Re-run with --chain <name> --rpc <url> to point at it \
+                     yourself, exactly: nuthatch init --from-subgraph {source} --chain {network} \
+                     --rpc <url>"
                 )
             })?
             .into(),
@@ -4995,7 +5002,17 @@ dataSources:
             "{msg}"
         );
         assert!(
-            msg.contains("re-run with --chain <name> --rpc <url> to point at it yourself"),
+            msg.contains("Re-run with --chain <name> --rpc <url> to point at it yourself"),
+            "{msg}"
+        );
+        assert!(
+            msg.contains(&format!(
+                "nuthatch init --from-subgraph {source} --chain avalanche --rpc <url>"
+            )),
+            "{msg}"
+        );
+        assert!(
+            msg.contains("(built-in: ") && msg.contains("arbitrum-one"),
             "{msg}"
         );
 
