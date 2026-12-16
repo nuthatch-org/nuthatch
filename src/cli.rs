@@ -1960,14 +1960,16 @@ pub struct DevArgs {
     /// provider answering `[]`, or leaving out its newest block, for blocks it has logs for. Costs
     /// one header call per block the answer holds no log for, and one more `eth_getLogs` per
     /// re-ask. A bloom has false positives (about a quarter of the blocks for a sparse address), so
-    /// an answer still without those logs after N asks is accepted and counted in the log. Off
-    /// unless given; `--bloom-check` alone means 2 re-asks. Only `dev` reads it.
+    /// an answer still without those logs after N asks is accepted and counted in the log.
+    /// Foreground single-nest dev defaults to 2 re-asks on the newest 8 blocks. Pass
+    /// `--bloom-check 0` to disable, or `--bloom-check [N]` to check all windows (2 if N is omitted).
+    /// Detached dev enables the check only when the flag is passed.
     #[arg(
         long = "bloom-check",
         value_name = "RETRIES",
         num_args = 0..=1,
         default_missing_value = "2",
-        value_parser = clap::value_parser!(u8).range(1..=10)
+        value_parser = clap::value_parser!(u8).range(0..=10)
     )]
     pub bloom_check: Option<u8>,
 

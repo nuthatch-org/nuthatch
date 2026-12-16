@@ -477,6 +477,8 @@ pub async fn start(dir: &str, listen: &str, json: bool, wait_rows: Option<Durati
         .stdout(log.try_clone()?)
         .stderr(log)
         .env("NO_COLOR", "1")
+        // Preserve the detached child's explicit opt-in for the bloom check.
+        .env("NUTHATCH_DETACHED_CHILD", "1")
         // The parent prints the feedback line once, in the user's terminal; the child's is not wanted.
         .env("NUTHATCH_NO_FEEDBACK", "1");
     {

@@ -4302,6 +4302,9 @@ mod bloom_check_tests {
                                 .collect();
                             Json(json!({"jsonrpc":"2.0","id":item["id"],"result":logs}))
                         }
+                        item if item["method"] == "eth_blockNumber" => {
+                            Json(json!({"jsonrpc":"2.0","id":item["id"],"result":"0x6e"}))
+                        }
                         item => Json(json!({"jsonrpc":"2.0","id":item["id"],"result":"0x1"})),
                     }
                 }
@@ -4328,6 +4331,24 @@ mod bloom_check_tests {
                 )
             })
             .await
+    }
+
+    #[tokio::test]
+    async fn tip_bloom_check_reads_only_missing_headers_in_the_tip_tail() {
+        let (url, state) = endpoint(HashSet::from([110]), vec![vec![], vec![110]]).await;
+        let c = RpcClient::new(vec![url])
+            .unwrap()
+            .with_tip_bloom_check(8, 2);
+        assert_eq!(c.block_number().await.unwrap(), 110);
+
+        assert!(ask(&c, 90, 102).await.0.is_empty());
+        assert_eq!(state.lock().unwrap().header_calls, 0);
+
+        assert_eq!(ask(&c, 100, 110).await.0, [110]);
+        let s = state.lock().unwrap();
+        assert_eq!(s.get_logs, 2);
+        assert_eq!(s.header_calls, 1);
+        assert_eq!(s.header_blocks, (103..110).collect::<Vec<_>>());
     }
 
     /// The case the check exists for: block 105's bloom holds the address, the first provider

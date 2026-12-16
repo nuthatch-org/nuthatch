@@ -972,6 +972,12 @@ pub struct RpcClient<T: Transport> {
     /// Re-asks when a block without logs in an `eth_getLogs` answer has a matching `logsBloom`
     /// (`--bloom-check`); `0` = the check is off, which is the default.
     bloom_retries: AtomicUsize,
+    /// Limit automatic checks to this many blocks at the observed head.
+    #[cfg(not(target_arch = "wasm32"))]
+    bloom_tip_blocks: Option<u64>,
+    /// Head from the most recent tip poll, which can move back on failover. MAX means unpolled.
+    #[cfg(not(target_arch = "wasm32"))]
+    bloom_tip: AtomicU64,
     /// What the bloom check did, for [`Self::bloom_stats`].
     bloom: BloomCounters,
 }
@@ -1100,6 +1106,10 @@ impl<T: Transport> RpcClient<T> {
             unverified: (0..n).map(|_| AtomicBool::new(false)).collect(),
             chain: AtomicU64::new(0),
             bloom_retries: AtomicUsize::new(0),
+            #[cfg(not(target_arch = "wasm32"))]
+            bloom_tip_blocks: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            bloom_tip: AtomicU64::new(u64::MAX),
             bloom: BloomCounters::default(),
         })
     }
@@ -1110,6 +1120,14 @@ impl<T: Transport> RpcClient<T> {
     /// if the re-asks find no logs in those blocks, since blooms can give false positives.
     pub fn set_bloom_check(&self, retries: usize) {
         self.bloom_retries.store(retries, Ordering::Relaxed);
+    }
+
+    /// Enable bloom checks only for the newest `blocks` blocks seen by the native CLI tip poller.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn with_tip_bloom_check(mut self, blocks: u64, retries: usize) -> Self {
+        self.bloom_tip_blocks = Some(blocks);
+        self.set_bloom_check(retries);
+        self
     }
 
     /// What the bloom check has done so far.
@@ -1875,6 +1893,10 @@ impl<T: Transport> RpcClient<T> {
             .await?;
         let head = parse_hex_u64(result.as_str().unwrap_or_default())?;
         self.heads[j].fetch_max(head, Ordering::Relaxed);
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.bloom_tip_blocks.is_some() {
+            self.bloom_tip.store(head, Ordering::Relaxed);
+        }
         Ok(head)
     }
 
@@ -2863,6 +2885,18 @@ impl<T: Transport> RpcClient<T> {
         if retries == 0 || (addresses.is_empty() && topic0s.is_empty()) {
             return Ok(logs);
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        let (from, to) = if let Some(blocks) = self.bloom_tip_blocks {
+            let head = self.bloom_tip.load(Ordering::Relaxed);
+            let first = from.max(head.saturating_sub(blocks.saturating_sub(1)));
+            let last = to.min(head);
+            if blocks == 0 || head == u64::MAX || first > last {
+                return Ok(logs);
+            }
+            (first, last)
+        } else {
+            (from, to)
+        };
         self.recheck_missing_blocks(
             addresses,
             topic0s,
