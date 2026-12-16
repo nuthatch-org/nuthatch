@@ -65,7 +65,7 @@ fetch_release() {
   fi
   tarball="nuthatch-$target.tar.gz"
   echo "== release $tag, $tarball =="
-  if ! gh release download "$tag" --repo "$REPO" --dir "$WORK/rel" \
+  if ! "$(dirname "$0")/release-fetch.sh" live-smoke "$tag" --repo "$REPO" --dir "$WORK/rel" \
     --pattern "$tarball" --pattern "$tarball.sha256"; then
     err "could not download $tarball from $REPO $tag"
     exit 1

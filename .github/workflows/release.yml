@@ -534,7 +534,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p verify && cd verify
-          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+          "$GITHUB_WORKSPACE/scripts/release-fetch.sh" ci "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
             --pattern '*.tar.gz' --pattern '*.cdx.json' --pattern 'nuthatch-events.wasm' --pattern 'nuthatch-engine.js' --clobber
           shopt -s nullglob
           files=(*.tar.gz)
@@ -679,7 +679,7 @@ jobs:
           v="${GITHUB_REF_NAME#v}"
           have=$(node -p 'require("./package.json").version')
           [ "$have" = "$v" ] || { echo "::error::npm/package.json is $have, the tag is $v"; exit 1; }
-          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern 'nuthatch-*.tar.gz.sha256' -D sums
+          "$GITHUB_WORKSPACE/scripts/release-fetch.sh" ci "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern 'nuthatch-*.tar.gz.sha256' -D sums
           node scripts/checksums.js sums > checksums.json
           cat checksums.json
       - name: publish
