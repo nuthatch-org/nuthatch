@@ -29,6 +29,7 @@ function publishedPkg(sums) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nuthatch-npm-pkg-"));
   fs.mkdirSync(path.join(dir, "bin"));
   fs.copyFileSync(path.join(PKG, "bin", "nuthatch.js"), path.join(dir, "bin", "nuthatch.js"));
+  fs.copyFileSync(path.join(PKG, "bin", "pm-export.js"), path.join(dir, "bin", "pm-export.js"));
   fs.copyFileSync(path.join(PKG, "package.json"), path.join(dir, "package.json"));
   if (sums !== null) {
     fs.writeFileSync(path.join(dir, "checksums.json"), typeof sums === "string" ? sums : JSON.stringify(sums));
@@ -178,3 +179,109 @@ for (const [name, sums] of [
     assert.deepEqual(cachedBinaries(cache), []);
   });
 }
+
+const market = "demo-market";
+const parquetName = `${market}.parquet`;
+const parquet = fs.readFileSync(path.join(__dirname,
+  "../../tests/fixtures/xatu/canonical_execution_block/4/26462624.parquet"));
+const sha = (bytes) => crypto.createHash("sha256").update(bytes).digest("hex");
+const checksum = (bytes) => `${sha(bytes)}  ${parquetName}\n`;
+
+function exportHost(files) {
+  const hits = [];
+  const server = http.createServer((req, res) => {
+    hits.push(req.url);
+    const file = files[req.url];
+    if (!file) return void res.writeHead(404).end();
+    const { bytes, headers = { "Content-Length": Buffer.byteLength(file.bytes) } } = file;
+    res.writeHead(200, headers).write(bytes);
+    res.end();
+  });
+  return new Promise((resolve) => {
+    server.listen(0, "127.0.0.1", () => resolve({
+      server, hits, url: `http://127.0.0.1:${server.address().port}/pm/`,
+    }));
+  });
+}
+
+async function runExport(t, files, existingParquet) {
+  const { server, hits, url } = await exportHost(files);
+  t.after(() => server.close());
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "nuthatch-pm-"));
+  const out = path.join(cwd, "out");
+  if (existingParquet) {
+    fs.mkdirSync(out);
+    fs.writeFileSync(path.join(out, existingParquet), parquet);
+  }
+  const cache = path.join(cwd, "cache");
+  const r = await run(publishedPkg(null), { NUTHATCH_PM_HOST: url, NUTHATCH_NPM_CACHE: cache },
+    ["pm", "export", market, "--out", out]);
+  return { ...r, hits, out, cache };
+}
+
+test("pm export uses the flat host layout and prints the footer row count without a binary", async (t) => {
+  const r = await runExport(t, {
+    "/pm/demo-market.parquet": { bytes: parquet },
+    "/pm/demo-market.sha256": { bytes: checksum(parquet) },
+    "/pm/demo-market.json": { bytes: JSON.stringify({ table: "fills", rows: 999 }) },
+  });
+  assert.equal(r.code, 0, r.stderr);
+  assert.deepEqual(r.hits, ["/pm/demo-market.sha256", "/pm/demo-market.parquet", "/pm/demo-market.json"]);
+  assert.deepEqual(fs.readFileSync(path.join(r.out, parquetName)), parquet);
+  assert.match(r.stdout, /SHA-256 verified/);
+  assert.match(r.stdout, /Rows: 4\b/);
+  assert.match(r.stdout, /1\. SELECT count\(\*\) FROM read_parquet/);
+  assert.match(r.stdout, /table fills/);
+  assert.match(r.stdout, /Feedback:/);
+  assert.equal(fs.existsSync(r.cache), false, "no binary was downloaded");
+});
+
+test("pm export defaults to the endpoint documented in npm/README.md", () => {
+  const { DEFAULT_HOST } = require("../bin/pm-export.js");
+  assert.equal(DEFAULT_HOST, "https://subgraphs.nuthatch-indexer.com/pm");
+});
+
+test("pm export sample queries name only the exported file in a reused output directory", async (t) => {
+  const r = await runExport(t, { "/pm/demo-market.parquet": { bytes: parquet } }, "other-market.parquet");
+  assert.equal(r.code, 0, r.stderr);
+  const source = `read_parquet('${path.join(r.out, parquetName)}')`;
+  const queries = r.stdout.split("\n").filter((line) => /^\s*\d+\. /.test(line));
+  assert.deepEqual(queries, [
+    `  1. SELECT count(*) FROM ${source};`,
+    `  2. SELECT * FROM ${source} LIMIT 10;`,
+    `  3. DESCRIBE SELECT * FROM ${source};`,
+  ]);
+});
+
+test("pm export reports when the checksum sidecar is absent", async (t) => {
+  const r = await runExport(t, { "/pm/demo-market.parquet": { bytes: parquet } });
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stdout, /SHA-256 unverified \(sidecar absent\)/);
+  assert.match(r.stdout, /Rows: 4\b/);
+});
+
+for (const [label, files, error] of [
+  ["a mismatched checksum", {
+    "/pm/demo-market.parquet": { bytes: parquet },
+    "/pm/demo-market.sha256": { bytes: checksum(Buffer.from("other")) },
+  }, /refusing to keep it/],
+  ["an invalid footer", {
+    "/pm/demo-market.parquet": { bytes: Buffer.concat([parquet.subarray(0, -4), Buffer.from([0xd0, 0x41, 0x52, 0x31])]) },
+  }, /invalid Parquet magic/],
+  ["missing Content-Length", {
+    "/pm/demo-market.parquet": { bytes: parquet, headers: {} },
+  }, /missing or invalid Content-Length/],
+]) {
+  test(`pm export rejects ${label} and discards the temporary download`, async (t) => {
+    const r = await runExport(t, files);
+    assert.equal(r.code, 1);
+    assert.match(r.stderr, error);
+    assert.deepEqual(fs.readdirSync(r.out), []);
+  });
+}
+
+test("pm export refuses unsafe slugs", async () => {
+  const bad = await run(publishedPkg(null), {}, ["pm", "export", "../etc"]);
+  assert.equal(bad.code, 1);
+  assert.match(bad.stderr, /not a market slug/);
+});
