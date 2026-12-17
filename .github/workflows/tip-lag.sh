@@ -19,6 +19,7 @@
 # it is set in ci.yml and unset here.
 #
 # Env: BIN (target/release/nuthatch), OUT (tip-lag-report.json), SAMPLES (100), WARMUP (5),
+#      AUDIT_FSYNC (off, batch or per-record),
 #      PORT (8290), RPC_PORT (8548), MAX_SEEN_P50_MS (unset: recorded, not gated).
 set -euo pipefail
 
@@ -29,6 +30,11 @@ WARMUP="${WARMUP:-5}"
 PORT="${PORT:-8290}"
 RPC_PORT="${RPC_PORT:-8548}"
 MAX_SEEN_P50_MS="${MAX_SEEN_P50_MS:-}"
+AUDIT_FSYNC="${AUDIT_FSYNC:-off}"
+case "$AUDIT_FSYNC" in
+  off|batch|per-record) ;;
+  *) echo "FAIL: AUDIT_FSYNC must be off, batch or per-record" >&2; exit 1 ;;
+esac
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TIP=20000
 WORK="$(mktemp -d)"
@@ -74,7 +80,12 @@ cat > "$WORK/nest/abis/usdc.json" <<'JSON'
   {"name":"value","type":"uint256","indexed":false}]}]
 JSON
 
-"$BIN" dev --dir "$WORK/nest" --listen "127.0.0.1:$PORT" --backfill 10 --poll-interval 1s \
+audit_args=()
+if [ "$AUDIT_FSYNC" != off ]; then
+  audit_args=(--audit-log "$WORK/audit" --audit-log-fsync "$AUDIT_FSYNC")
+fi
+
+"$BIN" dev --dir "$WORK/nest" --listen "127.0.0.1:$PORT" --backfill 10 --poll-interval 1s "${audit_args[@]}" \
   > "$WORK/dev.log" 2>&1 &
 DEV_PID=$!
 
@@ -120,15 +131,27 @@ for i in $(seq 1 $(( WARMUP + SAMPLES ))); do
   fi
 done
 
+if [ "$AUDIT_FSYNC" != off ]; then
+  kill "$DEV_PID"
+  wait "$DEV_PID" || true
+  DEV_PID=
+  "$BIN" audit verify "$WORK/audit" --json > "$WORK/audit-verified.json"
+  jq -e --argjson minimum "$(( WARMUP + SAMPLES + 1 ))" \
+    ' .records >= $minimum' "$WORK/audit-verified.json" >/dev/null || {
+    echo "FAIL: audit log has fewer records than successful SQL samples" >&2
+    exit 1
+  }
+fi
+
 hardware="$(nproc 2>/dev/null || sysctl -n hw.ncpu) cores, $(uname -sm)"
 commit="${GITHUB_SHA:-$(git -C "$HERE" rev-parse HEAD 2>/dev/null || echo unknown)}"
 jq -s --arg label "tip lag: footprint fixture, moving tip, 4 Transfers a block, poll 1s" \
-  --arg hardware "$hardware" --arg version "$("$BIN" --version)" --arg commit "$commit" '
+  --arg audit_fsync "$AUDIT_FSYNC" --arg hardware "$hardware" --arg version "$("$BIN" --version)" --arg commit "$commit" '
   def stats(k): (map(.[k]) | sort) as $s | ($s | length) as $n |
     {p50: $s[(($n - 1) / 2 | floor)], p99: $s[((($n * 99 + 99) / 100 | floor) - 1)],
      min: $s[0], max: $s[$n - 1]};
   {label: $label, version: $version, commit: $commit, provider: "fixture-rpc footprint --moving, local",
-   hardware: $hardware, poll_interval_ms: 1000,
+   audit_fsync: $audit_fsync, hardware: $hardware, poll_interval_ms: 1000,
    samples: length, lag_ms: stats("lag_ms"), after_seen_ms: stats("after_seen_ms"), raw: .}
 ' "$WORK/samples.jsonl" > "$OUT"
 

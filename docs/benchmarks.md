@@ -638,3 +638,14 @@ the same logs, so peak RSS stays comparable between runs.
 every nest cleared a row floor, and **all ten tables of every nest hold rows**. That last one also
 proves each topic0 landed - a wrong topic0 does not error, it yields an empty table, which is exactly
 how a footprint check passes having measured nothing.
+
+### Audit log overhead (#3095)
+
+The tip-lag CI job runs the same moving-tip `/sql` workload with `AUDIT_FSYNC=off`,
+`batch` and `per-record`. All three enforce the existing 30 ms after-seen p50
+ceiling and upload separate reports containing the selected mode. Audited runs
+stop the server and verify the resulting chain before reporting latency. Run a
+mode locally with `AUDIT_FSYNC=batch bash .github/workflows/tip-lag.sh`.
+The offline entity point-read benchmark does not traverse audit middleware and
+must not be cited as a measurement of audited HTTP latency. Runner results are
+required before claiming the audit overhead acceptance criterion is met.
