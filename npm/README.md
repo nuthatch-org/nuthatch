@@ -36,7 +36,8 @@ Downloads `<slug>.parquet` from `https://subgraphs.nuthatch-indexer.com/pm/` int
 `./nuthatch-pm/<slug>/` (`--out DIR` to change it). It checks Content-Length and the Parquet
 footer before keeping the file, and prints the footer's row count, sample queries and a feedback
 line. It verifies SHA-256 against `<slug>.sha256` when published and reports when the sidecar is
-absent. The optional `<slug>.json` manifest supplies the table label. The export only needs Node.
+absent. The optional `<slug>.json` manifest supplies the table label. The export only needs Node. The sample queries use `read_parquet(...)`, so run them in DuckDB or
+Python; `nuthatch sql` refuses that function by design.
 Set `NUTHATCH_PM_HOST` or pass `--host URL` to use another export host.
 
 ## Publishing

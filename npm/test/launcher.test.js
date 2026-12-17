@@ -232,6 +232,8 @@ test("pm export uses the flat host layout and prints the footer row count withou
   assert.match(r.stdout, /Rows: 4\b/);
   assert.match(r.stdout, /1\. SELECT count\(\*\) FROM read_parquet/);
   assert.match(r.stdout, /table fills/);
+  assert.match(r.stdout, /Sample queries \(DuckDB \/ Python; `nuthatch sql` does not accept read_parquet\):/);
+  assert.doesNotMatch(r.stdout, /DuckDB, or `nuthatch sql`/);
   assert.match(r.stdout, /Feedback:/);
   assert.equal(fs.existsSync(r.cache), false, "no binary was downloaded");
 });
@@ -252,6 +254,20 @@ test("pm export sample queries name only the exported file in a reused output di
     `  3. DESCRIBE SELECT * FROM ${source};`,
   ]);
 });
+
+for (const [label, flag, tail] of [
+  ["--host last", "--host", []],
+  ["--host before a flag", "--host", ["--out", "x"]],
+  ["--out last", "--out", []],
+  ["--out before a flag", "--out", ["--host", "http://127.0.0.1:1"]],
+]) {
+  test(`pm export rejects a valueless flag (${label})`, async () => {
+    const r = await run(publishedPkg(null), { NUTHATCH_PM_HOST: "http://127.0.0.1:1" },
+      ["pm", "export", market, flag, ...tail]);
+    assert.notEqual(r.code, 0);
+    assert.match(r.stderr, new RegExp(`${flag} needs a value`));
+  });
+}
 
 test("pm export reports when the checksum sidecar is absent", async (t) => {
   const r = await runExport(t, { "/pm/demo-market.parquet": { bytes: parquet } });
