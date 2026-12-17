@@ -1,7 +1,8 @@
 # Nuthatch - CLAUDE.md
 
 Nuthatch is a self-hosted-first, AI-native blockchain indexer. One Rust binary, one command,
-live indexed API in under two minutes. No mandatory third-party data dependency, ever.
+live indexed API in under a minute (measured 6 to 25 s on Linux, README "How long it takes"; the
+<2 minute figure below stays the budget). No mandatory third-party data dependency, ever.
 Tagline: "be your own indexer."
 
 This file is the standing brief. Read it before any task. When a task conflicts with the

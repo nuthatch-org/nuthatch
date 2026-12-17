@@ -2809,6 +2809,18 @@ fn print_next(step: &NextStep) {
     if let Some(note) = &step.note {
         say!("       {note}");
     }
+    if let Some(eta) = eta_line(step) {
+        say!("       {eta}");
+    }
+}
+
+/// The ETA under `next:`, only for a command that waits for the first row. Measured: `dev
+/// --wait-rows --backfill 300` returned in about 0.8 s on the bundled public RPCs (README, "How long
+/// it takes"); the 300 s bound is `--wait-rows`'s own.
+fn eta_line(step: &NextStep) -> Option<&'static str> {
+    step.command.contains("--wait-rows").then_some(
+        "(eta: seconds to a minute on a healthy RPC; if the first row has not landed after 300s, `--wait-rows` exits 11 and the nest keeps running)",
+    )
 }
 
 /// The next step for a nest already on disk (`schema`, `init --from`, `--from-subgraph`), which has
@@ -3411,6 +3423,29 @@ mod tests {
             std::fs::read_to_string(old.path().join(".gitattributes")).unwrap(),
             "*.md linguist-documentation\n"
         );
+    }
+
+    /// E5: the ETA line prints exactly when the offered command waits for a row, and it names the
+    /// 300 s bound and exit 11 that `--wait-rows` really has. It must not mention a flag-less
+    /// command's wait, and it must not use the lowercase `rpc ` that e2e_bare_help treats as a
+    /// tracing line.
+    #[test]
+    fn init_prints_an_eta_only_for_a_command_that_waits_for_rows() {
+        let waits = next_step(".", Some(6_082_465), Some(26_096_175), 20);
+        let eta = eta_line(&waits).expect("a --wait-rows command gets an ETA");
+        assert!(eta.starts_with("(eta:"), "{eta}");
+        assert!(eta.contains("300s") && eta.contains("exits 11"), "{eta}");
+        assert!(!eta.contains("rpc "), "{eta}");
+        let short = next_step(".", Some(26_090_000), Some(26_096_175), 20);
+        assert!(
+            eta_line(&short).is_some(),
+            "plain dev also carries --wait-rows"
+        );
+        let none = NextStep {
+            command: "nuthatch mcp".to_string(),
+            note: None,
+        };
+        assert_eq!(eta_line(&none), None);
     }
 
     /// #1607: the README demo, USDC from deployment, is offered `dev --backfill 300` as the command

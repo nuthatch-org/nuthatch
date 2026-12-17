@@ -31,7 +31,7 @@ this space publishes, and it's the whole thesis in four characters.
 
 I got tired of every app that reads a blockchain depending on a handful of hosted providers that
 meter, gate, and can cut you off. Nuthatch is the opposite bet: one Rust binary, one command, a live
-queryable API in under two minutes, with **no mandatory third-party data dependency, ever**. No
+queryable API in under a minute on a good link (6 to 25 s measured on Linux), with **no mandatory third-party data dependency, ever**. No
 Postgres, no Docker, no IPFS, no token, no phone-home.
 
 You point it at a contract address, it fetches the ABI, and it decodes every event into tables you can
