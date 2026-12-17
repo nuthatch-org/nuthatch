@@ -64,8 +64,9 @@ fresh VM).** Seconds, min / median / max over the 3 runs on each:
 | `sql` | 0.03 / 0.04 / 0.04 | 0.03 / 0.03 / 0.04 |
 | **total** | **5.9 / 25.1 / 25.3** | **24.8 / 24.8 / 25.2** |
 
-`init` took about 2.5 s in 3 of the 8 runs we made (one of them is the Debian 5.9 s total) and about 22 s in
-the other 5, with the same command; we have not isolated why. Your time depends on your link and on
+`init` took 2.5 to 2.9 s in 3 of the 8 runs we made (the 6 tabulated plus 2 earlier fast runs not tabulated; the
+one fast tabulated run is Debian's 2.9 s, the 5.9 s total) and about 22 s in the other 5, with the same command;
+we have not isolated why. Your time depends on your link and on
 the bundled public RPCs: `init` prints an ETA, and `--wait-rows` gives up after 300 s (exit 11, the nest
 keeps running). Six runs on one host, so a floor and a typical case, not a promise.
 
