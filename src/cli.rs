@@ -953,6 +953,14 @@ pub enum AuditWhat {
     /// receipts and logs-bloom commitments from an RPC, and compare the sealed rows with the
     /// receipts' logs. Two requests per block; reports, never repairs (#3096). Since 5.24.2.
     Chain(AuditChainArgs),
+    /// Check a signed chain audit offline against an independently trusted public key.
+    VerifyChain {
+        /// JSON bundle written by audit chain --bundle.
+        bundle: std::path::PathBuf,
+        /// Trusted pack public key (hex or file).
+        #[arg(long)]
+        pubkey: String,
+    },
 }
 
 #[derive(Args)]
@@ -1036,6 +1044,12 @@ pub struct AuditChainArgs {
     /// check proves the rows are what that endpoint's blocks commit to, so name one you trust.
     #[arg(long, value_name = "URL")]
     pub rpc: Option<String>,
+    /// Write a signed audit manifest and report to a new JSON file, even on differences.
+    #[arg(long, requires = "key")]
+    pub bundle: Option<std::path::PathBuf>,
+    /// Signing key from pack keygen.
+    #[arg(long, requires = "bundle")]
+    pub key: Option<std::path::PathBuf>,
     /// Print the report as JSON, every difference included.
     #[arg(long)]
     pub json: bool,

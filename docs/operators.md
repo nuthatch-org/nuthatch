@@ -2006,6 +2006,29 @@ field above). Factory children, `[extract] blocks` rows and
 - **Never repairs.** A difference is reported and the command exits 1; sealed segments are immutable.
   To repair a range that really differs, re-index it from an endpoint that serves it.
 
+#### Signed chain evidence
+
+Use a signing key from `pack keygen` and choose a new output file outside the nest. Give the
+auditor the public key through an independent channel. Keep the signing key private.
+
+```sh
+nuthatch audit chain --dir . --from 21000000 --to 21000999 --bundle ../audit.json --key ../signing.json
+nuthatch audit verify-chain ../audit.json --pubkey ../trusted-public.txt
+```
+
+The optional export signs a chain-specific JSON manifest with the pack signing format. It binds
+the nest name, chain ID, decode registry hash, creation time, tool version, RPC origins and full
+report (inclusive range, counts, unchecked receipt roots and differences). The origins identify
+the endpoint pool checked at startup. Credentials, paths and queries are omitted. Use `--rpc`
+to select a single node. Export adds no requests. A completed audit with differences still writes
+the bundle and exits nonzero. An existing output file is never overwritten.
+
+`verify-chain` works offline without a nest. It checks the signature and range and exits nonzero
+for differences or any unchecked receipts root, including pre-Byzantium blocks missing post-state
+roots. This authenticates the operator's report. To independently repeat the chain check, run
+`audit chain` over the signed range against the same sealed nest and registry, supplying the full
+RPC URL locally. The bundle contains no block bodies or receipts.
+
 ### Health versus readiness
 
 Get this right in your supervisor and your load balancer:

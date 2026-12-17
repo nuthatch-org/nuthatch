@@ -23,7 +23,7 @@ use crate::sealed_audit::{canonical, Auditor};
 use alloy_primitives::{keccak256, Bloom, B256};
 use anyhow::{Context, Result};
 use futures::StreamExt;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -36,16 +36,18 @@ const IN_FLIGHT: usize = 8;
 const PRINTED: usize = 50;
 
 /// One way a block, or the nest's rows for it, differs from what the chain commits to.
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct Problem {
     pub block: u64,
     /// The header field the difference breaks: `hash`, `parent_hash`, `transactions_root`,
     /// `receipts_root`, `logs_bloom`, `block_hash` (the rows came from another block) or `logs`.
-    pub field: &'static str,
+    pub field: String,
     pub detail: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Report {
     pub from: u64,
     pub to: u64,
@@ -84,7 +86,7 @@ async fn serve(rpc: &impl Rpc, chain_id: u64, b: u64) -> Result<Served> {
         let broken = e.downcast::<Broken>()?;
         Ok(Problem {
             block: b,
-            field: broken.commitment.field(),
+            field: broken.commitment.field().into(),
             detail: broken.to_string(),
         })
     };
@@ -213,10 +215,10 @@ fn compare(
         }
         Served::Checked { header, hash, body } => (header, hash, Some(body)),
     };
-    let mut problem = |field, detail| {
+    let mut problem = |field: &str, detail| {
         problems.push(Problem {
             block: b,
-            field,
+            field: field.into(),
             detail,
         })
     };
@@ -348,12 +350,118 @@ fn supported(chain_id: u64) -> Result<()> {
     Ok(())
 }
 
+// A chain-specific manifest binds the report to the registry actually used by the auditor.
+// A compliance pack also describes alert sinks, whose URLs need not be shared with an auditor.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChainManifest {
+    format: String,
+    tool_version: String,
+    created_unix: u64,
+    name: String,
+    chain_id: u64,
+    registry_hash: String,
+    endpoints: Vec<String>,
+    report: Report,
+}
+
+const FORMAT: &str = "nuthatch-chain-audit-v1";
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Bundle {
+    manifest: ChainManifest,
+    signature: crate::pack::Signature,
+}
+
+impl Bundle {
+    fn sign(
+        key: &ed25519_dalek::SigningKey,
+        name: String,
+        auditor: &Auditor,
+        endpoints: Vec<String>,
+        report: Report,
+    ) -> Result<Self> {
+        let manifest = ChainManifest {
+            format: FORMAT.into(),
+            tool_version: env!("CARGO_PKG_VERSION").into(),
+            created_unix: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_secs(),
+            name,
+            chain_id: auditor.chain_id,
+            registry_hash: hex::encode(auditor.registry.hash()),
+            endpoints,
+            report,
+        };
+        let signature = crate::pack::sign(&manifest, key)?;
+        Ok(Self {
+            manifest,
+            signature,
+        })
+    }
+
+    fn write(&self, path: &Path) -> Result<()> {
+        let bytes = serde_json::to_vec_pretty(self)?;
+        let mut file = std::fs::File::create_new(path)
+            .with_context(|| format!("cannot create audit bundle {}", path.display()))?;
+        std::io::Write::write_all(&mut file, &bytes)?;
+        Ok(())
+    }
+
+    fn check(&self, trusted: &ed25519_dalek::VerifyingKey) -> Result<()> {
+        anyhow::ensure!(
+            self.manifest.format == FORMAT,
+            "unsupported chain audit format"
+        );
+        anyhow::ensure!(
+            self.signature.pubkey == hex::encode(trusted.to_bytes())
+                && crate::pack::check_signature(&self.manifest, &self.signature, trusted)?,
+            "chain audit signature does not verify against the trusted key"
+        );
+        let r = &self.manifest.report;
+        anyhow::ensure!(
+            r.to.checked_sub(r.from).and_then(|n| n.checked_add(1)) == Some(r.blocks),
+            "inconsistent signed block range"
+        );
+        anyhow::ensure!(
+            r.problems.is_empty(),
+            "signed audit found {} difference(s), first at block {} ({})",
+            r.problems.len(),
+            r.problems[0].block,
+            r.problems[0].field
+        );
+        anyhow::ensure!(
+            r.receipts_unverified == 0,
+            "signed audit left {} receipts root(s) unverified",
+            r.receipts_unverified
+        );
+        Ok(())
+    }
+}
+
+pub(crate) fn verify_bundle(path: &Path, pubkey: &str) -> Result<()> {
+    let bundle: Bundle = serde_json::from_slice(&std::fs::read(path)?)?;
+    bundle.check(&crate::pack::parse_pubkey(pubkey)?)?;
+    let m = bundle.manifest;
+    println!(
+        "signed chain audit clean: chain {}, blocks {}..={}, {} sealed row(s), nuthatch {}",
+        m.chain_id, m.report.from, m.report.to, m.report.rows, m.tool_version
+    );
+    Ok(())
+}
+
 /// `nuthatch audit chain`.
 pub async fn run_cli(args: crate::cli::AuditChainArgs) -> Result<()> {
     let dir = PathBuf::from(&args.dir);
     let config = crate::config::Config::load(&dir)?;
     supported(config.nest.chain_id)?;
     let auditor = Auditor::new(&dir, &config)?;
+    let signer = args
+        .key
+        .as_deref()
+        .map(crate::pack::load_signing_key)
+        .transpose()?;
     let urls = match &args.rpc {
         Some(url) => vec![url.clone()],
         None => config.nest.rpc_urls.clone(),
@@ -372,6 +480,19 @@ pub async fn run_cli(args: crate::cli::AuditChainArgs) -> Result<()> {
     }
     crate::sealed_audit::check_sealed(&dir, &auditor, watermark, args.from, args.to)?;
     let report = verify_range(&dir, &auditor, &rpc, args.from, args.to).await?;
+    let report = if let (Some(path), Some(key)) = (&args.bundle, signer) {
+        let bundle = Bundle::sign(
+            &key,
+            config.nest.name.clone(),
+            &auditor,
+            endpoints.clone(),
+            report,
+        )?;
+        bundle.write(path)?;
+        bundle.manifest.report
+    } else {
+        report
+    };
     if args.json {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
@@ -594,8 +715,11 @@ mod tests {
         crate::seal::seal_range(d, &rows, 1, 3).unwrap();
     }
 
-    fn fields(r: &Report) -> Vec<(u64, &'static str)> {
-        r.problems.iter().map(|p| (p.block, p.field)).collect()
+    fn fields(r: &Report) -> Vec<(u64, &str)> {
+        r.problems
+            .iter()
+            .map(|p| (p.block, p.field.as_str()))
+            .collect()
     }
 
     #[tokio::test]
@@ -612,6 +736,74 @@ mod tests {
         assert_eq!((r.blocks, r.rows), (3, 1));
         assert_eq!(rpc.count("eth_getBlockByNumber"), 3);
         assert_eq!(rpc.count("eth_getBlockReceipts"), 3);
+    }
+
+    #[tokio::test]
+    async fn signed_chain_audit_round_trips_offline_and_binds_the_whole_report() {
+        let dir = tempfile::tempdir().unwrap();
+        let auditor = crate::sealed_audit::tests::nest(dir.path(), "");
+        let blocks = chain(&auditor);
+        seal(dir.path(), &auditor, &blocks, Some(5));
+        let report = verify_range(dir.path(), &auditor, &rpc(blocks), 1, 3)
+            .await
+            .unwrap();
+        let key = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
+        let trusted = key.verifying_key();
+        let sign = |report| {
+            Bundle::sign(
+                &key,
+                "nest".into(),
+                &auditor,
+                vec!["http://localhost:8545".into()],
+                report,
+            )
+            .unwrap()
+        };
+        let bundle = sign(report);
+        let path = dir.path().join("audit.json");
+        bundle.write(&path).unwrap();
+        assert!(bundle.write(&path).is_err());
+        verify_bundle(&path, &hex::encode(trusted.to_bytes())).unwrap();
+        let other = ed25519_dalek::SigningKey::from_bytes(&[8; 32]);
+        assert!(bundle.check(&other.verifying_key()).is_err());
+        let original = serde_json::to_value(&bundle).unwrap();
+        for (pointer, replacement) in [
+            ("/manifest/report/from", json!(2)),
+            ("/manifest/report/rows", json!(0)),
+            ("/manifest/endpoints/0", json!("http://localhost:1234")),
+            ("/manifest/registry_hash", json!("edited")),
+            ("/manifest/tool_version", json!("edited")),
+        ] {
+            let mut edited = original.clone();
+            *edited.pointer_mut(pointer).unwrap() = replacement;
+            let changed: Bundle = serde_json::from_value(edited).unwrap();
+            assert!(changed
+                .check(&trusted)
+                .unwrap_err()
+                .to_string()
+                .contains("signature"));
+        }
+        let mut partial = bundle.manifest.report;
+        partial.receipts_unverified = 1;
+        let partial = sign(partial);
+        assert!(partial
+            .check(&trusted)
+            .unwrap_err()
+            .to_string()
+            .contains("unverified"));
+        let mut failed = partial.manifest.report;
+        failed.problems.push(Problem {
+            block: 2,
+            field: "logs".into(),
+            detail: "different value".into(),
+        });
+        let failed = sign(failed);
+        let failed: Bundle = serde_json::from_slice(&serde_json::to_vec(&failed).unwrap()).unwrap();
+        assert!(failed
+            .check(&trusted)
+            .unwrap_err()
+            .to_string()
+            .contains("block 2 (logs)"));
     }
 
     #[tokio::test]
