@@ -1538,7 +1538,10 @@ views it reaches to a function allow-list, runs only `CREATE VIEW` from `views/*
 boot budget charge one engine pool per SQL permit. What it defends, what it does not (timing, shared
 permits and CPU, the engine's own memory safety) and how it is tested are in
 [`docs/security/shared-runtime.md`](security/shared-runtime.md). **The guarantee is not claimed** until
-the independent review that document describes has run.
+the independent review that document describes has run. The internal pass on 2026-10-28 covered
+bundle extraction, query errors, engine memory and authored views. Its
+[findings](security/shared-runtime.md#findings-from-the-fr8-pre-review) do not establish tenant isolation.
+As of 2026-12-17 there is no independent report on record.
 
 **Admin surface.** Every admin request needs the token, on every bind, localhost included (#2132, #2354): `NUTHATCH_ADMIN_TOKEN` when set, else the `.admin-token` file the runtime makes beside the nest. Without it the answer is `401`, whatever the `Host`. Token comparison is constant-time. `--no-admin` removes the routes entirely rather than merely gating them.
 
