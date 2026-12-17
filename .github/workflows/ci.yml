@@ -1582,6 +1582,12 @@ jobs:
   # only; tip lag's after-seen p50 gates, and this job is a required check for that (#3148).
   backfill-throughput:
     name: backfill throughput · tip lag
+    strategy:
+      fail-fast: false
+      matrix:
+        audit-fsync: [off, batch, per-record]
+    env:
+      AUDIT_FSYNC: ${{ matrix.audit-fsync }}
     needs: [changes, build-release]
     if: ${{ !cancelled() && needs.build-release.result == 'success' && needs.changes.outputs.slow != 'false' }}
     runs-on: ubuntu-latest
@@ -1597,6 +1603,7 @@ jobs:
           name: nuthatch-release
           path: bin
       - name: measure backfill events/sec (tracked, not gated)
+        if: matrix.audit-fsync == 'off'
         # #1723. No floor: on this fixture a 4x decode cost moved the figure about 1%, and on this
         # runner concurrency 1 reads faster than 4, so a floor would pass the regressions it exists
         # for. docs/benchmarks.md has the figures. It fails only if the run did not do the work.
@@ -1610,10 +1617,10 @@ jobs:
           chmod +x bin/nuthatch bin/fixture-rpc
           yatr backfill-throughput
       - name: upload report
-        if: always()
+        if: always() && matrix.audit-fsync == 'off'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: backfill-throughput-report
+          name: backfill-throughput-report-${{ matrix.audit-fsync }}
           path: backfill-throughput-report.json
           retention-days: 30
       - name: measure tip lag
@@ -1638,7 +1645,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: tip-lag-report
+          name: tip-lag-report-${{ matrix.audit-fsync }}
           path: tip-lag-report.json
           retention-days: 30
 
