@@ -1336,9 +1336,10 @@ only the series labelled with that mount).
 ### Address-history nests (RFC-0063)
 
 A nest whose `nuthatch.toml` has an `[address_history]` table and no `[[contracts]]` watches accounts
-rather than contracts, for rotki. It is a different service: no SQL engine, no sealing, none of the
-per-nest routes above except `/health`, `/ready`, `/metrics`, `/diff` and `/shape`, and one cursor polling the
-chain head every five minutes unless `poll_interval` in the table or `--poll-interval` says otherwise.
+and serves their history through an Etherscan-shaped `/api`. It runs without a SQL engine or sealing.
+It exposes none of the per-nest routes above except `/health`, `/ready`, `/metrics`, `/diff` and `/shape`.
+One cursor polls the chain head every five minutes unless `poll_interval` in the table or
+`--poll-interval` says otherwise.
 
 ```toml
 [nest]
@@ -1348,7 +1349,7 @@ chain_id = 1
 rpc_urls = ["https://…"]
 
 [address_history]
-addresses = []        # or seed some; rotki registers its own through /api/watch
+addresses = []        # seed addresses here or let clients add them through /api/watch
 ```
 
 - **`GET /api`** answers Etherscan-shaped (`module`, `action`, ...), and takes the same parameters as
@@ -1372,7 +1373,7 @@ addresses = []        # or seed some; rotki registers its own through /api/watch
   proxy that passes the client's `Host`, start the nest with `--public-host <name>` (repeatable):
   that name reads watched data and changes nothing. **A nest already behind such a proxy is
   refused with 403 until it adds the flag**, and the 403 names the `Host` it saw. `--local-host
-  <name>` answers a name as this machine, such as `host.docker.internal` for rotki in a container on
+  <name>` answers a name as this machine, such as `host.docker.internal` for a client in a container on
   Docker Desktop; a browser page cannot choose its `Host`, so declaring one does not let a page in.
   One proxy no header can reveal: one that rewrites `Host` to a loopback address and adds no proxy
   header, as nginx's plain `proxy_pass http://127.0.0.1:PORT` does, is indistinguishable from a
@@ -1382,10 +1383,9 @@ addresses = []        # or seed some; rotki registers its own through /api/watch
   that environment variable (at least 16 characters, such as `openssl rand -hex 32`) is then needed
   as `Authorization: Bearer <token>` for watch, unwatch, the `proxy` module, tracing by hash and the
   timestamp search, from this machine too, and reads need none. The token only adds a requirement: a
-  caller the rules above treat as remote stays remote with it. Without the flag nothing changes, so
-  rotki on the same machine needs no configuration; with it, rotki must send the token. The flag is
-  refused off a loopback bind, where those actions are refused to everyone, and on an event nest or
-  a runtime.
+  caller the rules above treat as remote stays remote with it. Without the flag, local clients
+  need no token. The flag is refused off a loopback bind, where those actions are refused to
+  everyone, and on an event nest or a runtime.
 - **`GET /api/coverage`** lists each watched account's covered blocks per action and, between
   `start_block` and the finalized head, the ranges it does not hold, each `pending`, `stalled` (owed, but the account's backfill windows
   or the cursor are failing, with the error), `not_watched` or `never` with why, read in one store
