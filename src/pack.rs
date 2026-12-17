@@ -123,8 +123,15 @@ pub(crate) fn load_signing_key(path: &Path) -> Result<SigningKey> {
 
 /// The bytes we sign / verify: the body's canonical JSON. Deterministic because struct field order is
 /// fixed and every value is a string/int/array (no float or map-ordering ambiguity).
-fn signing_bytes(body: &Body) -> Result<Vec<u8>> {
+fn signing_bytes(body: &impl Serialize) -> Result<Vec<u8>> {
     serde_json::to_vec(body).context("failed to canonicalise manifest body")
+}
+
+pub(crate) fn sign(body: &impl Serialize, key: &SigningKey) -> Result<Signature> {
+    Ok(Signature {
+        pubkey: hex::encode(key.verifying_key().to_bytes()),
+        sig: hex::encode(key.sign(&signing_bytes(body)?).to_bytes()),
+    })
 }
 
 /// `nuthatch pack build [--key <file>]` - assemble the manifest from the nest's config, sign it if a
@@ -150,17 +157,7 @@ pub fn build(dir: &Path, key: Option<&Path>, created: &str) -> Result<()> {
         }
     }
 
-    let signature = match sk {
-        Some(sk) => {
-            let sig = sk.sign(&signing_bytes(&body)?);
-            Some(Signature {
-                pubkey: hex::encode(sk.verifying_key().to_bytes()),
-                sig: hex::encode(sig.to_bytes()),
-            })
-        }
-        None => None,
-    };
-
+    let signature = sk.as_ref().map(|key| sign(&body, key)).transpose()?;
     let manifest = Manifest {
         pack: body,
         signature,
@@ -304,7 +301,11 @@ pub fn verify(dir: &Path, trusted: &VerifyingKey) -> Result<VerifyReport> {
     Ok(report)
 }
 
-fn check_signature(body: &Body, sig: &Signature, trusted: &VerifyingKey) -> Result<bool> {
+pub(crate) fn check_signature(
+    body: &impl Serialize,
+    sig: &Signature,
+    trusted: &VerifyingKey,
+) -> Result<bool> {
     let sb: [u8; 64] = hex::decode(&sig.sig)
         .ok()
         .and_then(|b| b.try_into().ok())

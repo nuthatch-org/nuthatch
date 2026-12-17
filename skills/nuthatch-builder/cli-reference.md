@@ -34,6 +34,8 @@ Check sealed blocks against the chain: recompute each block's hash and its trans
 - `--from <FROM>` - First block to check. The range must be sealed
 - `--to <TO>` - Last block to check (inclusive)
 - `--rpc <RPC>` - The endpoint to read blocks and receipts from. Defaults to the nest's own `rpc_urls`; the check proves the rows are what that endpoint's blocks commit to, so name one you trust
+- `--bundle <BUNDLE>` - Write a signed audit manifest and report to a new JSON file, even on differences
+- `--key <KEY>` - Signing key from pack keygen
 - `--json` - Print the report as JSON, every difference included
 
 ## `nuthatch audit report`
@@ -64,6 +66,13 @@ Check an `--audit-log` directory's hash chain: a deleted, edited or reordered re
 - `<PATH>` - The `--audit-log` directory, or one `audit-<seq>.jsonl` file in it
 - `--head <HEAD>` - The head an earlier `verify` printed (`<seq>:<hash>`), kept off this host: also catches a cut or rewritten tail, which the chain alone cannot
 - `--json` - Emit JSON
+
+## `nuthatch audit verify-chain`
+
+Check a signed chain audit offline against an independently trusted public key
+
+- `<BUNDLE>` - JSON bundle written by audit chain --bundle
+- `--pubkey <PUBKEY>` - Trusted pack public key (hex or file)
 
 ## `nuthatch bench`
 
