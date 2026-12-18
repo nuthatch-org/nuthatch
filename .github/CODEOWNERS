@@ -1,0 +1,4 @@
+# Changes to CI, agent hooks/settings and the check gate need Pete's review.
+/.github/         @cargopete
+/.claude/         @cargopete
+/scripts/check.sh @cargopete

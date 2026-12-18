@@ -40,33 +40,18 @@ non-negotiables below, stop and flag it instead of proceeding.
    (MIT OR Apache-2.0), DataFusion/Arrow/DuckDB (Apache-2.0). Do NOT add Materialize (BSL) or any
    Envio/HyperSync dependency. `deny.toml` enforces this in CI.
 
-## Architecture (summary; full text in [docs/agent-brief/architecture.md](docs/agent-brief/architecture.md))
+## Architecture
 
-- **Embedded mode (default):** single process. RPC ingestion (aggressive batching; optional reth ExEx
-  when colocated) → deterministic decode → hot tip store (redb) → sealed content-addressed Parquet
-  segments past finality → Burrmill (DataFusion) reads segments **read-only** for analytical SQL
-  (DuckDB before 4.1). Only the ingestion thread writes segments. Never design around concurrent
-  segment writers.
-- **Scaled mode (docker-compose):** same crates, Postgres replaces redb for the hot store. Feature-flag
-  the storage backend behind a trait; no `#[cfg]` forks of business logic.
-- **Multi-nest tenancy:** one runtime hosts N nests across one or more chains, with **one isolated
-  cursor per distinct chain** (RFC-0021). A cursor is always single-chain, single-writer, one failure
-  boundary: never multiplex two chains behind one cursor. Multichain is a capability, not a mandate.
-  A nest's data is keyed by its NID (content address), a mount by (tenant, NID). A tenant is an opaque
-  string that never touches the data layer; two mounts of one NID share one dataset (never indexed
-  twice). Strict per-nest and per-cursor isolation of storage, reorg and blast radius. See RFC-0012,
-  RFC-0021, RFC-0032.
-- **Reorg strategy:** reorgs only touch the mutable hot store of the affected chain's cursor. Segments
-  are sealed strictly past finality and are append-only and immutable. If a change requires mutating
-  sealed segments, the design is wrong: go back.
-- **Entity derivation.** Built-in IVM (shipped): `balances`, `exposure` and `velocity`, maintained by
-  DBSP (reorgs are retractions). Authored SQL (shipped, RFC-0018 §1): `views/*.sql` are named queries
-  evaluated at request time over hot ∪ sealed. Not incremental. Authored incremental entities:
-  [RFC-0041](docs/rfcs/0041-authored-incremental-entities.md), **shipped 2026-08-28** in 3.0.0-alpha,
-  declared in `entities.toml`, maintained by DBSP, served from `/derived` and by name from `/sql`.
-  Imperative handlers (WASM transform layer) were **removed 2026-10-08 by Chief** (#1999): do not
-  rebuild it or write WASM components; reopening is Chief's call. A nest that declares `[screening]`
-  is refused at load. Optional integrations warn-and-skip when unconfigured.
+The architecture summary lives in [docs/agent-brief/architecture.md](docs/agent-brief/architecture.md); read it
+before changing ingestion, storage, sealing, reorg handling or tenancy. Two claims from it that a test
+(`tests/ivm_claims.rs`) requires this file to keep:
+
+- Authored SQL (RFC-0018 §1): `views/*.sql` are named queries evaluated at request time over hot ∪ sealed.
+  Not incremental.
+- Authored incremental entities: [RFC-0041](docs/rfcs/0041-authored-incremental-entities.md),
+  **shipped 2026-08-28** in 3.0.0-alpha.
+- Imperative handlers (WASM transform layer) were **removed 2026-10-08 by Chief** (#1999): do not
+  rebuild it or write WASM components; reopening is Chief's call.
 
 ## Correctness rules (full text in [docs/agent-brief/correctness.md](docs/agent-brief/correctness.md))
 
