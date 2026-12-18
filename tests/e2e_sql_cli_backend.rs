@@ -202,13 +202,28 @@ async fn a_malformed_config_does_not_answer_from_a_foreign_nest() {
     );
 }
 
-/// The same instance answering as *this* nest (matched by contract address) is used.
+/// Even the same contract can be indexed by different nests on the same machine.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn an_instance_serving_this_nest_still_answers() {
-    let instance =
-        foreign_instance(&"ab".repeat(32), &USDC.to_uppercase().replace("0X", "0x")).await;
+async fn a_shared_address_cannot_substitute_for_nest_identity() {
     let nest = tempfile::tempdir().unwrap();
     scaffold_nest(nest.path(), "usdc", USDC);
+    let local = nuthatch::blob::nest_nid(nest.path()).unwrap();
+    for nid in ["ab".repeat(32), String::new()] {
+        let instance = foreign_instance(&nid, USDC).await;
+        let (status, output) = run_sql(nest.path(), &instance.url, "SELECT 1").await;
+        assert_eq!(status.code(), Some(4), "{output}");
+        assert!(output.contains(&local), "{output}");
+        assert!(!output.contains(MARKER), "{output}");
+        assert_eq!(instance.hits.load(Ordering::SeqCst), 0);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_instance_serving_this_nest_still_answers() {
+    let nest = tempfile::tempdir().unwrap();
+    scaffold_nest(nest.path(), "usdc", USDC);
+    let nid = nuthatch::blob::nest_nid(nest.path()).unwrap();
+    let instance = foreign_instance(&nid, &USDC.to_uppercase().replace("0X", "0x")).await;
 
     let (status, output) = run_sql(nest.path(), &instance.url, "SELECT 1 AS n").await;
 
