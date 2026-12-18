@@ -136,6 +136,36 @@ fn read_record(state: &Path) -> Option<Record> {
     serde_json::from_str(&raw).ok()
 }
 
+fn stop_command(nest: &Path) -> String {
+    let path = nest.to_string_lossy();
+    if path
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b))
+    {
+        format!("nuthatch stop --dir {path}")
+    } else {
+        format!("nuthatch stop --dir '{}'", path.replace('\'', "'\\''"))
+    }
+}
+
+// Only suggest a stop that resolves back to the same live detached process.
+fn port_holder(state: &Path, listen: &str) -> Option<Record> {
+    let url = local_url(listen);
+    std::fs::read_dir(state.parent()?)
+        .ok()?
+        .flatten()
+        .find_map(|entry| {
+            if !entry.file_type().ok()?.is_dir() {
+                return None;
+            }
+            let record = read_record(&entry.path())?;
+            (record.url == url
+                && state_dir(&record.dir.canonicalize().ok()?).ok()? == entry.path()
+                && identify(record.pid, &record.exe, record.started) == Identity::Ours)
+                .then_some(record)
+        })
+}
+
 /// What the pid in a record is now. A recycled pid running something else is not ours to stop.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Identity {
@@ -429,21 +459,30 @@ pub async fn start(dir: &str, listen: &str, json: bool, wait_rows: Option<Durati
     if let Some(r) = read_record(&state) {
         if still_ours(&r, &record_path)? {
             bail!(
-                "nuthatch dev is already running for {} (pid {}, {}); `nuthatch stop --dir {}` \
+                "nuthatch dev is already running for {} (pid {}, {}); `{}` \
                  stops it",
                 nest.display(),
                 r.pid,
                 r.url,
-                nest.display()
+                stop_command(&nest)
             );
         }
     }
     // Whatever answers `/ready` on a taken port is not this nest, so the bind is checked first.
     if let Err(e) = std::net::TcpListener::bind(listen) {
         if e.kind() == std::io::ErrorKind::AddrInUse {
-            return Err(tag(
+            let alternative = "pass --listen 127.0.0.1:<free port>";
+            let (holder, next) = match port_holder(&state, listen) {
+                Some(r) => (
+                    format!("nuthatch dev (pid {})", r.pid),
+                    format!("run `{}` or {alternative}", stop_command(&r.dir)),
+                ),
+                None => ("another process".to_owned(), alternative.to_owned()),
+            };
+            return Err(crate::cli_error::tag_with_next(
                 Code::PortInUse,
-                anyhow::anyhow!("{listen} is already in use: another process listens there"),
+                next.clone(),
+                anyhow::anyhow!("{listen} is already in use by {holder}; {next}"),
             ));
         }
     }
@@ -591,7 +630,7 @@ pub async fn start(dir: &str, listen: &str, json: bool, wait_rows: Option<Durati
     if wait_rows.is_none() {
         rows = first_rows(&client, &url).await;
     }
-    let stop = format!("nuthatch stop --dir {}", nest.display());
+    let stop = stop_command(&nest);
     if json {
         println!(
             "{}",

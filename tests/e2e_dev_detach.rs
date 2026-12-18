@@ -406,9 +406,74 @@ fn a_taken_port_is_port_in_use_not_a_false_success() {
     assert_eq!(code, 10, "{stdout}{stderr}");
     let v: Value = serde_json::from_str(stderr.trim()).unwrap();
     assert_eq!(v["error"]["code"], "port_in_use");
+    assert!(!stderr.contains("nuthatch stop"), "{stderr}");
     // Nothing was recorded, so `stop` has no nest to report.
     let (code, _, stderr) = nuthatch(state.path(), &["stop", "--dir", dir, "--json"]);
     assert_eq!(code, 4, "{stderr}");
+}
+
+#[test]
+fn port_conflict_gives_a_stop_command_that_works_from_the_other_nest() {
+    let rpc = serve_rpc(42_161);
+    let state = tempfile::tempdir().unwrap();
+    let owner = tempfile::Builder::new()
+        .prefix("today's nest ")
+        .tempdir()
+        .unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let listen = format!("127.0.0.1:{}", free_port());
+    let start = |dir: &Path| {
+        scaffold_nest(dir, "usdc", USDC);
+        Command::new(env!("CARGO_BIN_EXE_nuthatch"))
+            .current_dir(dir)
+            .env("XDG_STATE_HOME", state.path())
+            .args([
+                "dev",
+                "--detach",
+                "--json",
+                "--rpc",
+                &rpc,
+                "--listen",
+                &listen,
+                "--no-admin",
+                "--backfill",
+                "300",
+            ])
+            .output()
+            .unwrap()
+    };
+    let first = start(owner.path());
+    assert!(first.status.success(), "{first:?}");
+    let started: Value = serde_json::from_slice(&first.stdout).unwrap();
+    let pid = started["pid"].as_u64().unwrap();
+    let reap = Reap(pid);
+    let second = start(other.path());
+    assert_eq!(second.status.code(), Some(10), "{second:?}");
+    let conflict: Value = serde_json::from_slice(&second.stderr).unwrap();
+    let message = conflict["error"]["message"].as_str().unwrap();
+    assert!(message.contains(&format!("pid {pid}")), "{message}");
+    let stop = started["stop"].as_str().unwrap();
+    assert!(message.contains(stop), "{message}");
+    assert!(conflict["error"]["next"].as_str().unwrap().contains(stop));
+
+    let stopped = Command::new("sh")
+        .current_dir(other.path())
+        .env("XDG_STATE_HOME", state.path())
+        .env("BIN", env!("CARGO_BIN_EXE_nuthatch"))
+        .args([
+            "-c",
+            &format!(
+                r#"nuthatch() {{ "$BIN" "$@"; }}
+{stop} --json"#
+            ),
+        ])
+        .output()
+        .unwrap();
+    assert!(stopped.status.success(), "{stopped:?}");
+    let result: Value = serde_json::from_slice(&stopped.stdout).unwrap();
+    assert_eq!(result["stopped"], pid);
+    std::mem::forget(reap);
+    assert!(has_exited(pid));
 }
 
 /// The foreground form (what a backgrounded `&` runs) must refuse a taken port before it creates the
