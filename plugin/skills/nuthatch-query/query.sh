@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Index a token's recent Transfers from public RPCs, then answer questions with SQL.
-#   query.sh prepare <token|SYMBOL|0xContract> [days=7] [chain=mainnet] [events=Transfer]
+#   query.sh prepare <token|SYMBOL|0xContract> [days] [chain=mainnet] [events=Transfer]
+#                                              default 7 days, 1 for mainnet USDC/USDT/WETH on public RPCs
 #                                              index the window, print schema (+ views and the default answer for Transfer)
 #                                              chain: mainnet | arbitrum-one;  events: comma list of event names, e.g. TokensDelegated,TokensUndelegated
 #   query.sh sql "<SELECT ...>"                run SQL you wrote against the prepared nest (prints a table)
@@ -28,9 +29,6 @@ tok=${1:?token address or symbol}; days=${2:-7}; chain=${3:-mainnet}; evs=${4:-T
 [[ "$evs" =~ ^[A-Za-z0-9_,]+$ ]] || { echo "events: comma-separated event names, e.g. Transfer or TokensDelegated,TokensUndelegated"; exit 1; }
 [ "$chain" = "arbitrum" ] && chain=arbitrum-one   # alias
 snake_of(){ echo "$1" | sed -E 's/([a-z0-9])([A-Z])/\1_\2/g' | tr "[:upper:]" "[:lower:]"; }
-if [ -n "${NUTHATCH_QUERY_PARSE_ONLY:-}" ]; then   # offline test hook: print the normalized chain and the per-event table suffixes
-  echo "chain=$chain"; for e in ${evs//,/ }; do echo "table=x__$(snake_of "$e")"; done; exit 0
-fi
 case "$(echo "$tok" | tr "[:lower:]" "[:upper:]")" in   # a few well-known tokens (mainnet, plus GRT/ARB/USDC/WETH on arbitrum-one); anything else: pass the 0x address
   PEPE) tok=0x6982508145454Ce325dDbE47a25d4ec3d2311933;;
   SHIB) tok=0x95aD61b0a150d79219dCF64E1E6Cc01f0B64C4cE;;
@@ -44,9 +42,15 @@ case "$(echo "$tok" | tr "[:lower:]" "[:upper:]")" in   # a few well-known token
 esac
 [[ "$tok" =~ ^0x[0-9a-fA-F]{40}$ ]] || { echo "unknown token '$tok': pass a 0x address"; exit 1; }
 # High-volume mainnet tokens (USDC/USDT/WETH, ~600k Transfers a day) cannot finish 7 days on keyless public RPCs (measured: 1 day 151 s, 3 days 167 s, 7 days hits the 240 s cap): max 3 days unless NUTHATCH_RPC is set
-if [ "$chain" = "mainnet" ] && [ -z "${NUTHATCH_RPC:-}" ] && [ "$days" -gt 3 ]; then
+if [ "$chain" = "mainnet" ] && [ -z "${NUTHATCH_RPC:-}" ]; then
   case "$(echo "$tok" | tr "[:upper:]" "[:lower:]")" in 0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48|0xdac17f958d2ee523a2206206994597c13d831ec7|0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2)
-    echo "high-volume token: on keyless public RPCs the window is max 3 days (7 days hits the 240 s cap). Retry with 3 or fewer, or set NUTHATCH_RPC to your own endpoint."; exit 1;; esac
+    days=${2:-1}
+    if [ "$days" -gt 3 ]; then
+      echo "high-volume token: on keyless public RPCs the window is max 3 days (7 days hits the 240 s cap). Retry with 3 or fewer, or set NUTHATCH_RPC to your own endpoint."; exit 1
+    fi;; esac
+fi
+if [ -n "${NUTHATCH_QUERY_PARSE_ONLY:-}" ]; then   # offline test hook: print the normalized chain and the per-event table suffixes
+  echo "chain=$chain"; echo "days=$days"; for e in ${evs//,/ }; do echo "table=x__$(snake_of "$e")"; done; exit 0
 fi
 now(){ perl -MTime::HiRes=time -e 'printf "%d\n", time()*1000'; }   # portable ms clock (BSD date has no %3N)
 case "$chain" in
