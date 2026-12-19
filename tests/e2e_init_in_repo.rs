@@ -16,7 +16,12 @@ const THEIR_AGENTS: &str = "# My repo\n\nUse tabs.\n";
 const THEIR_IGNORE: &str = "target/\n.env\n";
 
 fn init(cwd: &Path, extra: &[&str]) -> (i32, Value, String) {
-    let abi = cwd.join("erc20.json");
+    init_with_home(cwd, extra, cwd.parent().unwrap())
+}
+
+fn init_with_home(cwd: &Path, extra: &[&str], home: &Path) -> (i32, Value, String) {
+    let fixtures = tempfile::tempdir().unwrap();
+    let abi = fixtures.path().join("erc20.json");
     std::fs::write(&abi, ERC20).unwrap();
     let abi = abi.to_string_lossy().into_owned();
     let mut args = vec![
@@ -38,6 +43,7 @@ fn init(cwd: &Path, extra: &[&str]) -> (i32, Value, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_nuthatch"))
         .args(&args)
         .current_dir(cwd)
+        .env("HOME", home)
         .stdin(Stdio::null())
         .output()
         .expect("run nuthatch");
@@ -208,4 +214,38 @@ fn rerunning_after_the_nest_is_deleted_refreshes_the_host_section() {
         "block regenerated, not duplicated"
     );
     assert_eq!(strings(&v["files_updated"]).len(), 1, "{v}");
+}
+
+#[test]
+fn warn_only_when_scaffolding_implicitly_in_home_or_a_nonempty_directory() {
+    for (at_home, occupied, extra, expected) in [
+        (true, false, &[][..], Some("$HOME")),
+        (false, true, &[], Some("is not empty")),
+        (false, false, &[], None),
+        (true, true, &["--dir", "chosen"], None),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let cwd = dir.path();
+        if occupied {
+            std::fs::write(cwd.join("notes.txt"), "keep").unwrap();
+        }
+        let home = if at_home { cwd } else { cwd.parent().unwrap() };
+        let (code, json, stderr) = init_with_home(cwd, extra, home);
+        assert_eq!(code, 0, "{stderr}");
+        assert!(json.is_object(), "{stderr}");
+        let warning = stderr
+            .lines()
+            .find(|line| line.contains("warning: the current directory"));
+        match expected {
+            Some(reason) => {
+                let line = warning.expect("missing directory warning");
+                assert!(line.contains(reason) && line.contains("--dir"), "{stderr}");
+            }
+            None => assert!(warning.is_none(), "{stderr}"),
+        }
+        assert!(cwd
+            .join(extra.last().unwrap_or(&"."))
+            .join("nuthatch.toml")
+            .exists());
+    }
 }
