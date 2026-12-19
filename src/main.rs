@@ -933,6 +933,11 @@ async fn dev_foreground_inner(args: Box<cli::DevArgs>) -> Result<()> {
                 "--bloom-check is read by a single nest's `dev`, not by a runtime directory"
             );
         }
+        if args.json_rpc {
+            anyhow::bail!(
+                "--json-rpc serves a single nest; a runtime directory serves one route per mount"
+            );
+        }
         if args.history_source.is_some() {
             anyhow::bail!(
                 "--history-source backfills a single nest; a runtime directory reads every \
