@@ -122,7 +122,12 @@ async function main() {
   const dest = path.join(cacheRoot(), pkg.version, triple, "nuthatch");
   if (!fs.existsSync(dest)) await install(pkg.version, triple, dest);
 
-  const child = spawn(dest, process.argv.slice(2), { stdio: "inherit" });
+  const child = spawn(dest, process.argv.slice(2), {
+    stdio: "inherit",
+    // Tells the binary it was reached through npx, so the commands it prints back are ones that work
+    // when pasted: the cached binary is not on PATH.
+    env: { ...process.env, NUTHATCH_INVOKED_VIA: "npx" },
+  });
   for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) {
     process.on(sig, () => child.kill(sig));
   }
