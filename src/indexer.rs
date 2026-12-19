@@ -91,11 +91,36 @@ pub async fn dev(args: DevArgs) -> Result<()> {
     // empty store behind for `nuthatch sql` to read as a nest (#3145).
     ensure_listen_free(&args.listen)?;
     apply_dev_args(&mut config, &args);
+    // Before a single RPC round trip: an operator's upstream is only ever reached from this machine.
+    // Authentication stays the gateway's job, so a route that relays the operator's own (keyed) node
+    // is not offered on an interface other machines can reach.
+    if args.json_rpc && !crate::serve::is_localhost(&args.listen) {
+        anyhow::bail!(
+            "--json-rpc relays your upstream RPC and has no authentication; it serves loopback \
+             only, but --listen is {}. Bind 127.0.0.1 and put your gateway in front of it",
+            args.listen
+        );
+    }
     // Today: RPC polling. The indexer only sees `dyn Source`, so an ExEx tip source slots in here
     // with no change to anything downstream. An explicit `--rpc` replaces the runtime pool without
     // touching the nest's config on disk.
     let rpc_urls = crate::rpc::select_rpcs(&args.rpc, config.nest.rpc_urls.clone());
     let pool: Vec<String> = rpc_urls.iter().chain(&args.rpc_fallback).cloned().collect();
+    if args.json_rpc {
+        let upstream = if args.json_rpc_upstream.is_empty() {
+            pool.clone()
+        } else {
+            args.json_rpc_upstream.clone()
+        };
+        if upstream.is_empty() {
+            anyhow::bail!("--json-rpc has no upstream to forward to: pass --json-rpc-upstream");
+        }
+        // An upstream named on the command line is in no indexing pool, so no other check reaches it.
+        if !args.json_rpc_upstream.is_empty() {
+            crate::json_rpc::verify_upstreams(&upstream, config.nest.chain_id).await?;
+        }
+        config.json_rpc = Some(upstream);
+    }
     if let Some(note) = chains::keyless_caveat(
         &config.nest.chain,
         &pool,
@@ -3975,6 +4000,15 @@ async fn build_nest(
         // Set by `spawn_runtime` for a co-tenanted nest; a solo `dev` nest has no mounts health surface.
         runtime_health: None,
         address_history: None,
+        json_rpc: match &config.json_rpc {
+            Some(upstream) => Some(Arc::new(crate::json_rpc::Node::new(
+                upstream.clone(),
+                registry.clone(),
+                &served,
+                &config.contracts,
+            )?)),
+            None => None,
+        },
         snapshots: Some(nest.publisher.snapshots.clone()),
         isolation: None,
         sync: None,
@@ -6484,6 +6518,7 @@ pub async fn backfill_direct_pipelined_with(
             .collect();
         if let Some(store) = extras.store {
             record_tx_indexes(store, fetch_from, w_to, &rows)?;
+            record_undecoded(store, &undecoded)?;
         }
         if !final_pass {
             note_undecoded(
@@ -7049,6 +7084,7 @@ pub async fn backfill_direct_factory_with(
         let (mut rows, found, undecoded) = decoded;
         if let Some(store) = extras.store {
             record_tx_indexes(store, fetch_from, chunk_to, &rows)?;
+            record_undecoded(store, &undecoded)?;
         }
         if !final_pass {
             note_undecoded(
@@ -9372,6 +9408,13 @@ fn decode_or_note(
 /// #3278: record what a seal-direct window's decoded rows knew of their transaction positions in the
 /// local sidecar ([`crate::tx_index`]), replacing whatever it held for blocks `from..=to`. The sealed
 /// rows themselves never carry it.
+/// Persist which blocks held a log that matched a declared event and did not decode, before the
+/// window commits, so `/rpc` still knows after a restart that it does not hold that row.
+fn record_undecoded(store: &dyn crate::store::HotStore, undecoded: &[Undecoded]) -> Result<()> {
+    let blocks: Vec<u64> = undecoded.iter().map(|u| u.block).collect();
+    store.mark_undecoded_blocks(&blocks)
+}
+
 fn record_tx_indexes(
     store: &dyn crate::store::HotStore,
     from: u64,

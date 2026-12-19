@@ -157,6 +157,8 @@ Run the indexer: poll logs, store entities, and serve the API
 - `--json` - With --detach, print one JSON object on stdout: `pid`, `url`, `dir`, `log` and `stop`
 - `--cors <CORS>` - Allow browser front ends on these origins to call this nest directly (repeatable, or `*`)
 - `--ipfs <IPFS>` - IPFS gateway(s) or a local node for resolving declared `[[ipfs]]` documents (repeatable)
+- `--json-rpc` - Serve a JSON-RPC endpoint at `POST /rpc`, so a wallet app can use this nest as its node
+- `--json-rpc-upstream <JSON_RPC_UPSTREAM>` - Where `--json-rpc` forwards what the nest cannot answer (comma-separated, tried in order). Usually carries a key, so it is read from the environment as well as a flag and is never logged
 - `--state-rpc <STATE_RPC>` - Archive endpoint(s) for resolving declared `[[calls]]` - RFC-0023 tier 3 (repeatable)
 - `--rpc <RPC>` - Use only these `rpc_urls` at runtime without editing the config (repeatable). Point at your own node
 - `--rpc-fallback <RPC_FALLBACK>` - Endpoint(s) asked only while every other endpoint is failing (repeatable): a paid key kept behind free public endpoints, so it bills only for the calls they could not answer. A flag rather than config, because a keyed URL does not belong in the nest

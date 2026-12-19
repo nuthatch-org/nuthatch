@@ -1059,6 +1059,7 @@ async fn init_from_subgraph(source: &str, args: &InitArgs) -> Result<()> {
         cursor_sql_permits: None,
         strict_isolation: false,
         ipfs_gateways: Vec::new(),
+        json_rpc: None,
         ipfs: Vec::new(),
         nest: Nest {
             name: nest_name(&dir),

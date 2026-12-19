@@ -21,11 +21,47 @@
 //! every entry above the ancestor before the hot store rolls back.
 
 use anyhow::Result;
-use redb::{TableDefinition, TableError};
+use redb::{ReadableTable, TableDefinition, TableError};
 use std::collections::BTreeMap;
 
 /// `(block_number, log_index) -> transactionIndex`.
 pub const TX_INDEX: TableDefinition<'static, (u64, u64), u64> = TableDefinition::new("tx_index");
+
+/// Blocks holding a log that matched a declared event and did not decode. A row the nest does not
+/// hold, so `/rpc` must not call a range over such a block complete. Kept beside the hot store so it
+/// outlives a restart, and never cleared: a later ABI does not re-decode stored history.
+pub const UNDECODED: TableDefinition<'static, u64, u64> = TableDefinition::new("undecoded_blocks");
+
+/// Record `blocks` (one entry per undecoded log) as holding a log the nest does not have.
+pub fn mark_undecoded(db: &redb::Database, blocks: &[u64]) -> Result<()> {
+    if blocks.is_empty() {
+        return Ok(());
+    }
+    let wtx = db.begin_write()?;
+    {
+        let mut t = wtx.open_table(UNDECODED)?;
+        for &b in blocks {
+            let n = t.get(b)?.map_or(0, |v| v.value());
+            t.insert(b, n + 1)?;
+        }
+    }
+    wtx.commit()?;
+    Ok(())
+}
+
+/// Whether any block in `from..=to` is marked undecoded.
+pub fn has_undecoded(db: &redb::Database, from: u64, to: u64) -> Result<bool> {
+    if from > to {
+        return Ok(false);
+    }
+    let rtx = db.begin_read()?;
+    let t = match rtx.open_table(UNDECODED) {
+        Ok(t) => t,
+        Err(TableError::TableDoesNotExist(_)) => return Ok(false),
+        Err(e) => return Err(e.into()),
+    };
+    Ok(t.range(from..=to)?.next().transpose()?.is_some())
+}
 
 /// The `(block_number, log_index, transactionIndex)` of every log in `logs` whose source gave one.
 pub fn known(logs: impl IntoIterator<Item = (u64, u64, Option<u64>)>) -> Vec<(u64, u64, u64)> {
@@ -98,6 +134,22 @@ mod tests {
 
     fn open(dir: &std::path::Path) -> Store {
         Store::open(&dir.join("nuthatch.redb")).unwrap()
+    }
+
+    /// A recorded decode failure survives closing the store, and only its own block is affected.
+    #[test]
+    fn an_undecoded_block_is_remembered_across_a_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let store = open(dir.path());
+            assert!(!store.has_undecoded_in(0, u64::MAX).unwrap());
+            store.mark_undecoded_blocks(&[150, 150]).unwrap();
+        }
+        let store = open(dir.path());
+        assert!(store.has_undecoded_in(100, 200).unwrap());
+        assert!(store.has_undecoded_in(150, 150).unwrap());
+        assert!(!store.has_undecoded_in(100, 149).unwrap());
+        assert!(!store.has_undecoded_in(151, 300).unwrap());
     }
 
     #[test]

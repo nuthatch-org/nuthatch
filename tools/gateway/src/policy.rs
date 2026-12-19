@@ -68,6 +68,12 @@ pub fn need(nest: &str, rest: &str) -> Need {
         // The admin UI is the operator's, behind nuthatch's own admin token; a read gateway does not
         // carry it.
         [first, ..] if first.starts_with("_admin") => Need::Refused("admin_not_proxied"),
+        // `/rpc` answers covered `eth_getLogs` from the nest but forwards every other method, and any
+        // body, to the operator's own upstream node: `eth_sendRawTransaction` and the node's quota
+        // included. A `read:` scope is not a licence to write through the operator's node, and the
+        // gateway does not parse JSON-RPC bodies, so it is not proxied. Reading the nest's logs goes
+        // through `/table/..` and `/sql`.
+        ["rpc"] => Need::Refused("rpc_not_proxied"),
         // The nest router's read routes (src/serve.rs `mount_router`), the GraphQL and `/sync` routes
         // of feature builds included. `routes_are_classified` below fails when nuthatch adds a route
         // this list has not decided.
@@ -164,6 +170,7 @@ mod tests {
             Need::Refused("admin_not_proxied")
         );
         assert_eq!(need("usdc", "/nests"), Need::Refused("not_routed"));
+        assert_eq!(need("usdc", "/rpc"), Need::Refused("rpc_not_proxied"));
     }
 
     #[test]

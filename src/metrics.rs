@@ -806,6 +806,11 @@ pub struct Metrics {
     audit_errors: AtomicU64,
     // Serving - the surface an operator bills against.
     http_requests: AtomicU64,
+    /// JSON-RPC requests answered from the nest's own rows and forwarded upstream, and whether the
+    /// route is on (only then are they rendered, so a default `/metrics` is unchanged).
+    json_rpc_local: AtomicU64,
+    json_rpc_forwarded: AtomicU64,
+    json_rpc_on: AtomicBool,
     sql_queries: AtomicU64,
     /// Backward-compatible aggregate of every member of `sql_rejections_by_reason`.
     sql_rejections: AtomicU64,
@@ -908,6 +913,9 @@ impl Metrics {
             audit_mismatches: AtomicU64::new(0),
             audit_errors: AtomicU64::new(0),
             http_requests: AtomicU64::new(0),
+            json_rpc_local: AtomicU64::new(0),
+            json_rpc_forwarded: AtomicU64::new(0),
+            json_rpc_on: AtomicBool::new(false),
             sql_queries: AtomicU64::new(0),
             sql_rejections: AtomicU64::new(0),
             sql_rejections_by_reason: [const { AtomicU64::new(0) }; SqlRejection::ALL.len()],
@@ -1141,6 +1149,23 @@ impl Metrics {
     }
     pub fn inc_audit_errors(&self) {
         self.audit_errors.fetch_add(1, Relaxed);
+    }
+    /// The JSON-RPC route is on: its counters render from now on.
+    pub fn json_rpc_enabled(&self) {
+        self.json_rpc_on.store(true, Relaxed);
+    }
+    /// One JSON-RPC request answered from the nest's own rows (`local`) or sent upstream.
+    pub fn inc_json_rpc(&self, local: bool) {
+        let c = if local {
+            &self.json_rpc_local
+        } else {
+            &self.json_rpc_forwarded
+        };
+        c.fetch_add(1, Relaxed);
+    }
+    /// Logs a declared event claimed that did not decode since start, over every nest.
+    pub fn undecoded_total(&self) -> u64 {
+        self.undecoded.lock().unwrap().total()
     }
     pub fn inc_http(&self) {
         self.http_requests.fetch_add(1, Relaxed);
@@ -1506,6 +1531,21 @@ impl Metrics {
             "HTTP API requests served since start.",
             self.http_requests.load(Relaxed),
         ));
+        if self.json_rpc_on.load(Relaxed) {
+            s.push_str(
+                "# HELP nuthatch_json_rpc_requests_total JSON-RPC requests since start, by whether the nest's own rows answered (local) or the upstream node did (forwarded).\n\
+                 # TYPE nuthatch_json_rpc_requests_total counter\n",
+            );
+            for (answer, n) in [
+                ("local", &self.json_rpc_local),
+                ("forwarded", &self.json_rpc_forwarded),
+            ] {
+                s.push_str(&format!(
+                    "nuthatch_json_rpc_requests_total{{answer=\"{answer}\"}} {}\n",
+                    n.load(Relaxed)
+                ));
+            }
+        }
         s.push_str(&counter(
             "nuthatch_sql_queries_total",
             "Analytical /sql queries accepted since start.",

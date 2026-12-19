@@ -86,6 +86,18 @@ pub trait HotStore: nuthatch_core::store::HotStore {
     fn drop_tx_indexes_above(&self, _block: u64) -> Result<()> {
         Ok(())
     }
+
+    /// Record that each of `blocks` (one entry per log) held a declared event's log that did not
+    /// decode, so the nest does not hold that row. Persisted, so a restart keeps it.
+    fn mark_undecoded_blocks(&self, _blocks: &[u64]) -> Result<()> {
+        Ok(())
+    }
+
+    /// Whether a block in `from..=to` is recorded undecoded. A backend that records nothing cannot
+    /// prove a range complete, so it says yes.
+    fn has_undecoded_in(&self, _from: u64, _to: u64) -> Result<bool> {
+        Ok(true)
+    }
 }
 
 impl HotStore for Store {
@@ -120,6 +132,14 @@ impl HotStore for Store {
     fn drop_tx_indexes_above(&self, block: u64) -> Result<()> {
         crate::tx_index::drop_above(self.database(), block)
     }
+
+    fn mark_undecoded_blocks(&self, blocks: &[u64]) -> Result<()> {
+        crate::tx_index::mark_undecoded(self.database(), blocks)
+    }
+
+    fn has_undecoded_in(&self, from: u64, to: u64) -> Result<bool> {
+        crate::tx_index::has_undecoded(self.database(), from, to)
+    }
 }
 
 /// Every shared handle on a node store is one, as `nuthatch-core` makes it one of the core trait.
@@ -151,6 +171,12 @@ impl<T: HotStore + ?Sized> HotStore for Arc<T> {
     }
     fn drop_tx_indexes_above(&self, block: u64) -> Result<()> {
         (**self).drop_tx_indexes_above(block)
+    }
+    fn mark_undecoded_blocks(&self, blocks: &[u64]) -> Result<()> {
+        (**self).mark_undecoded_blocks(blocks)
+    }
+    fn has_undecoded_in(&self, from: u64, to: u64) -> Result<bool> {
+        (**self).has_undecoded_in(from, to)
     }
 }
 
