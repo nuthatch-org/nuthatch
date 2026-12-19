@@ -168,12 +168,19 @@ impl Files {
 
 pub async fn init(mut args: InitArgs) -> Result<()> {
     let defaulted = resolve_dir(&mut args, Path::new("."));
+    let dir = target_dir(&args);
+    if dir.join(".npm").is_dir() {
+        bail!(
+            "Refusing to initialize '{}' because it contains .npm. The npx cache can contain \
+             symbolic links. Use a separate directory with --dir nest.",
+            dir.display()
+        );
+    }
     if defaulted {
         say_early(args.json);
     }
     let count = crate::count::Pending::of(&args); // RFC-0054 hook
     prose_on_stderr(args.json);
-    let dir = target_dir(&args);
     let before = Files::when(args.json, &dir);
     let mut done = scaffold(args).await?;
     if defaulted {
