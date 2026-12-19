@@ -14,6 +14,8 @@ npx -y nuthatch-indexer init 0xe3333700ca9d93003f00f0f71f8515005f6c00aa --chain 
 npx -y nuthatch-indexer dev --detach --wait-rows --backfill 300
 ```
 
+Both blocks serve on `127.0.0.1:8288`: run `npx -y nuthatch-indexer stop` (or `stop --dir <nest>`) before starting the next one. If the port is taken, the error names the holder's pid and the `stop` command.
+
 Or take the ready-made [nest](https://github.com/nuthatch-org/polymarket-nest), whose `fills` view has `price` and a `BUY`/`SELL` side:
 
 ```sh
