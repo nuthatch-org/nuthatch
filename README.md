@@ -640,10 +640,10 @@ who need more - none of it in the way of the happy path:
 - **Built-in admin UI.** A self-contained page at `/_admin/` - status, tables, view/nest inspector.
   Localhost-open; off-localhost it requires a token per request.
 - **Address history** (RFC-0063, 5.1.0). A nest with an `[address_history]` table and no contracts
-  watches accounts rather than contracts and serves their history Etherscan-shaped at `/api`, for
-  rotki and anything else that speaks that interface. It runs locally on its own path, keeps its rows
+  watches accounts rather than contracts and serves their history Etherscan-shaped at `/api`
+  for clients that speak that interface. It runs locally on its own path, keeps its rows
   in the nest's own store rather than SQL tables, and your RPC sees which addresses you watch.
-  [Config reference](skills/nuthatch-builder/config-reference.md#address_history---an-accounts-history-for-rotki-rfc-0063).
+  [Config reference](skills/nuthatch-builder/config-reference.md#address_history---account-history-rfc-0063).
 - **A nest in a browser tab** (RFC-0065, RFC-0066, RFC-0068). [nuthatch-indexer.com/play](https://nuthatch-indexer.com/play)
   queries a published nest, scaffolds and indexes a new one from a contract address with `init`'s own
   code compiled to wasm, and opens postcards: links that pin a published nest's segments by hash, so a
