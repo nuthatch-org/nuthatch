@@ -633,6 +633,121 @@ mod tests {
         }
     }
 
+    /// A nest whose one event carries `bytes32[]` and `bytes4[2]` columns, as Polymarket's
+    /// `OrdersMatched`-style events do, instead of the ERC-20 fixture.
+    fn array_nest(d: &Path) -> Auditor {
+        std::fs::create_dir_all(d.join("abis")).unwrap();
+        std::fs::write(
+            d.join("abis/matched.json"),
+            r#"[{"type":"event","name":"Matched","anonymous":false,"inputs":[
+                {"name":"taker","type":"bytes32","indexed":true},
+                {"name":"makerOrderHashes","type":"bytes32[]","indexed":false},
+                {"name":"selectors","type":"bytes4[2]","indexed":false},
+                {"name":"nested","type":"bytes32[][]","indexed":false}]}]"#,
+        )
+        .unwrap();
+        std::fs::write(
+            d.join(crate::config::CONFIG_FILE),
+            format!(
+                r#"
+[nest]
+name = "matched"
+chain = "mainnet"
+chain_id = 1
+rpc_urls = []
+
+[[contracts]]
+alias = "ctf"
+address = "{USDC}"
+abi = "abis/matched.json"
+events = ["Matched"]
+"#
+            ),
+        )
+        .unwrap();
+        let config = crate::config::Config::load(d).unwrap();
+        Auditor::new(d, &config).unwrap()
+    }
+
+    /// ABI data of `Matched`: `bytes32[] hashes`, `bytes4[2]`, `bytes32[][] [[x]]`, with `hashes`
+    /// holding `elems`.
+    fn matched_data(elems: &[u8]) -> Vec<u8> {
+        let w = |n: u64| B256::from(alloy_primitives::U256::from(n)).0.to_vec();
+        let mut d = Vec::new();
+        // head: offset of hashes, the bytes4[2] inline, offset of nested
+        let hashes_len = 32 * (1 + elems.len());
+        d.extend(w(0x80));
+        for sel in [[0xaa, 0xbb, 0xcc, 0xdd], [1, 2, 3, 4]] {
+            let mut word = [0u8; 32];
+            word[..4].copy_from_slice(&sel);
+            d.extend(word);
+        }
+        d.extend(w(0x80 + hashes_len as u64));
+        d.extend(w(elems.len() as u64));
+        for e in elems {
+            d.extend(B256::repeat_byte(*e).0);
+        }
+        // nested: one inner array holding one hash
+        d.extend(w(1));
+        d.extend(w(0x20));
+        d.extend(w(1));
+        d.extend(B256::repeat_byte(0x77).0);
+        d
+    }
+
+    fn matched_chain(auditor: &Auditor, elems: &[u8]) -> Vec<Made> {
+        let log = Log::new_unchecked(
+            USDC.parse().unwrap(),
+            vec![
+                auditor.schema[0].topic0.parse().unwrap(),
+                word(1).parse().unwrap(),
+            ],
+            matched_data(elems).into(),
+        );
+        let one = make(1, B256::repeat_byte(9), &[], 100, true);
+        let two = make(2, one.hash, &[log], 112, true);
+        let three = make(3, two.hash, &[], 124, true);
+        vec![one, two, three]
+    }
+
+    fn seal_matched(d: &Path, auditor: &Auditor, chain: &[Made], elems: &[u8]) {
+        let log = crate::rpc::Log {
+            address: USDC.into(),
+            topics: vec![auditor.schema[0].topic0.clone(), word(1)],
+            data: format!("0x{}", hex::encode(matched_data(elems))),
+            block_number: 2,
+            block_hash: format!("{:#x}", chain[1].hash),
+            tx_hash: format!("{:#x}", chain[1].tx_hashes[0]),
+            log_index: 0,
+            tx_index: None,
+        };
+        let row = auditor.registry.decode(&log).unwrap().unwrap();
+        crate::seal::test_set_table_floor(d, 0);
+        crate::seal::seal_range(d, &[row.to_json().to_string()], 1, 3).unwrap();
+    }
+
+    #[tokio::test]
+    async fn array_of_fixed_bytes_columns_are_compared_and_a_tampered_element_is_named() {
+        // `bytes32[]`, `bytes4[2]` and `bytes32[][]` columns used to fail the whole audit with
+        // "column ... is not hex", because the schema labelled them as scalar fixed bytes.
+        for (sealed, clean) in [(&[1u8, 2, 3][..], true), (&[1, 9, 3][..], false)] {
+            let dir = tempfile::tempdir().unwrap();
+            let auditor = array_nest(dir.path());
+            let chain = matched_chain(&auditor, &[1, 2, 3]);
+            seal_matched(dir.path(), &auditor, &chain, sealed);
+            let r = verify_range(dir.path(), &auditor, &rpc(chain), 1, 3)
+                .await
+                .unwrap();
+            if clean {
+                assert_eq!(r.problems, [], "{r:?}");
+                assert_eq!(r.rows, 1);
+            } else {
+                assert_eq!(fields(&r), [(2, "logs")], "{r:?}");
+                assert!(r.problems[0].detail.contains("block 2 log 0"), "{r:?}");
+            }
+        }
+    }
+
     #[tokio::test]
     async fn a_served_block_that_breaks_its_own_commitments_is_named_by_field() {
         type Tamper = fn(&Auditor, &mut Vec<Made>);

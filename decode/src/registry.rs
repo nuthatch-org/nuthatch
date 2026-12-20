@@ -3543,7 +3543,15 @@ pub fn value_from_stored(v: &Json, col: &ColumnSchema) -> Result<Value> {
         })
     };
 
-    Ok(match col.storage.as_str() {
+    // An array is stored as JSON whatever its element type. `StorageKind::from_sol` labels
+    // `bytes32[]` as `fixed_bytes` (its prefix test runs before the array fallback), and a stored
+    // schema is never rewritten, so the type decides here rather than the label.
+    let storage = if col.sol_type.ends_with(']') {
+        "json"
+    } else {
+        col.storage.as_str()
+    };
+    Ok(match storage {
         "address" => {
             let raw = bytes(Some(20))?;
             Value::Address(raw.try_into().expect("checked to be 20 bytes"))
