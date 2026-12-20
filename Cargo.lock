@@ -1657,12 +1657,13 @@ checksum = "72f5acc6cb2ba439de613abc23857ec3d78374d8ed5ac84e9d11336e87da8649"
 
 [[package]]
 name = "burrmill"
-version = "0.5.3"
-source = "git+https://github.com/nuthatch-org/burrmill?tag=v0.5.3#fb8697506cd95e0f786c8c952a17ea8384907dff"
+version = "0.5.11"
+source = "git+https://github.com/nuthatch-org/burrmill?tag=v0.5.11#660b73f39ed2a662928970a6b6c3803246b619c6"
 dependencies = [
  "arrow",
  "arrow-schema 59.3.3",
  "async-trait",
+ "burrmill-arith",
  "burrmill-ingest",
  "burrmill-parquet-source",
  "bytes",
@@ -1700,13 +1701,19 @@ dependencies = [
  "sha2 0.11.0",
  "sqlparser",
  "tokio",
+ "unicode-segmentation",
  "uuid",
 ]
 
 [[package]]
+name = "burrmill-arith"
+version = "0.1.0"
+source = "git+https://github.com/nuthatch-org/burrmill?tag=v0.5.11#660b73f39ed2a662928970a6b6c3803246b619c6"
+
+[[package]]
 name = "burrmill-ingest"
 version = "0.0.1"
-source = "git+https://github.com/nuthatch-org/burrmill?tag=v0.5.3#fb8697506cd95e0f786c8c952a17ea8384907dff"
+source = "git+https://github.com/nuthatch-org/burrmill?tag=v0.5.11#660b73f39ed2a662928970a6b6c3803246b619c6"
 dependencies = [
  "arrow",
  "bytes",
@@ -1719,7 +1726,7 @@ dependencies = [
 [[package]]
 name = "burrmill-parquet-source"
 version = "55.3.0"
-source = "git+https://github.com/nuthatch-org/burrmill?tag=v0.5.3#fb8697506cd95e0f786c8c952a17ea8384907dff"
+source = "git+https://github.com/nuthatch-org/burrmill?tag=v0.5.11#660b73f39ed2a662928970a6b6c3803246b619c6"
 dependencies = [
  "arrow",
  "arrow-schema 59.3.3",
