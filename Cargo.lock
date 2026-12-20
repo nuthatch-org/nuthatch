@@ -5011,6 +5011,7 @@ dependencies = [
  "nuthatch-scaffold",
  "nuthatch-seal",
  "nuthatch-timelapse",
+ "nuthatch-window",
  "object_store 0.12.5",
  "parquet",
  "postgres",
@@ -5168,6 +5169,10 @@ dependencies = [
  "sqlparser",
  "toml",
 ]
+
+[[package]]
+name = "nuthatch-window"
+version = "0.1.0"
 
 [[package]]
 name = "nybbles"
