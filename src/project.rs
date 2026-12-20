@@ -167,6 +167,7 @@ impl Files {
 }
 
 pub async fn init(mut args: InitArgs) -> Result<()> {
+    let implicit_dir = args.dir.is_empty();
     let defaulted = resolve_dir(&mut args, Path::new("."));
     let dir = target_dir(&args);
     if dir.join(".npm").is_dir() {
@@ -178,6 +179,8 @@ pub async fn init(mut args: InitArgs) -> Result<()> {
     }
     if defaulted {
         say_early(args.json);
+    } else if implicit_dir && args.from.is_none() {
+        warn_about_cwd();
     }
     let count = crate::count::Pending::of(&args); // RFC-0054 hook
     prose_on_stderr(args.json);
@@ -1435,6 +1438,21 @@ fn resolve_dir(args: &mut InitArgs, cwd: &Path) -> bool {
 fn default_dir(args: &InitArgs, cwd: &Path) -> (&'static str, bool) {
     let host = args.from.is_none() && in_host_repo(cwd);
     (if host { "nest" } else { "." }, host)
+}
+
+fn warn_about_cwd() {
+    let home = std::env::home_dir().and_then(|path| path.canonicalize().ok());
+    let reason = if home.is_some() && home == std::env::current_dir().ok() {
+        "is your home directory ($HOME)"
+    } else if std::fs::read_dir(".").is_ok_and(|mut entries| entries.next().is_some()) {
+        "is not empty"
+    } else {
+        return;
+    };
+    eprintln!(
+        "warning: the current directory {reason}. Writing nest files here. \
+         Use --dir <new-dir> to keep them in a separate directory."
+    );
 }
 
 /// Said before anything else, so it is the first thing a person sees.
