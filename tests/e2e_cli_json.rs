@@ -101,12 +101,17 @@ fn init_json_is_one_object_with_the_tables_and_what_to_run_next() {
 }
 
 #[test]
-fn init_without_json_prints_as_it_did() {
+fn init_prints_a_query_for_the_decoded_event_table() {
     let dir = tempfile::tempdir().unwrap();
     let (code, stdout, _) = init_weth(dir.path(), false);
     assert_eq!(code, 0);
     assert!(stdout.contains("✓ scaffolded nest 'nest'"), "{stdout}");
     assert!(stdout.contains("next:  nuthatch dev"), "{stdout}");
+    let query = format!(
+        r#"nuthatch sql --dir {} "SELECT * FROM weth__transfer LIMIT 3""#,
+        dir.path().join("nest").display()
+    );
+    assert!(stdout.lines().any(|line| line.trim() == query), "{stdout}");
     assert!(!stdout.trim_start().starts_with('{'), "{stdout}");
 }
 

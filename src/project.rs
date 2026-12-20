@@ -369,9 +369,7 @@ async fn scaffold(args: InitArgs) -> Result<Scaffolded> {
     // Build the registry from the vendored ABIs to generate the schema artifact + AI surface (one
     // source of truth: schema.json, llms.txt, the skill, and `/tables` all come from here).
     let table_count = write_nest_artifacts(&dir, &chain.name, &config, AgentDocs::Rewrite)?;
-    let skipped = crate::registry::from_nest(&dir, &config)
-        .map(|r| r.skipped_anonymous())
-        .unwrap_or(0);
+    let registry = crate::registry::from_nest(&dir, &config)?;
     done.skipped = existing.clone();
     let adopted = adopt_existing_files(&dir, &chain.name, &config, &existing)?;
     done.appended = adopted.appended;
@@ -383,7 +381,7 @@ async fn scaffold(args: InitArgs) -> Result<Scaffolded> {
             &config.nest.name,
             config.contracts.len(),
             table_count,
-            skipped,
+            registry.skipped_anonymous(),
             &dir.display().to_string(),
         )
     );
@@ -407,6 +405,16 @@ async fn scaffold(args: InitArgs) -> Result<Scaffolded> {
     );
     print_next(&step);
     say!("       (--wait-rows waits up to 300s for the first row, then exits 11 with the nest still running)");
+    done.next.push(step.command);
+    if let Some(event) = registry.tables().first() {
+        let query = format!(
+            r#"nuthatch sql{} "SELECT * FROM {} LIMIT 3""#,
+            dir_hint(&args.dir),
+            event.table
+        );
+        say!("       {query}");
+        done.next.push(query);
+    }
     say!("       nuthatch mcp   (expose this index to a coding agent over MCP)");
     print_undetected_start_blocks(&undetected);
     if let Some(note) = chains::keyless_caveat(
@@ -417,7 +425,7 @@ async fn scaffold(args: InitArgs) -> Result<Scaffolded> {
         say!();
         say!("note:  {note}");
     }
-    done.next = vec![step.command, "nuthatch mcp".to_string()];
+    done.next.push("nuthatch mcp".to_string());
     Ok(done)
 }
 

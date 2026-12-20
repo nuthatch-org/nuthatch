@@ -7,11 +7,12 @@
 [![nuthatch-org/nuthatch MCP server](https://glama.ai/mcp/servers/nuthatch-org/nuthatch/badges/score.svg)](https://glama.ai/mcp/servers/nuthatch-org/nuthatch)
 · Website: [nuthatch-indexer.com](https://nuthatch-indexer.com)
 
-**Polymarket fills, live, two commands.** Every `OrderFilled` on the current Polymarket exchange, as local SQL and Parquet, from the bundled public RPCs, no key:
+**Polymarket fills, live, three commands.** Every `OrderFilled` on the current Polymarket exchange, as local SQL and Parquet, from the bundled public RPCs, no key:
 
 ```sh
-npx -y nuthatch-indexer init 0xe3333700ca9d93003f00f0f71f8515005f6c00aa --chain polygon
+npx -y nuthatch-indexer init 0xe3333700ca9d93003f00f0f71f8515005f6c00aa --chain polygon --alias market
 npx -y nuthatch-indexer dev --detach --wait-rows --backfill 300
+npx -y nuthatch-indexer sql "SELECT * FROM market__order_filled LIMIT 5"
 ```
 
 Or take the ready-made [nest](https://github.com/nuthatch-org/polymarket-nest), whose `fills` view has `price` and a `BUY`/`SELL` side:
