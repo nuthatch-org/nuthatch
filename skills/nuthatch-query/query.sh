@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Index a token's recent Transfers from public RPCs, then answer questions with SQL.
-#   query.sh prepare <token|SYMBOL|0xContract> [days=7] [chain=mainnet] [events=Transfer]
-#                                              index the window, print schema (+ views and the default answer for Transfer)
+#   query.sh prepare <token|SYMBOL|0xContract> [days] [chain=mainnet] [events=Transfer]
+#                                              default: 7 days (1 for mainnet USDC/USDT/WETH on public RPCs); print schema (+ views and the default answer for Transfer)
 #                                              chain: mainnet | arbitrum-one;  events: comma list of event names, e.g. TokensDelegated,TokensUndelegated
 #   query.sh sql "<SELECT ...>"                run SQL you wrote against the prepared nest (prints a table)
 #   query.sh stop                              stop the nest
@@ -28,9 +28,6 @@ tok=${1:?token address or symbol}; days=${2:-7}; chain=${3:-mainnet}; evs=${4:-T
 [[ "$evs" =~ ^[A-Za-z0-9_,]+$ ]] || { echo "events: comma-separated event names, e.g. Transfer or TokensDelegated,TokensUndelegated"; exit 1; }
 [ "$chain" = "arbitrum" ] && chain=arbitrum-one   # alias
 snake_of(){ echo "$1" | sed -E 's/([a-z0-9])([A-Z])/\1_\2/g' | tr "[:upper:]" "[:lower:]"; }
-if [ -n "${NUTHATCH_QUERY_PARSE_ONLY:-}" ]; then   # offline test hook: print the normalized chain and the per-event table suffixes
-  echo "chain=$chain"; for e in ${evs//,/ }; do echo "table=x__$(snake_of "$e")"; done; exit 0
-fi
 case "$(echo "$tok" | tr "[:lower:]" "[:upper:]")" in   # a few well-known tokens (mainnet, plus GRT/ARB/USDC/WETH on arbitrum-one); anything else: pass the 0x address
   PEPE) tok=0x6982508145454Ce325dDbE47a25d4ec3d2311933;;
   SHIB) tok=0x95aD61b0a150d79219dCF64E1E6Cc01f0B64C4cE;;
@@ -43,10 +40,18 @@ case "$(echo "$tok" | tr "[:lower:]" "[:upper:]")" in   # a few well-known token
   GRT)  if [ "$chain" = "arbitrum-one" ]; then tok=0x9623063377AD1B27544C965cCd7342f7EA7e88C7; else tok=0xc944E90C64B2c07662A292be6244BDf05Cda44a7; fi;;
 esac
 [[ "$tok" =~ ^0x[0-9a-fA-F]{40}$ ]] || { echo "unknown token '$tok': pass a 0x address"; exit 1; }
-# High-volume mainnet tokens (USDC/USDT/WETH, ~600k Transfers a day) cannot finish 7 days on keyless public RPCs (measured: 1 day 151 s, 3 days 167 s, 7 days hits the 240 s cap): max 3 days unless NUTHATCH_RPC is set
-if [ "$chain" = "mainnet" ] && [ -z "${NUTHATCH_RPC:-}" ] && [ "$days" -gt 3 ]; then
+# Only shorten an implicit window. An explicit week must never return a day's data.
+if [ "$chain" = "mainnet" ] && [ -z "${NUTHATCH_RPC:-}" ]; then
   case "$(echo "$tok" | tr "[:upper:]" "[:lower:]")" in 0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48|0xdac17f958d2ee523a2206206994597c13d831ec7|0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2)
-    echo "high-volume token: on keyless public RPCs the window is max 3 days (7 days hits the 240 s cap). Retry with 3 or fewer, or set NUTHATCH_RPC to your own endpoint."; exit 1;; esac
+    days=${2:-1}
+    if [ "$days" -gt 3 ]; then
+      echo "high-volume token: keyless public RPCs allow at most 3 days here (7 days can hit the 240 s cap). Try 1 day or set NUTHATCH_RPC for the requested window."
+      exit 1
+    fi;;
+  esac
+fi
+if [ -n "${NUTHATCH_QUERY_PARSE_ONLY:-}" ]; then   # offline test hook: print the normalized chain and the per-event table suffixes
+  echo "chain=$chain"; echo "days=$days"; for e in ${evs//,/ }; do echo "table=x__$(snake_of "$e")"; done; exit 0
 fi
 now(){ perl -MTime::HiRes=time -e 'printf "%d\n", time()*1000'; }   # portable ms clock (BSD date has no %3N)
 case "$chain" in
@@ -60,7 +65,9 @@ blocks=$((days*bpd)); T0=$(now)
 # Only ever delete what this script creates: the nest subdir and its own logs, never $base itself.
 case "${base%/}" in ""|/|"${HOME%/}") echo "refusing: NUTHATCH_SKILL_DIR='$base' is empty, / or \$HOME"; exit 1;; esac
 rm -rf "$nest"; rm -f "$base"/init.log "$base"/schema.log "$base"/dev.out "$base"/window_start; mkdir -p "$nest"; cd "$nest"
-echo "indexing $tok on $chain, last $days days (~$blocks blocks), events $evs, public RPCs"
+day_unit=days; [ "$days" -eq 1 ] && day_unit=day
+rpc_label="public RPCs"; [ -n "${NUTHATCH_RPC:-}" ] && rpc_label="NUTHATCH_RPC"
+echo "indexing $tok on $chain, last $days $day_unit (~$blocks blocks), events $evs, $rpc_label"
 initrpc=(); [ "$chain" = "arbitrum-one" ] && initrpc=(--rpc "${tips%% *}")
 nuthatch init "$tok" --chain "$chain" "${initrpc[@]}" > "$base/init.log" 2>&1 || { tail -5 "$base/init.log"; exit 1; }
 evlist=$(echo "$evs" | awk -F, '{for(i=1;i<=NF;i++) printf "%s\"%s\"", (i>1?", ":""), $i}')
@@ -139,7 +146,7 @@ TABLE   "$table"  columns: block_number, block_timestamp (unix s), "from", "to" 
 VIEWS   buyers(buyer, transfers_in, received_raw, first_ts, last_ts)  recipients, mints excluded
         net_position(addr, net_raw)                                    received minus sent in the window (not a balance)
 NOTES   *_raw are exact decimal text: ORDER BY CAST(received_raw AS DECIMAL(38,0)). Divide by 10^decimals (this token: $dec) for tokens.
-        "buyer" = recipient of Transfers; routers/pools/exchanges appear too. Window is $days days, not full history.
+        "buyer" = recipient of Transfers; routers/pools/exchanges appear too. Window is $days $day_unit, not full history.
         Write ONE read-only SELECT, run: $here/query.sh sql "<SELECT ...>"
 
 DEFAULT ANSWER: top 10 accumulators (net_position) in the window

@@ -88,13 +88,19 @@ fn an_abi_that_cannot_be_patched_is_refused_and_left_alone() {
 }
 
 fn parse_only(args: &[&str]) -> String {
+    parse_window(args, "", 0)
+}
+
+fn parse_window(args: &[&str], rpc: &str, code: i32) -> String {
     let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("skills/nuthatch-query/query.sh");
     let out = Command::new("bash")
         .arg(script)
         .args(args)
         .env("NUTHATCH_QUERY_PARSE_ONLY", "1")
+        .env("NUTHATCH_RPC", rpc)
         .output()
         .expect("bash");
+    assert_eq!(out.status.code(), Some(code), "{args:?}");
     String::from_utf8_lossy(&out.stdout).to_string()
 }
 
@@ -111,4 +117,29 @@ fn every_event_gets_its_own_table_for_the_row_counts() {
     let o = parse_only(&["GRT", "3", "arbitrum", "TokensDelegated,TokensUndelegated"]);
     assert!(o.contains("table=x__tokens_delegated"), "{o}");
     assert!(o.contains("table=x__tokens_undelegated"), "{o}");
+}
+
+#[test]
+fn busy_mainnet_tokens_default_to_one_day_only_on_public_rpcs() {
+    for token in [
+        "usdc",
+        "USDT",
+        "WETH",
+        "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+    ] {
+        assert!(parse_only(&["prepare", token]).contains("days=1\n"));
+    }
+    assert!(parse_only(&["PEPE"]).contains("days=7\n"));
+    assert!(parse_only(&["USDC", "", "arbitrum"]).contains("days=7\n"));
+    assert!(parse_window(&["USDC"], "https://rpc.invalid", 0).contains("days=7\n"));
+}
+
+#[test]
+fn explicit_windows_are_preserved_or_refused_before_indexing() {
+    assert!(parse_only(&["USDC", "3"]).contains("days=3\n"));
+    for days in ["4", "7"] {
+        let refusal = parse_window(&["prepare", "USDC", days], "", 1);
+        assert!(refusal.contains("NUTHATCH_RPC"), "{refusal}");
+    }
+    assert!(parse_window(&["USDC", "10"], "https://rpc.invalid", 0).contains("days=10\n"));
 }
