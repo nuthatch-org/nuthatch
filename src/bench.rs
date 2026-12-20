@@ -386,10 +386,12 @@ async fn backfill_with(
         }
     };
 
-    let rpc_urls = match &args.rpc {
-        Some(u) => vec![u.clone()],
-        None => config.nest.rpc_urls.clone(),
-    };
+    let rpc_urls = backfill_rpc_urls(
+        args.rpc.as_deref(),
+        std::env::var("NUTHATCH_RPC").ok(),
+        args.replay.is_some(),
+        &config.nest.rpc_urls,
+    );
     let window = chains::lookup(&config.nest.chain)
         .map(|c| c.log_window)
         .unwrap_or(20);
@@ -647,6 +649,21 @@ pub struct QueryBenchReport {
     /// it - more so than for backfill, where the provider dominates. It was already on the write-path
     /// report and missing here.
     pub hardware: Option<String>,
+}
+
+/// `--rpc`, else `NUTHATCH_RPC` (a keyed URL stays out of argv), else the nest's own. A replay
+/// dials nothing, so the variable must not change what it reports.
+fn backfill_rpc_urls(
+    flag: Option<&str>,
+    env: Option<String>,
+    replaying: bool,
+    configured: &[String],
+) -> Vec<String> {
+    let env = env.filter(|u| !replaying && !u.is_empty());
+    match flag.map(str::to_string).or(env) {
+        Some(url) => vec![url],
+        None => configured.to_vec(),
+    }
 }
 
 /// Enforce the `--min-reads` floor and the `--max-point-read-*` ceilings, listing **every** breach
@@ -1569,6 +1586,17 @@ mod tests {
 
     /// A benchmark report gets pasted into issues and PRs. An API key in one is a credential leak, and
     /// providers put keys in the path as often as in a header.
+    #[test]
+    fn backfill_takes_its_rpc_from_the_flag_then_the_variable_then_the_nest() {
+        let nest = vec!["https://nest".to_string()];
+        let env = || Some("https://env".to_string());
+        let urls = |flag, env, replaying| backfill_rpc_urls(flag, env, replaying, &nest);
+        assert_eq!(urls(Some("https://flag"), env(), false), ["https://flag"]);
+        assert_eq!(urls(None, env(), false), ["https://env"]);
+        assert_eq!(urls(None, env(), true), nest);
+        assert_eq!(urls(None, Some(String::new()), false), nest);
+    }
+
     #[test]
     fn the_provider_field_carries_a_host_and_never_a_key() {
         assert_eq!(
