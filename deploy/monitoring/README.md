@@ -22,13 +22,32 @@ line and no restart. `box: helsinki` targets are scraped through the Caddy site 
 (`graph-staking-legacy-readonly`), which has no cursor and is left out of the ingest and readiness
 rules on purpose.
 
+## Public demo uptime
+
+Keep the advertised HTTPS bases in `targets/public.yml` without a trailing slash. The ThinkPad
+requests each public `/ready` every 30 seconds. A redirect, HTML fallback, non-200 response or
+network error fails the check. The private probe can stay healthy through a public proxy outage.
+
+The [public nest runbook](../../docs/public-nests.md#live) records Arc and Base as retired.
+If either returns, uncomment its advertised URL when publishing it. Remove a target only on
+intentional retirement. For an outage, compare public readiness with the host's loopback nest
+and nginx checks in step 7 of the runbook, then repeat step 9 from outside.
+
+Before enabling the job, provision separate Discord webhook files for Engineering and Masterboter
+as below. Both receive firing and resolved notifications for this job, including `TargetDown`
+if blackbox cannot be scraped. On an existing installation, recreate the three services with
+`docker compose up -d --force-recreate blackbox alertmanager prometheus` after provisioning.
+Check `probe_success{job="nuthatch-public"}` in Prometheus. Verify delivery to both destinations
+with an approved temporary failing target, then remove it and confirm recovery.
+
 ## Install on the ThinkPad
 
 ```sh
 cd ~/nuthatch && git pull && cd deploy/monitoring
 mkdir -p secrets && cp secrets.example/* secrets/
 $EDITOR secrets/discord_webhook_url secrets/grafana.env
-sudo chmod 600 secrets/* && sudo chown 65534:65534 secrets/discord_webhook_url   # Alertmanager runs as nobody
+$EDITOR secrets/engineering_webhook_url secrets/masterboter_webhook_url
+sudo chmod 600 secrets/* && sudo chown 65534:65534 secrets/*_webhook_url   # Alertmanager runs as nobody
 # grafana.env stays yours: compose reads env_file as the user running it, before any container starts
 docker compose up -d
 curl -s 127.0.0.1:9490/api/v1/targets | jq -r '.data.activeTargets[] | "\(.health) \(.scrapeUrl)"'
@@ -88,6 +107,7 @@ respond @metrics 404
 |---|---|
 | `SqlOutOfMemory` | any `/sql` query fails out of memory (`reason="out_of_memory"`), within a minute |
 | `SqlRefusalRate` | over 10% of `/sql` refused by the node (busy, too_large, timeout, out_of_memory) for 5 minutes |
+| `PublicNestDown` | public HTTPS readiness fails for 2 minutes |
 | `NestNotReady` | `/ready` not 200 for 10 minutes |
 | `TargetDown` | a scrape target has not answered for 2 minutes |
 | `Watchdog` | always; read by `helsinki/deadman.sh` |
@@ -117,6 +137,10 @@ promtool check config prometheus.yml   # paths are the container's; mount as doc
 promtool check rules rules/nuthatch.yml
 promtool test rules tests/nuthatch_test.yml
 amtool check-config alertmanager/alertmanager.yml
+for alert in PublicNestDown TargetDown; do
+  amtool config routes test --config.file=alertmanager/alertmanager.yml \
+    --verify.receivers=public-nests job=nuthatch-public alertname="$alert"
+done
 ```
 
 ## Proving it
