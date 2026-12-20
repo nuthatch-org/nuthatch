@@ -4642,7 +4642,7 @@ dependencies = [
 
 [[package]]
 name = "nuthatch"
-version = "5.25.6"
+version = "5.25.7"
 dependencies = [
  "alloy-consensus",
  "alloy-dyn-abi",
