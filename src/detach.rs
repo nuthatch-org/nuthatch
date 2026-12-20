@@ -136,6 +136,85 @@ fn read_record(state: &Path) -> Option<Record> {
     serde_json::from_str(&raw).ok()
 }
 
+/// `nuthatch`, or `npx -y nuthatch-indexer` when this process runs from an npx cache.
+fn invocation() -> &'static str {
+    let npx = std::env::current_exe()
+        .map(|p| p.components().any(|c| c.as_os_str() == "_npx"))
+        .unwrap_or(false);
+    if npx {
+        "npx -y nuthatch-indexer"
+    } else {
+        "nuthatch"
+    }
+}
+
+/// Every detached dev recorded under `root` whose process is still ours. A record that cannot be
+/// read or confirmed is skipped: this only feeds hints, it never signals anything.
+fn running_under(root: &Path) -> Vec<Record> {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return Vec::new();
+    };
+    let mut found: Vec<Record> = entries
+        .flatten()
+        .filter_map(|e| read_record(&e.path()))
+        .filter(|r| identify(r.pid, &r.exe, r.started) == Identity::Ours)
+        .collect();
+    found.sort_by(|a, b| a.dir.cmp(&b.dir));
+    found
+}
+
+fn running_devs() -> Vec<Record> {
+    match state_dir(Path::new("/")) {
+        Ok(one) => one.parent().map(running_under).unwrap_or_default(),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// The `host:port` tail of a record's url, to compare with a `--listen` value.
+fn port_of(listen: &str) -> &str {
+    listen.rsplit_once(':').map_or("8288", |(_, p)| p)
+}
+
+fn port_in_use_message(listen: &str, holders: &[&Record], invoke: &str) -> String {
+    if holders.is_empty() {
+        return format!(
+            "{listen} is already in use: another process listens there (not a nuthatch dev started              with --detach; find it with `lsof -i :{}`)",
+            port_of(listen)
+        );
+    }
+    let mut msg = format!("{listen} is already in use by a detached nuthatch dev:");
+    for r in holders {
+        msg.push_str(&format!(
+            "\n  pid {} for {}; stop it with `{invoke} stop --dir {}`",
+            r.pid,
+            r.dir.display(),
+            r.dir.display()
+        ));
+    }
+    msg.push_str("\nor pass --listen 127.0.0.1:<free port>");
+    msg
+}
+
+fn not_running_hint(nest: &Path, others: &[Record], invoke: &str) -> String {
+    let mut msg = format!(
+        "no nuthatch dev started with --detach is running for {}",
+        nest.display()
+    );
+    if !others.is_empty() {
+        msg.push_str("\nbut these are running (pid, address, nest):");
+        for r in others {
+            msg.push_str(&format!(
+                "\n  pid {}  {}  {}; stop it with `{invoke} stop --dir {}`",
+                r.pid,
+                r.url,
+                r.dir.display(),
+                r.dir.display()
+            ));
+        }
+    }
+    msg
+}
+
 /// What the pid in a record is now. A recycled pid running something else is not ours to stop.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Identity {
@@ -440,9 +519,12 @@ pub async fn start(dir: &str, listen: &str, json: bool, wait_rows: Option<Durati
     // Whatever answers `/ready` on a taken port is not this nest, so the bind is checked first.
     if let Err(e) = std::net::TcpListener::bind(listen) {
         if e.kind() == std::io::ErrorKind::AddrInUse {
+            let url = local_url(listen);
+            let running = running_devs();
+            let holders: Vec<&Record> = running.iter().filter(|r| r.url == url).collect();
             return Err(tag(
                 Code::PortInUse,
-                anyhow::anyhow!("{listen} is already in use: another process listens there"),
+                anyhow::anyhow!(port_in_use_message(listen, &holders, invocation())),
             ));
         }
     }
@@ -632,10 +714,7 @@ pub async fn stop(dir: &str, json: bool) -> Result<()> {
         let _ = std::fs::remove_file(&record_path);
         return Err(tag(
             Code::NestNotRunning,
-            anyhow::anyhow!(
-                "no nuthatch dev started with --detach is running for {}",
-                nest.display()
-            ),
+            anyhow::anyhow!(not_running_hint(&nest, &running_devs(), invocation())),
         ));
     };
     let pid = libc::pid_t::try_from(record.pid).context("pid out of range")?;
@@ -762,6 +841,57 @@ mod tests {
         assert!(!serving(&client, &url).await, "mount b has not polled");
         polled.store(9, Ordering::SeqCst);
         assert!(serving(&client, &url).await);
+    }
+
+    fn record(pid: u32, dir: &str, url: &str, exe: PathBuf, started: u64) -> Record {
+        Record {
+            pid,
+            dir: dir.into(),
+            url: url.into(),
+            log: "/l".into(),
+            exe,
+            started,
+        }
+    }
+
+    #[test]
+    fn a_taken_port_names_the_holder_and_how_to_stop_it() {
+        let r = record(4242, "/n/pm", "http://127.0.0.1:8288", "/x".into(), 1);
+        let m = port_in_use_message("127.0.0.1:8288", &[&r], "npx -y nuthatch-indexer");
+        assert!(m.contains("127.0.0.1:8288 is already in use"), "{m}");
+        assert!(m.contains("pid 4242"), "{m}");
+        assert!(
+            m.contains("npx -y nuthatch-indexer stop --dir /n/pm"),
+            "{m}"
+        );
+        let none = port_in_use_message("127.0.0.1:8288", &[], "nuthatch");
+        assert!(none.contains("lsof -i :8288"), "{none}");
+    }
+
+    #[test]
+    fn stop_for_another_dir_says_which_dev_is_running() {
+        let root = tempfile::tempdir().unwrap();
+        let pid = std::process::id();
+        let exe = std::env::current_exe().unwrap();
+        let began = process_start(pid as libc::pid_t).unwrap().unwrap();
+        let live = root.path().join("a");
+        std::fs::create_dir(&live).unwrap();
+        let r = record(pid, "/n/held", "http://127.0.0.1:8288", exe.clone(), began);
+        std::fs::write(live.join(RECORD), serde_json::to_vec(&r).unwrap()).unwrap();
+        let dead = root.path().join("b");
+        std::fs::create_dir(&dead).unwrap();
+        let g = record(pid, "/n/gone", "http://127.0.0.1:8289", exe, began + 1);
+        std::fs::write(dead.join(RECORD), serde_json::to_vec(&g).unwrap()).unwrap();
+
+        let others = running_under(root.path());
+        assert_eq!(others.len(), 1);
+        let m = not_running_hint(Path::new("/n/asked"), &others, "nuthatch");
+        assert!(m.contains("running for /n/asked"), "{m}");
+        assert!(m.contains(&format!("pid {pid}")), "{m}");
+        assert!(m.contains("nuthatch stop --dir /n/held"), "{m}");
+        assert!(!m.contains("/n/gone"), "{m}");
+        let plain = not_running_hint(Path::new("/n/asked"), &[], "nuthatch");
+        assert!(!plain.contains("but these"), "{plain}");
     }
 
     #[test]
