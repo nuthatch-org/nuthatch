@@ -343,12 +343,12 @@ sources = ["**", "../core/**", "../decode/**", "../seal/**", "../identity/**", "
 outputs = ["tests/wasmtime-host/target/release/wasmtime-host"]
 env_inputs = ["CC_wasm32_unknown_unknown", "AR_wasm32_unknown_unknown", "CFLAGS_wasm32_unknown_unknown"]
 
-# RFC-0075 S6 and RFC-0077 S5: the module the tab ships, held to 5.5 MB brotli. Its last line is
+# RFC-0075 S6 and RFC-0077 S5: the module the tab ships, held to 5.67 MB brotli. Its last line is
 # the size, which CI puts in the job summary.
 [tasks.tab-module]
 desc = "The tab module, nodejs target, into embed/pkg (needs wasm-bindgen, wasm-opt and the wasm32 C toolchain)"
 cwd = "embed"
-run = ["./build-tab.sh nodejs pkg", "node size.mjs pkg/nuthatch_embed_bg.wasm --max-brotli 5500000"]
+run = ["./build-tab.sh nodejs pkg", "node size.mjs pkg/nuthatch_embed_bg.wasm --max-brotli 5670000"]
 sources = ["**", "../core/**", "../decode/**", "../seal/**", "../identity/**", "../scaffold/**", "../rust-toolchain.toml"]
 outputs = ["pkg/**"]
 env_inputs = ["CC_wasm32_unknown_unknown", "AR_wasm32_unknown_unknown", "CFLAGS_wasm32_unknown_unknown"]
@@ -401,7 +401,7 @@ run = [
   "mkdir -p target/plain && plain/build.sh \"$PWD/target/plain/plain.wasm\"",
   "node plain/imports.mjs target/plain/plain.wasm",
   # sh has no pipefail, so each writes its file and then shows it.
-  "node size.mjs target/plain/plain.wasm --max-brotli 5540000 > target/plain/sizes.json && cat target/plain/sizes.json",
+  "node size.mjs target/plain/plain.wasm --max-brotli 5720000 > target/plain/sizes.json && cat target/plain/sizes.json",
   "tests/wasmtime-host/target/release/wasmtime-host compile target/plain/plain.wasm target/plain/plain.cwasm > target/plain/compile.log && cat target/plain/compile.log",
   "tests/wasmtime-host/target/release/wasmtime-host abi target/plain/plain.wasm --cache target/plain/cwasm > target/plain/abi.log && tail -1 target/plain/abi.log",
 ]

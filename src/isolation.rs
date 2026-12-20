@@ -123,6 +123,7 @@ pub const ALLOWED_FUNCTIONS: &[&str] = &[
     "bool_or",
     "btrim",
     "burrmill_asof",
+    "burrmill_cardinality",
     "burrmill_hugeint",
     "burrmill_intdiv",
     "burrmill_round_int",
@@ -583,6 +584,7 @@ mod tests {
             "SELECT a.x, b.y FROM a ASOF JOIN b ON a.k = b.k AND a.ts >= b.ts",
             // The marker an ASOF join becomes: called alone it is the constant true.
             "SELECT burrmill_asof()",
+            "SELECT burrmill_cardinality([[1, 2], [3]])",
         ] {
             refuse_unlisted_functions(sql).unwrap_or_else(|e| panic!("{sql}: {e:#}"));
         }

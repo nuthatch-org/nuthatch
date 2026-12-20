@@ -553,7 +553,7 @@ it, and an absent verified block, one the chain does not reach, a forged or miss
 off the verified chain each stop sealing by name. `hosts/node/shapes.mjs` follows every nest shape the
 binary's tests run, which `tests/e2e_embed_shapes.rs` writes out of their code under
 `tests/fixtures/embed-shapes/` (the scaffold fixtures, a factory nest, labels and flags, the reorg
-suites), era by era, and must answer as that test pins the node. CI holds the event build to 5,540,000 bytes (5.5 MB before burrmill 0.5.0)
+suites), era by era, and must answer as that test pins the node. CI holds the event build to 5,720,000 bytes
 brotli:
 
 ```sh

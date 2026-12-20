@@ -27,6 +27,8 @@ isolation = "strict"     # default "shared"
    the engine registers except three, which describe the server rather than compute on a value:
    `version`, `arrow_metadata` and `arrow_field`. A statement the guard cannot parse for the
    functions it calls is refused rather than passed.
+   Burrmill’s immutable `burrmill_cardinality` counts top-level list or map entries from its
+   argument alone, with no I/O or shared state.
 3. **Authored views may only be views.** A `views/*.sql` statement that is not `CREATE VIEW` is not
    run. `CREATE TABLE … AS` materialises its rows outside the engine's memory pool.
 4. **The boot budget charges a pool per permit.** See [Memory](#memory).
