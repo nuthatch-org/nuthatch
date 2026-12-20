@@ -17,7 +17,8 @@ Every step names what exercises it. **Test** means a Rust test in this tree, run
 ci` unless marked *CI only*, which needs a versitygw S3 server and skips locally without
 `NUTHATCH_MINIO_ENDPOINT`. **Manual** means no test runs that exact command, and says what to look
 for. The `curl` spellings in this page are Manual throughout: the tests call the same endpoints
-in-process, not through a listener with a token. `tests/partner_runbook_refs.rs` fails if a test
+in-process except for the tenant and runtime PUT examples. A loopback test sends both JSON bodies
+with a test credential and reads the settings back before the first mount. `tests/partner_runbook_refs.rs` fails if a test
 named below is renamed or removed.
 
 ## 0. The runtime
@@ -55,8 +56,8 @@ onto it starts its cursor.
 ## 1. Provision a tenant label
 
 There is nothing to create. A tenant is the first part of a mount's name (`acme/usdc` is tenant
-`acme`) and exists while it has a mount. Give it a share before it mounts anything if it should not
-get the default:
+`acme`) and appears in the tenant report while it has a mount or a configured share. To override the
+default, set its share before the first mount and check that the report shows zero mounts:
 
 ```sh
 curl -X PUT -H "Authorization: Bearer $NUTHATCH_ADMIN_TOKEN" -H 'Content-Type: application/json' \
@@ -89,15 +90,15 @@ nuthatch nest inspect usdc.bundle --json             # egress, extraction cost, 
 Over the admin API, with the bundle as the body (`Content-Type: application/octet-stream`):
 
 ```sh
-curl -X POST -H "Authorization: Bearer $T" -H 'Content-Type: application/octet-stream' \
+curl -X POST -H "Authorization: Bearer $NUTHATCH_ADMIN_TOKEN" -H 'Content-Type: application/octet-stream' \
   --data-binary @usdc.bundle 'http://127.0.0.1:8288/_admin/bundles?dry_run=true'         # check and price
-curl -X POST -H "Authorization: Bearer $T" -H 'Content-Type: application/octet-stream' \
+curl -X POST -H "Authorization: Bearer $NUTHATCH_ADMIN_TOKEN" -H 'Content-Type: application/octet-stream' \
   --data-binary @usdc.bundle 'http://127.0.0.1:8288/_admin/bundles?as=usdc@1'            # publish to --registry
-curl -X POST -H "Authorization: Bearer $T" -H 'Content-Type: application/json' \
+curl -X POST -H "Authorization: Bearer $NUTHATCH_ADMIN_TOKEN" -H 'Content-Type: application/json' \
   -d '{"name": "acme/usdc", "nid": "<nid>"}' 'http://127.0.0.1:8288/_admin/nests?dry_run=true'
-curl -X POST -H "Authorization: Bearer $T" -H 'Content-Type: application/json' \
+curl -X POST -H "Authorization: Bearer $NUTHATCH_ADMIN_TOKEN" -H 'Content-Type: application/json' \
   -d '{"name": "acme/usdc", "nid": "<nid>"}' http://127.0.0.1:8288/_admin/nests
-curl -H "Authorization: Bearer $T" http://127.0.0.1:8288/_admin/mounts/acme/usdc        # poll the job
+curl -H "Authorization: Bearer $NUTHATCH_ADMIN_TOKEN" http://127.0.0.1:8288/_admin/mounts/acme/usdc        # poll the job
 ```
 
 A mount answers `202` and a job that ends `live` or `failed` with a `code` (`not_found`,
@@ -127,7 +128,7 @@ Per mount, lowered only and never raised past the process value; a bad value is 
 clamped:
 
 ```sh
-curl -X PATCH -H "Authorization: Bearer $T" -H 'Content-Type: application/json' \
+curl -X PATCH -H "Authorization: Bearer $NUTHATCH_ADMIN_TOKEN" -H 'Content-Type: application/json' \
   -d '{"limits": {"statement_timeout_ms": 5000, "max_rows": 1000, "analytics_memory_bytes": 134217728}}' \
   http://127.0.0.1:8288/_admin/mounts/acme/usdc
 ```
@@ -135,7 +136,7 @@ curl -X PATCH -H "Authorization: Bearer $T" -H 'Content-Type: application/json' 
 Per runtime, live, written to `mounts.toml` first:
 
 ```sh
-curl -X PUT -H "Authorization: Bearer $T" -H 'Content-Type: application/json' \
+curl -X PUT -H "Authorization: Bearer $NUTHATCH_ADMIN_TOKEN" -H 'Content-Type: application/json' \
   -d '{"max_rss_mb": 4096, "sql_permits": 6}' http://127.0.0.1:8288/_admin/runtime
 ```
 
@@ -147,7 +148,7 @@ an engine pool, so the permit count that fits is smaller (`sql_permits_ceiling` 
 |---|---|
 | `PATCH /_admin/mounts/<name>` binds one mount and not its co-tenant | Test: `tests/e2e_runtime_lifecycle.rs::per_mount_limits_bound_one_mount_and_not_its_co_tenant` |
 | Limits survive a restart | Test: `tests/e2e_runtime_lifecycle.rs::a_restart_resumes_an_interrupted_mount_with_its_sql_and_limits` |
-| `PUT /_admin/runtime` | Manual: `GET /_admin/runtime` before and after; the figures it returns are the check |
+| `PUT /_admin/runtime` | Test: `tests/partner_runbook_refs.rs::provision_before_the_first_mount_over_http` |
 
 ## 4. Rolling upgrade
 
@@ -209,9 +210,9 @@ new box, with the same chains and `[runtime.publish]` in `mounts.toml`, start `n
 section 0 and mount each NID again with `"seed": true`:
 
 ```sh
-curl -X POST -H "Authorization: Bearer $T" -H 'Content-Type: application/json' \
+curl -X POST -H "Authorization: Bearer $NUTHATCH_ADMIN_TOKEN" -H 'Content-Type: application/json' \
   -d '{"name": "acme/usdc", "nid": "<nid>", "seed": true}' http://127.0.0.1:8288/_admin/nests
-curl -H "Authorization: Bearer $T" http://127.0.0.1:8288/_admin/mounts/acme/usdc   # phase: seeding, seed_progress
+curl -H "Authorization: Bearer $NUTHATCH_ADMIN_TOKEN" http://127.0.0.1:8288/_admin/mounts/acme/usdc   # phase: seeding, seed_progress
 ```
 
 Every file is checked against its content address. A refused or interrupted seed ends the job
@@ -230,7 +231,26 @@ a mirror you wrote.
 
 The mirror holds data and the registry holds each nest's definition, so a restore needs both buckets.
 
-## 7. Still open
+## 7. Staging acceptance record
+
+Use a staging copy of the intended deployment. Record the binary revisions, isolation mode,
+host sizes, storage, chain count, mount count, distinct datasets and sealed bytes for each run.
+
+1. On a second host start a [remote follower](operators.md#followers-query-capacity-beside-a-runtime-rfc-0073) with an empty private cache, the
+   registry, mirror and writer feed. Check the same ordered query at a common block on both hosts.
+   Repeat across a seal. If the mirror falls behind, inspect `follower.mirror` and
+   `follower.holding_earlier_generation` on the mount's readiness response. Require the previous
+   complete result until the new generation arrives, then matching rows. A ready response alone
+   cannot show that the reader has caught up.
+2. Repeat the rolling upgrade in section 4 at each planned mount count. Probe a follower every
+   200 ms throughout. Record failures and the last served block. Time writer launch to root readiness
+   and separately to every mount indexing beyond its pre-stop block. Record three trials and the
+   median for each interval. Keep timeouts in the record. Any unanswered probe fails the outage check.
+3. Attach the measurements and any discrepancies to the partner's deployment record. Keep the
+   [independent review](security/shared-runtime.md#independent-review-handoff) separate from these
+   availability results.
+
+## 8. Still open
 
 - **FR8, the independent review of `isolation = "strict"`.** Commissioned by the partner, not run, not
   claimed. Our side is the threat model, fuzz targets and test harness, and taking findings first.
@@ -238,5 +258,5 @@ The mirror holds data and the registry holds each nest's definition, so a restor
 - **FR1, readers on another host.** Built (RFC-0076 FR17) and tested in-process
   (`tests/e2e_remote_follower.rs`, with an S3 variant). Not run on two real hosts against a real
   mirror; this slice did not run it.
-- **A staging run.** Nothing in this tree runs the `curl` commands above through a real listener with
-  a real token. Make a first pass against a staging runtime part of onboarding.
+- **A staging run.** The loopback test uses a local fixture. Verify the gateway, registry and mirror together
+  with staging credentials. Make a first pass against a staging runtime part of onboarding.
