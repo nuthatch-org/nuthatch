@@ -417,7 +417,7 @@ async fn scaffold(args: InitArgs) -> Result<Scaffolded> {
         say!();
         say!("note:  {note}");
     }
-    done.next = vec![step.command, "nuthatch mcp".to_string()];
+    done.next = vec![step.command, crate::launcher::command("mcp")];
     Ok(done)
 }
 
@@ -2774,7 +2774,18 @@ fn persistable_rpcs_with(
 }
 
 fn next_step(dir: &str, start: Option<u64>, tip: Option<u64>, window: u64) -> NextStep {
-    let dev = format!("nuthatch dev{} --detach --wait-rows", dir_hint(dir));
+    next_step_as(crate::launcher::program(), dir, start, tip, window)
+}
+
+/// [`next_step`] with the program name given, so a test can pin either launcher.
+fn next_step_as(
+    program: &str,
+    dir: &str,
+    start: Option<u64>,
+    tip: Option<u64>,
+    window: u64,
+) -> NextStep {
+    let dev = format!("{program} dev{} --detach --wait-rows", dir_hint(dir));
     let recent = crate::indexer::TRY_OUT_BACKFILL;
     let bounded = format!("{dev} --backfill {recent}");
     let Some((start, tip)) = start.zip(tip) else {
@@ -3417,6 +3428,31 @@ mod tests {
     /// to run, and told the full span needs the operator's own RPC. A short history is offered
     /// plain `dev`; an unread start or tip is offered the same bounded command (#3128).
     #[test]
+    fn init_hints_name_npx_when_run_through_the_npm_wrapper() {
+        let npx = crate::launcher::program_for(Some("npx"));
+        let step = next_step_as(npx, "usdc", Some(6_082_465), Some(26_096_175), 20);
+        assert_eq!(
+            step.command,
+            "npx -y nuthatch-indexer dev --dir usdc --detach --wait-rows --backfill 300"
+        );
+        let note = step.note.unwrap();
+        assert!(
+            note.contains(
+                "npx -y nuthatch-indexer dev --dir usdc --detach --wait-rows --rpc=<url>"
+            ),
+            "{note}"
+        );
+        let direct = next_step_as(
+            crate::launcher::program_for(None),
+            ".",
+            Some(26_090_000),
+            Some(26_096_175),
+            20,
+        );
+        assert_eq!(direct.command, "nuthatch dev --detach --wait-rows");
+    }
+
+    #[test]
     fn init_offers_recent_history_only_beside_a_long_backfill() {
         let step = next_step("usdc", Some(6_082_465), Some(26_096_175), 20);
         assert_eq!(
@@ -3467,7 +3503,7 @@ mod tests {
         let spelled: Vec<&str> = code
             .lines()
             .filter(|l| {
-                l.contains("nuthatch dev")
+                l.contains(" dev{}")
                     && l.contains("--detach --wait-rows")
                     && !l.trim_start().starts_with("//")
             })

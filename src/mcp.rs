@@ -67,7 +67,10 @@ pub fn print_client_config(base: &str, token_env: Option<&str>, authoring: Optio
 
     match authoring {
         Some(_) => println!("The client creates and indexes a nest itself (--authoring)."),
-        None => println!("First run your index:   nuthatch dev"),
+        None => println!(
+            "First run your index:   {}",
+            crate::launcher::command("dev")
+        ),
     }
     println!("Then point an AI client at it - either way is one step:\n");
     println!("  Claude Code (one-liner):");

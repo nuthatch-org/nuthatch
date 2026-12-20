@@ -429,12 +429,11 @@ pub async fn start(dir: &str, listen: &str, json: bool, wait_rows: Option<Durati
     if let Some(r) = read_record(&state) {
         if still_ours(&r, &record_path)? {
             bail!(
-                "nuthatch dev is already running for {} (pid {}, {}); `nuthatch stop --dir {}` \
-                 stops it",
+                "nuthatch dev is already running for {} (pid {}, {}); `{}` stops it",
                 nest.display(),
                 r.pid,
                 r.url,
-                nest.display()
+                stop_hint(crate::launcher::program(), &nest)
             );
         }
     }
@@ -591,7 +590,7 @@ pub async fn start(dir: &str, listen: &str, json: bool, wait_rows: Option<Durati
     if wait_rows.is_none() {
         rows = first_rows(&client, &url).await;
     }
-    let stop = format!("nuthatch stop --dir {}", nest.display());
+    let stop = stop_hint(crate::launcher::program(), &nest);
     if json {
         println!(
             "{}",
@@ -611,6 +610,11 @@ pub async fn start(dir: &str, listen: &str, json: bool, wait_rows: Option<Durati
         println!("  stop:  {stop}");
     }
     Ok(())
+}
+
+/// The command that stops the detached `dev` for `nest`, as the operator should type it.
+fn stop_hint(program: &str, nest: &Path) -> String {
+    format!("{program} stop --dir {}", nest.display())
 }
 
 /// `nuthatch stop`: SIGTERM to the detached `dev` for `dir`, then wait for it to finish.
@@ -669,6 +673,21 @@ pub async fn stop(dir: &str, json: bool) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn stop_hint_names_the_launcher_that_works_on_a_clean_path() {
+        let nest = Path::new("/tmp/nest");
+        let npx = crate::launcher::program_for(Some("npx"));
+        assert_eq!(
+            super::stop_hint(npx, nest),
+            "npx -y nuthatch-indexer stop --dir /tmp/nest"
+        );
+        let direct = crate::launcher::program_for(None);
+        assert_eq!(
+            super::stop_hint(direct, nest),
+            "nuthatch stop --dir /tmp/nest"
+        );
+    }
+
     use super::*;
 
     #[test]

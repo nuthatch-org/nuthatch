@@ -1221,7 +1221,12 @@ impl SqlBackend {
             .get(format!("{url}{prefix}{path}"))
             .send()
             .await
-            .with_context(|| format!("asking {url}{prefix}{path} - is `nuthatch dev` running?"))?;
+            .with_context(|| {
+                format!(
+                    "asking {url}{prefix}{path} - is `{}` running?",
+                    nuthatch::launcher::command("dev")
+                )
+            })?;
         if !resp.status().is_success() {
             anyhow::bail!("{url}{prefix}{path} answered {}", resp.status());
         }
@@ -1244,7 +1249,12 @@ impl SqlBackend {
             .query(query)
             .send()
             .await
-            .with_context(|| format!("asking {url}{prefix}{path} - is `nuthatch dev` running?"))?;
+            .with_context(|| {
+                format!(
+                    "asking {url}{prefix}{path} - is `{}` running?",
+                    nuthatch::launcher::command("dev")
+                )
+            })?;
         let status = resp.status();
         let body = resp.text().await.context("reading the API response")?;
         if !status.is_success() {
@@ -1377,7 +1387,10 @@ impl SqlBackend {
                              Is `nuthatch dev` running, and is --dir the nest directory?",
                             db.display()
                         ),
-                        None => format!("querying {url} - is `nuthatch dev` running?"),
+                        None => format!(
+                            "querying {url} - is `{}` running?",
+                            nuthatch::launcher::command("dev")
+                        ),
                     })
                     .map_err(|e| {
                         // No store, no config and nothing answering at --url: not a nest at all.

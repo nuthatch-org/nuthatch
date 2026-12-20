@@ -13,9 +13,9 @@ const PKG = path.join(__dirname, "..");
 const VERSION = require("../package.json").version;
 
 // A stand-in release: a tarball holding a `nuthatch` that echoes its arguments and exits 3.
-function fakeRelease() {
+function fakeRelease(script = '#!/bin/sh\necho "fake nuthatch $*"\nexit 3\n') {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nuthatch-npm-release-"));
-  fs.writeFileSync(path.join(dir, "nuthatch"), '#!/bin/sh\necho "fake nuthatch $*"\nexit 3\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(dir, "nuthatch"), script, { mode: 0o755 });
   execFileSync("tar", ["-czf", path.join(dir, "release.tar.gz"), "-C", dir, "nuthatch"]);
   const tarball = fs.readFileSync(path.join(dir, "release.tar.gz"));
   return { tarball, digest: crypto.createHash("sha256").update(tarball).digest("hex") };
@@ -93,6 +93,17 @@ test("downloads once, verifies, runs the binary and passes its exit code through
   assert.equal(second.stdout, "fake nuthatch --version\n");
   assert.equal(second.stderr, "");
   assert.equal(hits.length, 2, "the cached binary is reused");
+});
+
+test("tells the binary it was launched through npx, whatever the caller's environment says", async (t) => {
+  const { tarball, digest } = fakeRelease('#!/bin/sh\necho "via=$NUTHATCH_INVOKED_VIA"\n');
+  const { server, url } = await serve(tarball, digest);
+  t.after(() => server.close());
+  const cache = fs.mkdtempSync(path.join(os.tmpdir(), "nuthatch-npm-cache-"));
+  const env = { NUTHATCH_NPM_RELEASE_URL: url, NUTHATCH_NPM_CACHE: cache, NUTHATCH_INVOKED_VIA: "something-else" };
+  const r = await run(publishedPkg(sumsFor(digest)), env, ["--version"]);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(r.stdout, "via=npx\n");
 });
 
 test("refuses a tarball that does not match its .sha256, and caches nothing", async (t) => {
