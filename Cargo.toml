@@ -8,7 +8,7 @@ autotests = false
 # `rust-toolchain.toml`, CI, and the release build all use, so it is the only version we can honestly
 # claim. Raising it needs a reason; lowering it needs a green build on the lower toolchain.
 rust-version = "1.95"
-description = "Be your own indexer. One Rust binary, one command, live in under two minutes."
+description = "Be your own indexer. One Rust binary, one command, live in under a minute."
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/nuthatch-org/nuthatch"
 homepage = "https://www.nuthatch-indexer.com"
