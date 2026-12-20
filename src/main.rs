@@ -1120,11 +1120,8 @@ async fn resolve_mount_prefix(
     }
 }
 
-/// #3144: before the HTTP fallback answers for the nest in `dir`, confirm the instance at
-/// `{url}{prefix}/` serves *that* nest - its `nid`, or failing that its contract address - rather than
-/// another contract's data that happens to be on :8288. Only checked when `dir` holds a
-/// `nuthatch.toml`. A present but unloadable config must not fail open. A connection that fails
-/// is left for the query to report as `nest_not_running`.
+/// A contract address can be shared across chains or nests with different inputs.
+/// Require the configured nest's content identity before sending SQL over HTTP.
 async fn confirm_served_nest(
     client: &reqwest::Client,
     url: &str,
@@ -1134,13 +1131,29 @@ async fn confirm_served_nest(
     // Skip the identity check only when there is no nuthatch.toml (a bare `data/<nid>`
     // directory, or a mounts.toml root). A present but unloadable config used to return
     // Ok and fall through to `/sql` on a foreign instance.
-    if !dir.join(config::CONFIG_FILE).exists() {
+    if !dir.join(config::CONFIG_FILE).try_exists()? {
         return Ok(());
     }
     let cfg = config::Config::load(dir)?;
-    let Ok(resp) = client.get(format!("{url}{prefix}/")).send().await else {
-        return Ok(());
-    };
+    let local_nid = nuthatch::blob::nest_nid(dir)?;
+    let resp = client
+        .get(format!("{url}{prefix}/"))
+        .send()
+        .await
+        .with_context(|| {
+            let db = dir.join(config::DB_FILE);
+            if db.exists() {
+                format!("querying {url} - is `nuthatch dev` running?")
+            } else {
+                format!(
+                    "querying {url} - no store at {} and nothing answering there. \
+                     Is `nuthatch dev` running, and is --dir the nest directory?",
+                    db.display()
+                )
+            }
+        })
+        .map_err(|e| nuthatch::cli_error::tag(Code::NestNotRunning, e))?;
+    let success = resp.status().is_success();
     let body: serde_json::Value = resp.json().await.unwrap_or(serde_json::Value::Null);
     let served_nid = body["nid"].as_str().unwrap_or("");
     let served_addr = body["address"].as_str().unwrap_or("");
@@ -1149,10 +1162,7 @@ async fn confirm_served_nest(
         .iter()
         .map(|c| c.address.to_ascii_lowercase())
         .collect();
-    let local_nid = nuthatch::blob::nest_nid(dir).ok();
-    let nid_match = !served_nid.is_empty() && local_nid.as_deref() == Some(served_nid);
-    let addr_match = !served_addr.is_empty() && mine.contains(&served_addr.to_ascii_lowercase());
-    if nid_match || addr_match {
+    if success && local_nid == served_nid {
         return Ok(());
     }
     let describe = |nid: &str, addr: &str| match (nid.is_empty(), addr.is_empty()) {
@@ -1166,7 +1176,7 @@ async fn confirm_served_nest(
         anyhow::anyhow!(
             "the nest in {} ({}) is not running at {url}{prefix}: what answers there is {}",
             dir.display(),
-            describe(local_nid.as_deref().unwrap_or(""), &mine.join(",")),
+            describe(&local_nid, &mine.join(",")),
             describe(served_nid, served_addr),
         ),
     ))
