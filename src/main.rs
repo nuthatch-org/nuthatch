@@ -986,9 +986,8 @@ fn log_ansi(is_terminal: bool, no_color: Option<&std::ffi::OsStr>) -> bool {
     is_terminal && no_color.is_none_or(|v| v.is_empty())
 }
 
-/// A failed `nuthatch sql` query as the terminal shows it: the hint first, then one line of the
-/// engine's own words, with DataFusion's bug-report request dropped, and the hint's pointers at the
-/// REPL's dot-commands.
+/// Show the hint with the REPL's dot-commands, then the first line from the engine unless it
+/// repeats a missing-table hint. Drop DataFusion's bug-report request.
 fn sql_failure_message(raw: &str) -> String {
     const BUG_REPORT: &str = "This issue was likely caused by a bug in DataFusion";
     let (engine, hint) = match raw.split_once("\n\nhint: ") {
@@ -1008,6 +1007,9 @@ fn sql_failure_message(raw: &str) -> String {
     };
     let hint = nuthatch::sql_errors::for_surface(hint, nuthatch::sql_errors::Surface::Repl);
     let first = engine.lines().next().unwrap_or_default();
+    if hint.starts_with("no table `") && first.contains("Catalog Error: Table with name ") {
+        return hint;
+    }
     format!("{hint}\n\n{first}")
 }
 
@@ -1711,15 +1713,21 @@ mod tests {
     fn a_sql_failure_leads_with_its_hint_and_points_at_the_repl() {
         let raw = "no segments: Catalog Error: Table with name transfer does not exist!\nError during planning: no table transfer\n\nhint: no table `transfer`; the closest is `weth__transfer`. `SELECT table_name FROM information_schema.tables` lists the tables.";
         let out = sql_failure_message(raw);
-        assert!(
-            out.starts_with("no table `transfer`; the closest is `weth__transfer`."),
-            "{out}"
+        assert_eq!(
+            out,
+            "no table `transfer`; the closest is `weth__transfer`. `.tables` in the `nuthatch sql` REPL lists them."
         );
-        assert!(
-            out.contains("`.tables`") && !out.contains("information_schema"),
-            "{out}"
+    }
+
+    #[test]
+    fn a_sql_failure_keeps_the_engine_line_without_a_missing_table_hint() {
+        let raw = "no segments: Catalog Error: Table with name transfer does not exist!";
+        assert_eq!(sql_failure_message(raw), raw);
+        let other = "Catalog Error: Function sumx does not exist!";
+        assert_eq!(
+            sql_failure_message(&format!("{other}\n\nhint: try sum")),
+            format!("try sum\n\n{other}")
         );
-        assert_eq!(out.lines().count(), 3, "{out}");
     }
 
     #[test]
