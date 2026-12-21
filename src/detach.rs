@@ -136,18 +136,6 @@ fn read_record(state: &Path) -> Option<Record> {
     serde_json::from_str(&raw).ok()
 }
 
-/// `nuthatch`, or `npx -y nuthatch-indexer` when this process runs from an npx cache.
-fn invocation() -> &'static str {
-    let npx = std::env::current_exe()
-        .map(|p| p.components().any(|c| c.as_os_str() == "_npx"))
-        .unwrap_or(false);
-    if npx {
-        "npx -y nuthatch-indexer"
-    } else {
-        "nuthatch"
-    }
-}
-
 /// Every detached dev recorded under `root` whose process is still ours. A record that cannot be
 /// read or confirmed is skipped: this only feeds hints, it never signals anything.
 fn running_under(root: &Path) -> Vec<Record> {
@@ -185,10 +173,10 @@ fn port_in_use_message(listen: &str, holders: &[&Record], invoke: &str) -> Strin
     let mut msg = format!("{listen} is already in use by a detached nuthatch dev:");
     for r in holders {
         msg.push_str(&format!(
-            "\n  pid {} for {}; stop it with `{invoke} stop --dir {}`",
+            "\n  pid {} for {}; stop it with `{}`",
             r.pid,
             r.dir.display(),
-            r.dir.display()
+            stop_hint(invoke, &r.dir)
         ));
     }
     msg.push_str("\nor pass --listen 127.0.0.1:<free port>");
@@ -204,11 +192,11 @@ fn not_running_hint(nest: &Path, others: &[Record], invoke: &str) -> String {
         msg.push_str("\nbut these are running (pid, address, nest):");
         for r in others {
             msg.push_str(&format!(
-                "\n  pid {}  {}  {}; stop it with `{invoke} stop --dir {}`",
+                "\n  pid {}  {}  {}; stop it with `{}`",
                 r.pid,
                 r.url,
                 r.dir.display(),
-                r.dir.display()
+                stop_hint(invoke, &r.dir)
             ));
         }
     }
@@ -524,7 +512,11 @@ pub async fn start(dir: &str, listen: &str, json: bool, wait_rows: Option<Durati
             let holders: Vec<&Record> = running.iter().filter(|r| r.url == url).collect();
             return Err(tag(
                 Code::PortInUse,
-                anyhow::anyhow!(port_in_use_message(listen, &holders, invocation())),
+                anyhow::anyhow!(port_in_use_message(
+                    listen,
+                    &holders,
+                    crate::launcher::program()
+                )),
             ));
         }
     }
@@ -696,7 +688,10 @@ pub async fn start(dir: &str, listen: &str, json: bool, wait_rows: Option<Durati
 
 /// The command that stops the detached `dev` for `nest`, as the operator should type it.
 fn stop_hint(program: &str, nest: &Path) -> String {
-    format!("{program} stop --dir {}", nest.display())
+    format!(
+        "{program} stop --dir {}",
+        crate::mcp::sh_quote(&nest.to_string_lossy())
+    )
 }
 
 /// `nuthatch stop`: SIGTERM to the detached `dev` for `dir`, then wait for it to finish.
@@ -714,7 +709,11 @@ pub async fn stop(dir: &str, json: bool) -> Result<()> {
         let _ = std::fs::remove_file(&record_path);
         return Err(tag(
             Code::NestNotRunning,
-            anyhow::anyhow!(not_running_hint(&nest, &running_devs(), invocation())),
+            anyhow::anyhow!(not_running_hint(
+                &nest,
+                &running_devs(),
+                crate::launcher::program()
+            )),
         ));
     };
     let pid = libc::pid_t::try_from(record.pid).context("pid out of range")?;
@@ -764,6 +763,21 @@ mod tests {
         assert_eq!(
             super::stop_hint(direct, nest),
             "nuthatch stop --dir /tmp/nest"
+        );
+    }
+
+    #[test]
+    fn stop_hint_preserves_a_path_with_spaces_and_shell_metacharacters() {
+        let nest = Path::new("/tmp/nest A's $(false)");
+        let hint = super::stop_hint("printf '%s\\n'", nest);
+        let output = std::process::Command::new("sh")
+            .args(["-c", &hint])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            "stop\n--dir\n/tmp/nest A's $(false)\n"
         );
     }
 
