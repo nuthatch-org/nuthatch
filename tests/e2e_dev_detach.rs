@@ -507,7 +507,8 @@ fn wait_rows_returns_once_a_row_is_indexed() {
     let rpc = serve_rpc(42_161);
     let nest = tempfile::tempdir().unwrap();
     let state = tempfile::tempdir().unwrap();
-    scaffold_nest(nest.path(), "usdc", USDC);
+    // The RPC emits only USDC transfers. One populated table satisfies the whole nest.
+    scaffold_two_contract_nest(nest.path(), "multi", "usdc", USDC, "arb", ARB);
     let listen = format!("127.0.0.1:{}", free_port());
     let dir = nest.path().to_str().unwrap();
     let (code, stdout, stderr) = nuthatch(
@@ -555,6 +556,13 @@ fn wait_rows_returns_once_a_row_is_indexed() {
         .or_else(|| row["n"].as_str().and_then(|s| s.parse().ok()))
         .expect("a count");
     assert!(n > 0, "{row}");
+    let quiet = get_json(
+        &listen,
+        "/sql?q=SELECT%20count(*)%20AS%20n%20FROM%20arb__transfer",
+    );
+    let count = &quiet["rows"][0]["n"];
+    eprintln!("--wait-rows exited 0: usdc__transfer={n}, arb__transfer={count}");
+    assert!(count == 0 || count == "0", "{quiet}");
 
     let ready = get_ready(&listen);
     assert_eq!(ready["has_rows"], true, "{ready}");
@@ -636,6 +644,13 @@ fn wait_rows_times_out_with_its_own_code_and_leaves_the_nest_running() {
     assert_eq!(code, 11, "{stdout}{stderr}");
     let v: Value = serde_json::from_str(stderr.trim()).unwrap();
     assert_eq!(v["error"]["code"], "rows_timeout");
+    let sql = get_json(
+        &listen,
+        "/sql?q=SELECT%20count(*)%20AS%20n%20FROM%20usdc__transfer",
+    );
+    let count = &sql["rows"][0]["n"];
+    eprintln!("--wait-rows exited 11: usdc__transfer={count}");
+    assert!(count == 0 || count == "0", "{sql}");
     let ready = get_ready(&listen);
     assert_eq!(ready["has_rows"], false, "{ready}");
     assert!(ready["first_block_indexed"].is_null(), "{ready}");

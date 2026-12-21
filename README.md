@@ -39,8 +39,9 @@ Sample Parquet files to download first: [subgraphs.nuthatch-indexer.com/pm/](htt
 
 **Your own contract:** [its event history as SQL, and over MCP to your agent, in 10 minutes](docs/quickstart-your-contract.md), with the RPC choice in plain words.
 **No install?** `npx -y nuthatch-indexer` downloads the release for your platform and runs it.
-**Headless:** `nuthatch dev --detach --wait-rows --backfill 300` returns once the first row is
-indexed, and `nuthatch stop` stops it. Exit codes: [docs/cli-errors.md](docs/cli-errors.md).
+**Headless:** `nuthatch dev --detach --wait-rows --backfill 300` waits until SQL can read a row
+from at least one event table in each nest. A specific table or view can still be empty.
+Use `nuthatch stop` to stop the background process. Exit codes: [docs/cli-errors.md](docs/cli-errors.md).
 
 Got here from an `eth_getLogs` error? Each has a page: [`query returned more than 10000 results`](https://nuthatch-indexer.com/docs/errors/query-returned-more-than-10000-results/),
 [`Log response size exceeded`](https://nuthatch-indexer.com/docs/errors/log-response-size-exceeded/),
@@ -70,8 +71,9 @@ nuthatch dev --detach --wait-rows --backfill 300
 nuthatch sql "SELECT count(*) FROM weth__transfer"
 ```
 
-`dev --detach` runs in the background and returns once the first row is indexed, so the query works in
-the same terminal. `sql` asks the running instance on `127.0.0.1:8288`; if `dev` was started with
+`dev --detach` returns once the background server is ready, even if it has no rows yet.
+`--wait-rows` adds the wait for data. If your script needs WETH transfers specifically, check that
+the count above is positive before continuing. `sql` asks the running instance on `127.0.0.1:8288`; if `dev` was started with
 `--listen 127.0.0.1:8299` (because 8288 is taken), add `--url http://127.0.0.1:8299` to `sql` and `mcp`.
 Once caught up, `dev` checks for new blocks every 5 minutes by default, so a query a minute later can show
 the same `max(block_number)`; add `--poll-interval 12s` to follow the tip closely (each poll costs RPC calls).

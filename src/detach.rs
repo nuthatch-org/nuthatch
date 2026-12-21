@@ -452,9 +452,35 @@ async fn serving(client: &reqwest::Client, url: &str) -> bool {
     true
 }
 
-/// Whether the instance at `url` has indexed a row: `Some(first block)` once its `/ready` (or any
-/// mount's, for a runtime) says `has_rows`. The inner option is `first_block_indexed`.
-async fn first_rows(client: &reqwest::Client, url: &str) -> Option<Option<u64>> {
+/// Count at most one row per event table, through the same SQL surface the caller will use.
+async fn event_rows(client: &reqwest::Client, base: &str) -> Option<()> {
+    let (200, catalog) = get_json(client, &format!("{base}/tables")).await? else {
+        return None;
+    };
+    for table in catalog["tables"].as_array()? {
+        if table["event"].as_str().is_none_or(str::is_empty) {
+            continue;
+        }
+        let name = crate::diff::quote(table["table"].as_str()?);
+        let sql = format!("SELECT count(*) AS n FROM (SELECT 1 FROM {name} LIMIT 1) AS sample");
+        let mut url = reqwest::Url::parse(&format!("{base}/sql")).ok()?;
+        url.query_pairs_mut().append_pair("q", &sql);
+        if let Some((200, body)) = get_json(client, url.as_str()).await {
+            let count = &body["rows"][0]["n"];
+            if count == 1 || count == "1" {
+                return Some(());
+            }
+        }
+    }
+    None
+}
+
+/// Feedback needs any mount's readiness signal. Explicit waits verify SQL on every mount.
+async fn first_rows(
+    client: &reqwest::Client,
+    url: &str,
+    verify_events: bool,
+) -> Option<Option<u64>> {
     let mut bases = vec![String::new()];
     if let Some((200, nests)) = get_json(client, &format!("{url}/nests")).await {
         bases = nests["nests"]
@@ -469,14 +495,24 @@ async fn first_rows(client: &reqwest::Client, url: &str) -> Option<Option<u64>> 
             })
             .collect();
     }
+    let mut first = None;
     for base in bases {
-        if let Some((200, body)) = get_json(client, &format!("{url}{base}/ready")).await {
+        let mount = format!("{url}{base}");
+        if let Some((200, body)) = get_json(client, &format!("{mount}/ready")).await {
             if body["has_rows"].as_bool() == Some(true) {
-                return Some(body["first_block_indexed"].as_u64());
+                if !verify_events {
+                    return Some(body["first_block_indexed"].as_u64());
+                }
+                event_rows(client, &mount).await?;
+                first.get_or_insert(body["first_block_indexed"].as_u64());
+                continue;
             }
         }
+        if verify_events {
+            return None;
+        }
     }
-    None
+    first
 }
 
 /// Resolve once the foreground `dev` serving at `listen` reports a first indexed row on its own
@@ -492,7 +528,7 @@ pub async fn rows_landed(listen: &str) {
     };
     loop {
         tokio::time::sleep(Duration::from_secs(1)).await;
-        if first_rows(&client, &url).await.is_some() {
+        if first_rows(&client, &url, false).await.is_some() {
             return;
         }
     }
@@ -646,7 +682,12 @@ pub async fn start(dir: &str, listen: &str, json: bool, wait_rows: Option<Durati
                     log_tail(&log_path, 20)
                 );
             }
-            if let Some(first) = first_rows(&client, &url).await {
+            if let Ok(Some(first)) = tokio::time::timeout(
+                within.saturating_sub(waited.elapsed()),
+                first_rows(&client, &url, true),
+            )
+            .await
+            {
                 rows = Some(first);
                 break;
             }
@@ -670,7 +711,7 @@ pub async fn start(dir: &str, listen: &str, json: bool, wait_rows: Option<Durati
     // Without --wait-rows nothing has asked yet, so read `/ready` once rather than print a state nobody
     // checked: a restart over an existing store has rows on the first poll.
     if wait_rows.is_none() {
-        rows = first_rows(&client, &url).await;
+        rows = first_rows(&client, &url, false).await;
     }
     let stop = stop_hint(crate::launcher::program(), &nest);
     if json {
@@ -752,6 +793,34 @@ pub async fn stop(dir: &str, json: bool) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn wait_rows_rejects_an_empty_event_table_on_a_second_mount() {
+        use axum::{routing::get, Json, Router};
+        use serde_json::json;
+        let app = Router::new()
+            .route("/nests", get(async || Json(json!({"nests":[{"name":"busy"},{"base_path":"/tenant/quiet"}]}))))
+            .route("/{*path}", get(async |uri: axum::http::Uri| {
+                let path = uri.path();
+                Json(match path.rsplit('/').next().unwrap() {
+                    "ready" => json!({"has_rows":true,"first_block_indexed":42}),
+                    "tables" => json!({"tables":[{"table":"balances","event":""},{"table":"coin__transfer","event":"Transfer"}]}),
+                    "sql" => {
+                        let query = uri.query().unwrap();
+                        let populated = path.starts_with("/busy/") || query.contains("balances");
+                        json!({"rows":[{"n":u64::from(populated)}]})
+                    }
+                    _ => panic!("unexpected path {path}"),
+                })
+            }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        assert_eq!(
+            super::first_rows(&reqwest::Client::new(), &url, true).await,
+            None
+        );
+    }
+
     #[test]
     fn stop_hint_names_the_launcher_that_works_on_a_clean_path() {
         let nest = Path::new("/tmp/nest");
