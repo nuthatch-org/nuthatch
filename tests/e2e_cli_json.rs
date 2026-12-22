@@ -15,8 +15,14 @@ const ERC20: &str = r#"[{"type":"event","name":"Transfer","anonymous":false,"inp
     {"name":"value","type":"uint256","indexed":false}]}]"#;
 
 fn run(dir: &Path, args: &[&str]) -> (i32, String, String) {
+    run_via(dir, args, "")
+}
+
+/// `via` is what the npm wrapper would set, so hints can be checked in both forms.
+fn run_via(dir: &Path, args: &[&str], via: &str) -> (i32, String, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_nuthatch"))
         .args(args)
+        .env("NUTHATCH_INVOKED_VIA", via)
         .current_dir(dir)
         .stdin(Stdio::null())
         .output()
@@ -35,6 +41,10 @@ fn object(stdout: &str) -> Value {
 }
 
 fn init_weth(dir: &Path, json: bool) -> (i32, String, String) {
+    init_weth_via(dir, json, "")
+}
+
+fn init_weth_via(dir: &Path, json: bool, via: &str) -> (i32, String, String) {
     let abi = dir.join("erc20.json");
     std::fs::write(&abi, ERC20).unwrap();
     let nest = dir.join("nest");
@@ -59,7 +69,7 @@ fn init_weth(dir: &Path, json: bool) -> (i32, String, String) {
     if json {
         args.push("--json");
     }
-    run(dir, &args)
+    run_via(dir, &args, via)
 }
 
 #[test]
@@ -91,6 +101,11 @@ fn init_json_is_one_object_with_the_tables_and_what_to_run_next() {
         v["next"][0].as_str().unwrap().starts_with("nuthatch dev"),
         "{v}"
     );
+    assert!(
+        v["next"][1].as_str().unwrap().starts_with("nuthatch sql"),
+        "{v}"
+    );
+    assert_eq!(v["next"][2], "nuthatch mcp", "{v}");
     let nest_dir = Path::new(v["nest_dir"].as_str().unwrap());
     assert!(
         nest_dir.is_absolute() && nest_dir.join("nuthatch.toml").exists(),
@@ -112,7 +127,20 @@ fn init_prints_a_query_for_the_decoded_event_table() {
         dir.path().join("nest").display()
     );
     assert!(stdout.lines().any(|line| line.trim() == query), "{stdout}");
+    assert!(stdout.contains("(eta:"), "{stdout}");
     assert!(!stdout.trim_start().starts_with('{'), "{stdout}");
+}
+
+#[test]
+fn init_under_the_npm_wrapper_prints_an_npx_query() {
+    let dir = tempfile::tempdir().unwrap();
+    let (code, stdout, _) = init_weth_via(dir.path(), false, "npx");
+    assert_eq!(code, 0);
+    let query = format!(
+        r#"npx -y nuthatch-indexer sql --dir {} "SELECT * FROM weth__transfer LIMIT 3""#,
+        dir.path().join("nest").display()
+    );
+    assert!(stdout.lines().any(|line| line.trim() == query), "{stdout}");
 }
 
 /// A published nest need not carry schema.json, and `init --from` must not write one into the copy,

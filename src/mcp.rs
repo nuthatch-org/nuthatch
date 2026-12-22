@@ -39,7 +39,7 @@ fn guide_if_interactive(base: &str, token_env: Option<&str>, authoring: Option<&
 /// command wires a coding agent to a running nest (RFC-0015 slice 5): print it, paste it, ask your
 /// contract's data in plain English - fully offline, nothing phones home.
 /// `s` as one POSIX shell word: bare when it is plainly safe, single-quoted otherwise.
-fn sh_quote(s: &str) -> String {
+pub(crate) fn sh_quote(s: &str) -> String {
     let safe = !s.is_empty()
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"-_./:=@%+,".contains(&b));
@@ -67,7 +67,10 @@ pub fn print_client_config(base: &str, token_env: Option<&str>, authoring: Optio
 
     match authoring {
         Some(_) => println!("The client creates and indexes a nest itself (--authoring)."),
-        None => println!("First run your index:   nuthatch dev"),
+        None => println!(
+            "First run your index:   {}",
+            crate::launcher::command("dev")
+        ),
     }
     println!("Then point an AI client at it - either way is one step:\n");
     println!("  Claude Code (one-liner):");

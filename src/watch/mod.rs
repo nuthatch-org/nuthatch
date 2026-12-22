@@ -239,7 +239,10 @@ async fn read_cycle(client: &reqwest::Client, base: &str, cycle: u64) -> Vec<Rea
 
 /// What a person is told when no read got any answer from the URL.
 fn unreachable_note(base: &str) -> String {
-    format!("cannot reach {base}: is `nuthatch dev` running? (--url to point elsewhere)")
+    format!(
+        "cannot reach {base}: is `{}` running? (--url to point elsewhere)",
+        crate::launcher::command("dev")
+    )
 }
 
 /// How a bounded run ends: a run in which nothing ever answered is a failure, in either mode.

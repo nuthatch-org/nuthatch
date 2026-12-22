@@ -26,7 +26,7 @@ the post stand alone.
 Sharing something I've been building that's squarely aimed at people in this channel: **nuthatch**, a
 self-hosted blockchain indexer that's one Rust binary and one command - no Postgres, no Docker, no
 external services. You point it at a contract, it decodes the ABI into queryable tables, and you have a
-live SQL + MCP API in under two minutes.
+live SQL + MCP API in under a minute on a good link (6 to 25 s measured on Linux).
 
 Why post it here first: the thing indexers and data-service operators keep needing is *cheap local
 observability* - a way to answer "what did this contract actually do" without standing up a whole

@@ -6,3 +6,15 @@ modules:
       method: GET
       valid_status_codes: [200]
       preferred_ip_protocol: ip4
+  public_ready:
+    prober: http
+    timeout: 10s
+    http:
+      preferred_ip_protocol: ip4
+      valid_status_codes: [200]
+      follow_redirects: false
+      fail_if_not_ssl: true
+      # A frontend fallback can return a successful HTML page for a missing API.
+      fail_if_header_not_matches:
+        - header: Content-Type
+          regexp: '(?i)^application/json(;|$)'

@@ -7,15 +7,52 @@
 [![nuthatch-org/nuthatch MCP server](https://glama.ai/mcp/servers/nuthatch-org/nuthatch/badges/score.svg)](https://glama.ai/mcp/servers/nuthatch-org/nuthatch)
 · Website: [nuthatch-indexer.com](https://nuthatch-indexer.com)
 
-**Polymarket fills, live, three commands.** Every `OrderFilled` on the current Polymarket exchange, as local SQL and Parquet, from the bundled public RPCs, no key:
+## From a contract address to SQL rows
+
+Paste this into a terminal on macOS or Linux with Node 18 or newer. There is no API key, no database and
+nothing to configure. It indexes live trades on the current Polymarket exchange from Polygon's public RPCs:
 
 ```sh
+mkdir market-nest && cd market-nest
 npx -y nuthatch-indexer init 0xe3333700ca9d93003f00f0f71f8515005f6c00aa --chain polygon --alias market
 npx -y nuthatch-indexer dev --detach --wait-rows --backfill 300
-npx -y nuthatch-indexer sql "SELECT * FROM market__order_filled LIMIT 5"
+npx -y nuthatch-indexer sql 'SELECT block_number, side, makerAmountFilled, takerAmountFilled FROM market__order_filled LIMIT 5'
 ```
 
-Or take the ready-made [nest](https://github.com/nuthatch-org/polymarket-nest), whose `fills` view has `price` and a `BUY`/`SELL` side:
+```text
+ block_number | side | makerAmountFilled | takerAmountFilled
+--------------+------+-------------------+-------------------
+ 99476940     | 0    | 2850000           | 5000000
+ 99476940     | 1    | 6000000           | 2580000
+ 99476940     | 0    | 4730000           | 11000000
+ 99476940     | 0    | 2850000           | 5000000
+ 99476940     | 0    | 2150000           | 5000000
+(5 rows)
+```
+
+The first row is a buy (`side` 0) of 5 shares for 2.85 pUSD, both amounts with six decimals: a price of 0.57.
+
+From an empty cache, download included, six runs of that block took 16 to 60 seconds, 35 at the median (one
+busy Linux machine, 22 December 2026, nuthatch 5.25.6).
+
+**Your own contract:** stop this nest with `npx -y nuthatch-indexer stop` (every nest uses port 8288 unless
+told otherwise), then repeat the block in a new directory with your address and your own `--alias`, the
+table prefix. Leave out `--chain` and `init` finds the chain.
+
+- **Table names:** `npx -y nuthatch-indexer sql "SHOW TABLES"` lists them, one per event. From the release
+  after 5.25.7, `dev` also prints a query for a table that has rows.
+- **Quiet contract:** `--backfill 300` reads the last 300 blocks, about an hour of mainnet. If yours emits
+  less often than that, start with a larger number: `--backfill` is ignored once blocks are indexed.
+
+The longer version, with the RPC choice in plain words, is
+[your contract's event history as SQL, and over MCP to your agent, in 10 minutes](docs/quickstart-your-contract.md).
+
+**No Node?** `curl -fsSL https://nuthatch-indexer.com/install.sh | sh` installs the binary. Then type
+`nuthatch` wherever these commands say `npx -y nuthatch-indexer` ([install to first query](#quickstart-install-to-first-query)).
+
+## Where next
+
+**Polymarket with a price:** the ready-made [nest](https://github.com/nuthatch-org/polymarket-nest), whose `fills` view has `price` and a `BUY`/`SELL` side:
 
 ```sh
 npx -y nuthatch-indexer init --from https://github.com/nuthatch-org/polymarket-nest
@@ -35,8 +72,6 @@ Sample Parquet files to download first: [subgraphs.nuthatch-indexer.com/pm/](htt
 | Code or config typed | none | about 110 lines | 5 lines | 2 lines |
 | Time to first query | 1.0 s | 2.9 s | 26 s | 189 s |
 
-**Your own contract:** [its event history as SQL, and over MCP to your agent, in 10 minutes](docs/quickstart-your-contract.md), with the RPC choice in plain words.
-**No install?** `npx -y nuthatch-indexer` downloads the release for your platform and runs it.
 **Headless:** `nuthatch dev --detach --wait-rows --backfill 300` returns once the first row is
 indexed, and `nuthatch stop` stops it. Exit codes: [docs/cli-errors.md](docs/cli-errors.md).
 
@@ -59,14 +94,41 @@ How it runs: [docs/public-nests.md](docs/public-nests.md).
 **Also:** self-hosted Etherscan-compatible history for the chains that lost their free tier.
 Base and BNB Chain, plus Gnosis, on your own RPC (Base and BNB Chain need an archive node with tracing): [examples/paywalled-chains](examples/paywalled-chains/).
 
+## Quickstart: install to first query
+
+The same path with the installed binary, on WETH: 6 to 25 seconds in six cold runs, by the table below.
+
 ```sh
 curl -fsSL https://nuthatch-indexer.com/install.sh | sh
 export PATH="$HOME/.local/bin:$PATH"
 mkdir weth-nest && cd weth-nest
 nuthatch init 0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2 --chain mainnet --alias weth
 nuthatch dev --detach --wait-rows --backfill 300
-nuthatch sql "SELECT count(*) FROM weth__transfer"
+nuthatch sql 'SELECT block_number, src, dst, wad FROM weth__transfer LIMIT 5'
 ```
+
+**Needs `curl` (and `git`, until `init --from` stops needing it) on the machine; nothing else.**
+
+**How long it takes (measured 15 December 2026, nuthatch 5.25.6, three cold runs each on Debian 13 and
+Ubuntu 24.04 in a docker-less rootfs with an empty `HOME` and no caches, one host, one network, not a
+fresh VM).** Seconds, min / median / max over the 3 runs on each:
+
+| step | Debian 13 | Ubuntu 24.04 |
+|---|---|---|
+| install | 2.0 / 2.1 / 2.2 | 2.0 / 2.0 / 2.1 |
+| `init` | 2.9 / 22.2 / 22.4 | 21.9 / 22.0 / 22.2 |
+| `dev --detach --wait-rows --backfill 300` | 0.78 / 0.79 / 0.81 | 0.78 / 0.80 / 0.80 |
+| `sql` | 0.03 / 0.04 / 0.04 | 0.03 / 0.03 / 0.04 |
+| **total** | **5.9 / 25.1 / 25.3** | **24.8 / 24.8 / 25.2** |
+
+`init` took 2.5 to 2.9 s in 3 of the 8 runs we made (the 6 tabulated plus 2 earlier fast runs not tabulated; the
+one fast tabulated run is Debian's 2.9 s, the 5.9 s total) and about 22 s in the other 5, with the same command.
+The likely cause, reproduced on 22 December 2026: `rpc.mevblocker.io`, one of the two bundled mainnet endpoints,
+leaves some requests unanswered, and each one held `init` for its 20 s timeout. From the release after 5.25.7,
+`init` and `add` ask the next endpoint after 2 s: 8 runs on one Mac that hit such a request took 4.4 to 4.7 s,
+against 22.2 to 22.6 s for 3 before the change. The table is not yet re-measured. Your time depends on your link and on
+the bundled public RPCs: `init` prints an ETA, and `--wait-rows` gives up after 300 s (exit 11, the nest
+keeps running). Six runs on one host, so a floor and a typical case, not a promise.
 
 `dev --detach` runs in the background and returns once the first row is indexed, so the query works in
 the same terminal. `sql` asks the running instance on `127.0.0.1:8288`; if `dev` was started with
@@ -641,10 +703,10 @@ who need more - none of it in the way of the happy path:
 - **Built-in admin UI.** A self-contained page at `/_admin/` - status, tables, view/nest inspector.
   Localhost-open; off-localhost it requires a token per request.
 - **Address history** (RFC-0063, 5.1.0). A nest with an `[address_history]` table and no contracts
-  watches accounts rather than contracts and serves their history Etherscan-shaped at `/api`, for
-  rotki and anything else that speaks that interface. It runs locally on its own path, keeps its rows
+  watches accounts rather than contracts and serves their history Etherscan-shaped at `/api`
+  for clients that speak that interface. It runs locally on its own path, keeps its rows
   in the nest's own store rather than SQL tables, and your RPC sees which addresses you watch.
-  [Config reference](skills/nuthatch-builder/config-reference.md#address_history---an-accounts-history-for-rotki-rfc-0063).
+  [Config reference](skills/nuthatch-builder/config-reference.md#address_history---account-history-rfc-0063).
 - **A nest in a browser tab** (RFC-0065, RFC-0066, RFC-0068). [nuthatch-indexer.com/play](https://nuthatch-indexer.com/play)
   queries a published nest, scaffolds and indexes a new one from a contract address with `init`'s own
   code compiled to wasm, and opens postcards: links that pin a published nest's segments by hash, so a

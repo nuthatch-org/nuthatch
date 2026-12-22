@@ -386,3 +386,19 @@ fn foreground_dev_failure_prints_the_line_once() {
     let (_, _, stderr) = run(nest.path(), state.path(), &args, Some("1"));
     assert_eq!(count(&stderr), 0, "{stderr}");
 }
+
+#[test]
+fn init_refuses_the_npm_cache_in_the_working_directory() {
+    let cwd = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    std::fs::create_dir(cwd.path().join(".npm")).unwrap();
+    let abi = state.path().join("erc20.json");
+    std::fs::write(&abi, ERC20).unwrap();
+    let args = init_args(abi.to_str().unwrap(), "nest", &[]);
+    let (code, _, err) = run(cwd.path(), state.path(), &args[..args.len() - 2], None);
+    assert_ne!(code, 0, "{err}");
+    assert!(err.contains(".npm") && err.contains("--dir"), "{err}");
+    assert!(!cwd.path().join("nuthatch.toml").exists());
+    let (code, _, err) = run(cwd.path(), state.path(), &args, None);
+    assert_eq!(code, 0, "{err}");
+}

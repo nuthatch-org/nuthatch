@@ -11,7 +11,7 @@ Flag these as Important:
 - **Reorgs touch only the hot store of the affected chain's cursor.** One cursor is single-chain, single-writer.
 - **Licence.** The core is `MIT OR Apache-2.0`. No GPL/AGPL/BSL dependencies or copied code. `deny.toml` is the gate; flag anything that works around it.
 - **RPC providers.** Only GraphOps or Alchemy. The approved exceptions are GME Chain (12821) and UnyKorn Record Chain (37332). Flag any other hard-coded provider.
-- **Secrets.** Never printed, logged, or committed (MOONSHOT_API_KEY, GRAPHOPS_TOKEN, ALCHEMY_API_KEY, GH tokens). Tests use obviously fake values.
+- **Secrets.** Never printed, logged, or committed (DEEPSEEK_API_KEY, ANTHROPIC_API_KEY, GRAPHOPS_TOKEN, ALCHEMY_API_KEY, GH tokens). Tests use obviously fake values.
 - **Security wording.** Flag any security advisory id (GHSA) in a commit message, PR text, doc or issue. Exploitable findings go to a private advisory; public hardening items use neutral wording.
 - **Docs that run.** Every `nuthatch` command in the docs is checked by `tests/doc_command_check.rs`. A doc change that adds a command the binary does not have is a finding.
 - **Workflows.** Actions stay pinned to commit SHAs. `dtolnay/rust-toolchain` is raised by hand, never by an automated bump.

@@ -182,3 +182,26 @@ tests:
           - exp_labels: {severity: warn, job: nuthatch, instance: "100.82.188.91:8113", unit: graph-gns-nest-next, box: helsinki, role: cursor}
             exp_annotations:
               summary: "graph-gns-nest-next: the sealed-history audit has compared nothing in six hours; nuthatch_audit_errors_total and the log say why"
+
+  # A sustained public failure pages even if the private probe succeeds.
+  - interval: 30s
+    input_series:
+      - series: 'probe_success{job="nuthatch-public",unit="arc-testnet",instance="https://arc.nuthatch-indexer.com/ready"}'
+        values: '0x4 1'
+      - series: 'probe_success{job="nuthatch-ready",unit="arc-testnet"}'
+        values: '1x5'
+      - series: 'probe_success{job="nuthatch-public",unit="base-usdc"}'
+        values: '0 0 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 1m45s
+        alertname: PublicNestDown
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: PublicNestDown
+        exp_alerts:
+          - exp_labels: {severity: page, job: nuthatch-public, unit: arc-testnet, instance: "https://arc.nuthatch-indexer.com/ready"}
+            exp_annotations:
+              summary: "arc-testnet: https://arc.nuthatch-indexer.com/ready failed public readiness for 2 minutes"
+      - eval_time: 2m30s
+        alertname: PublicNestDown
+        exp_alerts: []

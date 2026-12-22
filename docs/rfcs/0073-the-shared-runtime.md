@@ -327,8 +327,8 @@ service itself: the 2026-09-29 retirement stands.
 ## 7. Open questions
 
 1. FR12: the backport window and whether to offer private advance notice.
-2. FR1: whether readers may also run on another host from a segment mirror plus the feed, or only
-   beside the writer.
+2. FR1: confirm remote readers on two hosts with the deployment mirror, registry and feed.
+   The implementation supports both remote and local readers (RFC-0076 FR17).
 3. FR2: whether shares apply per chain gate (today's structure) or across the process.
 
 ## 8. Status by request (2026-11-26, read at `origin/main` `39188462`)
@@ -340,7 +340,7 @@ more than one: the word is the state of the request, the note is what is still o
 
 | FR | State | Evidence, and what is open |
 |---|---|---|
-| FR1 followers | built | `nuthatch serve --follow` beside the writer, `tests/e2e_follower.rs`; on another host from the mirror and registry (RFC-0076 FR17), `tests/e2e_remote_follower.rs`. **Open:** the §7 question is answered in code, but no run on two real hosts with a real mirror |
+| FR1 followers | built | `nuthatch serve --follow` beside the writer, `tests/e2e_follower.rs`; on another host from the mirror and registry (RFC-0076 FR17), `tests/e2e_remote_follower.rs`. **Open:** [two-host staging run](../partner-hosting-runbook.md#7-staging-acceptance-record) with a real mirror |
 | FR2 tenant shares | built | `PUT /_admin/tenants/<tenant>`, `src/fair_share.rs`, `docs/bench/rfc-0076-tenants.md` |
 | FR3 per-mount limits | built | `PATCH /_admin/mounts/<name>`, `per_mount_limits_bound_one_mount_and_not_its_co_tenant` |
 | FR4 metrics and cost | built | per-nest series and `Nuthatch-Cost` (`docs/operators.md`); a report, not a price |
