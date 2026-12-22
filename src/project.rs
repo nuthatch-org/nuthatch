@@ -355,8 +355,6 @@ async fn scaffold(args: InitArgs) -> Result<Scaffolded> {
         });
     }
 
-    std::fs::create_dir_all(dir.join("abis"))
-        .with_context(|| format!("cannot create {}", dir.display()))?;
     let nest = nuthatch_scaffold::Nest {
         name: nest_name(&dir),
         chain: chain.name.clone(),
@@ -366,6 +364,9 @@ async fn scaffold(args: InitArgs) -> Result<Scaffolded> {
         null_timestamps: args.null_timestamps,
         contracts,
     };
+    refuse_overwriting(&dir, &nest)?;
+    std::fs::create_dir_all(dir.join("abis"))
+        .with_context(|| format!("cannot create {}", dir.display()))?;
     // The config and ABIs come from the scaffold as a tab gets them; the rest is written by
     // `write_nest_artifacts`, which leaves an author's existing views and semantics alone.
     for (path, bytes) in nuthatch_scaffold::files(&nest)? {
@@ -1761,6 +1762,40 @@ fn refuse_existing_nest(dir: &Path) -> Result<()> {
             crate::config::CONFIG_FILE,
             dir.display()
         );
+    }
+    Ok(())
+}
+
+/// Refuse to write over a file that shares a name with one of `init`'s outputs and is not an earlier
+/// run's (#3393). `AGENTS.md`, `.gitignore`, `views/` and `semantic.toml` are kept or merged instead.
+fn refuse_overwriting(dir: &Path, nest: &nuthatch_scaffold::Nest) -> Result<()> {
+    let abis = nest.contracts.iter().map(|c| (c.abi_path(), Some(&c.abi)));
+    let generated = [
+        "schema.json",
+        "llms.txt",
+        ".claude/skills/nuthatch/SKILL.md",
+    ]
+    .map(|path| (path.to_string(), None));
+    for (path, abi) in generated.into_iter().chain(abis) {
+        let file = dir.join(&path);
+        if !file.exists() {
+            continue;
+        }
+        let text = std::fs::read_to_string(&file).unwrap_or_default();
+        let json = serde_json::from_str::<serde_json::Value>(&text).ok();
+        let ours = match (abi, path.as_str()) {
+            (Some(abi), _) => json.is_some_and(|v| v.get("abi").unwrap_or(&v) == abi),
+            (None, "schema.json") => json.is_some_and(|v| v.get("registry_hash").is_some()),
+            (None, "llms.txt") => text.starts_with("# nuthatch nest on "),
+            (None, _) => text.starts_with("---\nname: nuthatch\n"),
+        };
+        if !ours {
+            bail!(
+                "'{}' already exists and init would overwrite it. Nothing was written. Pass \
+                 `--dir <new-dir>`, or move the file aside.",
+                file.display()
+            );
+        }
     }
     Ok(())
 }

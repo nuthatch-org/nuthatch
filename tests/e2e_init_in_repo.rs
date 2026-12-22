@@ -249,3 +249,59 @@ fn warn_only_when_scaffolding_implicitly_in_home_or_a_nonempty_directory() {
             .exists());
     }
 }
+
+fn put(root: &Path, file: &str, text: &str) {
+    let path = root.join(file);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+#[test]
+fn a_file_init_would_overwrite_stops_it_before_it_writes() {
+    for file in [
+        "schema.json",
+        "llms.txt",
+        ".claude/skills/nuthatch/SKILL.md",
+        "abis/weth.json",
+    ] {
+        for (at_home, extra) in [(true, &[][..]), (false, &[]), (false, &["--dir", "."])] {
+            let dir = tempfile::tempdir().unwrap();
+            let cwd = dir.path();
+            put(cwd, file, "mine");
+            let home = if at_home { cwd } else { cwd.parent().unwrap() };
+            let (code, _, stderr) = init_with_home(cwd, extra, home);
+            assert_ne!(code, 0, "{file} {extra:?}: {stderr}");
+            assert_eq!(read(&cwd.join(file)), "mine", "{file} {extra:?}");
+            assert!(!cwd.join("nuthatch.toml").exists(), "{file}: {stderr}");
+            let refusal = stderr.find("would overwrite").expect(&stderr);
+            if extra.is_empty() {
+                assert!(stderr.find("warning: the current directory").unwrap() < refusal);
+            }
+        }
+    }
+}
+
+#[test]
+fn unrelated_files_survive_an_init_beside_them() {
+    for extra in [&[][..], &["--dir", "."]] {
+        let dir = tempfile::tempdir().unwrap();
+        let files = ["notes.txt", "abis/other.json", "views/mine.sql"];
+        for file in files {
+            put(dir.path(), file, "mine");
+        }
+        let (code, _, stderr) = init(dir.path(), extra);
+        assert_eq!(code, 0, "{stderr}");
+        for file in files {
+            assert_eq!(read(&dir.path().join(file)), "mine", "{file}");
+        }
+    }
+}
+
+#[test]
+fn init_runs_again_over_the_files_it_wrote() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(init(dir.path(), &[]).0, 0);
+    std::fs::remove_file(dir.path().join("nuthatch.toml")).unwrap();
+    let (code, _, stderr) = init(dir.path(), &[]);
+    assert_eq!(code, 0, "{stderr}");
+}
