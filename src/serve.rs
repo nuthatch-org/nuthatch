@@ -7076,24 +7076,35 @@ async fn row_bracket(
         })
         .map(|t| format!("SELECT block_number, block_timestamp FROM \"{}\"", t.table))
         .collect();
-    if stamped.is_empty() {
-        return Ok((None, None));
-    }
-    let all = stamped.join(" UNION ALL ");
+    // A nest may hold more tables than one statement can union.
+    let batches = stamped.chunks(nuthatch_core::bind::MAX_UNION_ARMS);
+    // The batches read at different moments, so hold them all to what was indexed before the first:
+    // a row arriving between two of them could otherwise move `after` past a `before` already read.
+    let last = s.store.get_meta("last_block").ok().flatten();
+    let bound = match last.and_then(|v| v.parse::<u64>().ok()) {
+        Some(last) if batches.len() > 1 => format!(" WHERE block_number <= {last}"),
+        _ => String::new(),
+    };
     // One aggregate pass, not two sorted ones: 97 ms against 3.1 s over EURC's 7,943 segments.
     let before = format!("CASE WHEN block_timestamp <= {time} THEN block_number END");
     let after = format!("CASE WHEN block_timestamp > {time} THEN block_number END");
-    let sql = format!(
-        "SELECT max({before}) AS b, arg_max(block_timestamp, {before}) AS bt, \
-         min({after}) AS nb, arg_min(block_timestamp, {after}) AS nbt FROM ({all})"
-    );
-    let row = bracket_row(s, sql).await?;
     let int = |v: &Value| {
         v.as_u64()
             .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
     };
-    let pair = |b: &str, t: &str| Some((int(&row[b])?, int(&row[t])?));
-    Ok((pair("b", "bt"), pair("nb", "nbt")))
+    let (mut newest, mut oldest): (Option<Stamped>, Option<Stamped>) = (None, None);
+    for arms in batches {
+        let all = arms.join(" UNION ALL ");
+        let sql = format!(
+            "SELECT max({before}) AS b, arg_max(block_timestamp, {before}) AS bt, \
+             min({after}) AS nb, arg_min(block_timestamp, {after}) AS nbt FROM ({all}){bound}"
+        );
+        let row = bracket_row(s, sql).await?;
+        let pair = |b: &str, t: &str| Some((int(&row[b])?, int(&row[t])?));
+        newest = newest.max(pair("b", "bt"));
+        oldest = oldest.into_iter().chain(pair("nb", "nbt")).min();
+    }
+    Ok((newest, oldest))
 }
 
 async fn bracket_row(s: &AppState, sql: String) -> std::result::Result<Value, String> {
@@ -10712,6 +10723,99 @@ mod tests {
             .set_meta(crate::indexer::HISTORY_FROM_DEPLOYMENT_KEY, "true")
             .unwrap();
         assert_eq!(placed(state, ts(5)).await, (None, 10, false, true));
+    }
+
+    /// A nest of `n` event tables `t000..`, table `i` holding one sealed row at block `1000 - i`, so
+    /// the rows either side of a time sit in different tables.
+    fn many_tables(dir: &std::path::Path, n: u64) -> AppState {
+        crate::seal::test_set_table_floor(dir, 0);
+        let name = |i: u64| format!("t{i:03}");
+        let rows: Vec<String> = (0..n)
+            .rev()
+            .map(|i| {
+                json!({"table":name(i),"block_number":1000 - i,"log_index":0,
+                       "block_timestamp":1000 - i,"v":"x"})
+                .to_string()
+            })
+            .collect();
+        crate::seal::seal_range(dir, &rows, 1, 1000).unwrap();
+        let mut state = test_state(dir, 1);
+        state.store.set_meta("sealed_through", "1000").unwrap();
+        state.store.set_meta("last_block", "1000").unwrap();
+        state.tables = Arc::new(
+            (0..n)
+                .map(|i| crate::registry::TableSchema {
+                    table: name(i),
+                    alias: name(i),
+                    kind: crate::registry::TableKind::Event,
+                    function: String::new(),
+                    selector: String::new(),
+                    event: "T".into(),
+                    topic0: "0x".into(),
+                    columns: crate::registry::implicit_columns(true),
+                })
+                .collect(),
+        );
+        state
+    }
+
+    /// A time is placed, and a sealed row found by id, on a nest with more tables than one statement
+    /// may union. 67 is nuthatch-org/polymarket-nest.
+    #[tokio::test]
+    async fn a_nest_of_many_tables_places_a_time_and_finds_a_sealed_row() {
+        for n in [67u64, 130] {
+            let tmp = tempfile::tempdir().unwrap();
+            let state = many_tables(tmp.path(), n);
+            // The row at this block is in `t064` and the next one in `t063`.
+            let time = 1000 - 64;
+
+            let (status, body) = get_json(state.clone(), &format!("/at?time={time}")).await;
+            assert_eq!(status, StatusCode::OK, "{n}: {body}");
+            assert_eq!(body["block"], time, "{n}: {body}");
+            assert_eq!(body["next_block"], time + 1, "{n}: {body}");
+
+            for (table, held) in [("t064", 1), ("t063", 0)] {
+                let uri =
+                    format!("/sql?q=SELECT%20count(*)%20AS%20n%20FROM%20{table}&at_time={time}");
+                let (status, body) = get_json(state.clone(), &uri).await;
+                assert_eq!(status, StatusCode::OK, "{n}: {body}");
+                assert_eq!(body["rows"][0]["n"], held, "{n} {table}: {body}");
+            }
+
+            // The first and last tables: whichever statement holds them.
+            for i in [0, n - 1] {
+                let uri = format!("/entity/{:012}-000000", 1000 - i);
+                let (status, body) = get_json(state.clone(), &uri).await;
+                assert_eq!(status, StatusCode::OK, "{n} t{i:03}: {body}");
+            }
+
+            let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}/mcp", l.local_addr().unwrap());
+            tokio::spawn(async move { axum::serve(l, router(SharedNest::new(state))).await });
+            let client = reqwest::Client::new();
+            for (tool, arguments) in [
+                ("at", json!({ "time": time })),
+                (
+                    "sql",
+                    json!({ "query": "SELECT count(*) AS n FROM t064", "at_time": time }),
+                ),
+            ] {
+                let call = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                  "params": {"name": tool, "arguments": arguments}});
+                let body = client
+                    .post(&url)
+                    .header("accept", "application/json, text/event-stream")
+                    .json(&call)
+                    .send()
+                    .await
+                    .unwrap()
+                    .text()
+                    .await
+                    .unwrap();
+                let out: Value = serde_json::from_str(&body).unwrap();
+                assert_eq!(out["result"]["isError"], false, "{n} {tool}: {out}");
+            }
+        }
     }
 
     /// #2984: `/mcp` over a real socket speaks Streamable HTTP with the stdio server's tools, minus

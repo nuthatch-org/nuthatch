@@ -505,29 +505,32 @@ async fn entity(n: &Nest<'_>, id: &str) -> Answer {
         return answer::not_found(id);
     };
     let manifest = n.cellar.manifest();
-    let Some(probe) = nuthatch_core::bind::sealed_probe(
+    let probes = nuthatch_core::bind::sealed_probe(
         manifest.tables.keys().map(String::as_str),
         block,
         log_index,
-    ) else {
+    );
+    if probes.is_empty() {
         return answer::not_found(id);
-    };
+    }
     let engine = match bind(n).await {
         Ok(engine) => engine,
         Err(e) => return answer::internal_error(&format!("{e:#}")),
     };
-    let found = match engine.collect(&probe, 1).await {
-        Ok((rows, _, _)) => rows,
-        Err(e) => return answer::internal_error(&format!("{e}")),
-    };
-    let Some(table) = found.first().and_then(|r| r["t"].as_str()) else {
-        return answer::not_found(id);
-    };
-    let sql = nuthatch_core::bind::sealed_row(table, block, log_index);
-    match engine.collect(&sql, 1).await {
-        Ok((rows, _, _)) => answer::entity_sealed(id, rows.into_iter().next()),
-        Err(e) => answer::internal_error(&format!("{e}")),
+    for probe in probes {
+        let found = match engine.collect(&probe, 1).await {
+            Ok((rows, _, _)) => rows,
+            Err(e) => return answer::internal_error(&format!("{e}")),
+        };
+        if let Some(table) = found.first().and_then(|r| r["t"].as_str()) {
+            let sql = nuthatch_core::bind::sealed_row(table, block, log_index);
+            return match engine.collect(&sql, 1).await {
+                Ok((rows, _, _)) => answer::entity_sealed(id, rows.into_iter().next()),
+                Err(e) => answer::internal_error(&format!("{e}")),
+            };
+        }
     }
+    answer::not_found(id)
 }
 
 fn ready(n: &Nest) -> Answer {

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A nest with more than 65 tables can place a time again: `/at`, `/sql?at_time=` and the MCP `at` tool and
+  `sql` `at_time` answered HTTP 500 (`more than 64 queries or set operations`). Reading a sealed row by id,
+  `/entity/{id}`, failed the same way once more than 65 tables had sealed segments.
 - Foreground single-nest `nuthatch dev` now checks for omitted logs against the newest eight
   blocks' `logsBloom`, with up to two re-asks. Use `--bloom-check 0` to disable the check or
   `--bloom-check [N]` to cover all windows. Detached `dev` still requires the flag (#3370).

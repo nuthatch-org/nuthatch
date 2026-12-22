@@ -63,14 +63,18 @@ pub fn relation(
     (raw, rows, view)
 }
 
-/// The statement that finds which sealed table holds the event at `block`/`log_index`, as a row `t`.
-/// The id names no table, and asking each in turn cost a query per table (#1574). `None` when there
-/// are no tables to ask.
+/// The most `UNION ALL` arms a generated statement may carry: Burrmill refuses more than 64 set
+/// operations, and reads at most 96 relations, in one statement.
+pub const MAX_UNION_ARMS: usize = 64;
+
+/// The statements that find which sealed table holds the event at `block`/`log_index`, as a row `t`,
+/// to run in order until one answers. The id names no table, and asking each in turn cost a query per
+/// table (#1574). Empty when there are no tables to ask.
 pub fn sealed_probe<'a>(
     tables: impl IntoIterator<Item = &'a str>,
     block: u64,
     log_index: u64,
-) -> Option<String> {
+) -> Vec<String> {
     let probe = tables
         .into_iter()
         .map(|t| {
@@ -80,7 +84,10 @@ pub fn sealed_probe<'a>(
             )
         })
         .collect::<Vec<_>>();
-    (!probe.is_empty()).then(|| format!("{} ORDER BY t LIMIT 1", probe.join(" UNION ALL ")))
+    probe
+        .chunks(MAX_UNION_ARMS)
+        .map(|arms| format!("{} ORDER BY t LIMIT 1", arms.join(" UNION ALL ")))
+        .collect()
 }
 
 /// The event at `block`/`log_index` from the one table the probe found, in the shape a single-table
@@ -213,12 +220,12 @@ mod tests {
 
     #[test]
     fn the_probe_quotes_a_table_name_as_a_literal() {
-        assert_eq!(sealed_probe([], 1, 2), None);
+        assert!(sealed_probe([], 1, 2).is_empty());
         assert_eq!(
-            sealed_probe(["a", "o'b"], 5, 3).unwrap(),
-            "SELECT 'a' AS t FROM \"a\" WHERE block_number = 5 AND log_index = 3 UNION ALL \
+            sealed_probe(["a", "o'b"], 5, 3),
+            ["SELECT 'a' AS t FROM \"a\" WHERE block_number = 5 AND log_index = 3 UNION ALL \
              SELECT 'o''b' AS t FROM \"o'b\" WHERE block_number = 5 AND log_index = 3 \
-             ORDER BY t LIMIT 1"
+             ORDER BY t LIMIT 1"]
         );
     }
 

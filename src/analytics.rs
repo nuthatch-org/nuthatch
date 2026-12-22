@@ -2788,24 +2788,24 @@ fn read_sealed(
     mut guard: Option<QueryGuard>,
 ) -> Result<Option<Value>> {
     let manifest = crate::seal::load_manifest(dir)?;
-    let Some(probe) = nuthatch_core::bind::sealed_probe(
+    let probes = nuthatch_core::bind::sealed_probe(
         manifest.tables.keys().map(String::as_str),
         block,
         log_index,
-    ) else {
-        return Ok(None);
-    };
-    let started = Instant::now();
-    let found = sealed_rows(dir, &probe, guard)?;
-    // The second read spends what the probe left of the one deadline.
-    if let Some(g) = guard.as_mut() {
-        g.timeout = g.timeout.saturating_sub(started.elapsed());
+    );
+    for probe in probes {
+        let started = Instant::now();
+        let found = sealed_rows(dir, &probe, guard)?;
+        // Every read spends what the earlier ones left of the one deadline.
+        if let Some(g) = guard.as_mut() {
+            g.timeout = g.timeout.saturating_sub(started.elapsed());
+        }
+        if let Some(table) = found.first().and_then(|r| r["t"].as_str()) {
+            let sql = nuthatch_core::bind::sealed_row(table, block, log_index);
+            return Ok(sealed_rows(dir, &sql, guard)?.into_iter().next());
+        }
     }
-    let Some(table) = found.first().and_then(|r| r["t"].as_str()) else {
-        return Ok(None);
-    };
-    let sql = nuthatch_core::bind::sealed_row(table, block, log_index);
-    Ok(sealed_rows(dir, &sql, guard)?.into_iter().next())
+    Ok(None)
 }
 
 fn sealed_rows(dir: &Path, sql: &str, guard: Option<QueryGuard>) -> Result<Vec<Value>> {
