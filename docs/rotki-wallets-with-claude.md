@@ -1,14 +1,12 @@
-# Use your rotki wallets with Claude through a nuthatch nest
+# Query your wallet history with Claude through a nuthatch nest
 
 An address-history nest (RFC-0063) watches accounts rather than contracts and serves their history
 Etherscan-shaped at `/api`, from your own RPC, on your own machine. `nuthatch mcp` bridges a running
 one to Claude, so you can ask about your own wallets and get answers that cite the blocks they rest
 on and say what the nest does not hold.
 
-rotki can read the same nest as its indexer, so the history Claude reads is the history rotki reads.
-That support is in an open pull request, [rotki/rotki#13686](https://github.com/rotki/rotki/pull/13686),
-and in the unofficial fork [nuthatch-org/rotki-nuthatch](https://github.com/nuthatch-org/rotki-nuthatch)
-until it is merged.
+Our rotki fork remains public and unarchived. We recommend [upstream rotki](https://github.com/rotki/rotki).
+The nest setup below works independently of rotki.
 
 ## 1. Run a nest over your addresses
 

@@ -1,7 +1,8 @@
 # Nuthatch - CLAUDE.md
 
 Nuthatch is a self-hosted-first, AI-native blockchain indexer. One Rust binary, one command,
-live indexed API in under two minutes. No mandatory third-party data dependency, ever.
+live indexed API in under a minute (measured 6 to 25 s on Linux, README "How long it takes"; the
+<2 minute figure below stays the budget). No mandatory third-party data dependency, ever.
 Tagline: "be your own indexer."
 
 This file is the standing brief. Read it before any task. When a task conflicts with the
@@ -172,3 +173,4 @@ The full list has amendments and exact wording; read it before proposing any new
 Notes from finished jobs, one line each, oldest first. Agents add one line at the end of a job and never repeat an existing line. At most 15 lines: when full, merge or replace the oldest. Format: `- YYYY-MM-DD: what went wrong, what was corrected, or what was faster.`
 - 2026-12-10: a floor test stayed green with one of three call sites reverted; revert each site alone, and give co-tenants different floors.
 - 2026-12-10: a new meta key a node records at start also needs writing in `embed/plain`; `yatr plain-module` plus the `hosts/node/mirror.mjs --follow` leg shows it without browsers.
+- 2026-12-22: one `curl` probe blamed `eth_getCode` for `init`'s 20 s hang; logging the failing method over 8 real runs showed three methods and widened the fix.

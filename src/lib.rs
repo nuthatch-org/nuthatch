@@ -79,6 +79,7 @@ pub mod feed_http;
 pub mod feed_metrics;
 pub mod feed_wire;
 pub mod feedback;
+mod first_query;
 #[cfg(feature = "flight")]
 pub mod flight;
 /// RFC-0059 checkpointed folds, behind the off-by-default `folds` feature.
@@ -105,6 +106,7 @@ pub mod inspect;
 pub mod ipfs;
 pub mod ipfs_resolve;
 pub mod isolation;
+pub mod launcher;
 pub(crate) mod lease;
 pub mod lifecycle;
 pub mod limits;
@@ -137,6 +139,8 @@ pub mod recipes;
 pub mod reconcile;
 pub mod registry;
 pub mod remote_follow;
+#[cfg(feature = "verifiable")]
+pub mod repro;
 pub mod requests;
 pub mod rpc;
 pub mod runtime;

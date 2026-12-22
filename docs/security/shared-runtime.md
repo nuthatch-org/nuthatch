@@ -251,6 +251,24 @@ It builds on the pinned stable toolchain with no sanitizer, because the nightly 
 sanitising needs does not compile dbsp. CI runs it as `fuzz-sql`, bounded like `fuzz-smoke`: a
 tripwire, not a campaign.
 
+## Independent review handoff
+
+As of 2026-12-17 the only review recorded here is the internal pre-review of 2026-10-28.
+There is no independent assessment date, reviewed revision or approved guarantee.
+
+Give the reviewer this threat model, the exact deployed revision and feature flags, the SQL fuzz
+target above and the following regression cases. Run them on the revision under review.
+
+| Boundary | Regression case |
+|---|---|
+| A live mount uses its tenant's SQL partition | `tests/e2e_runtime_lifecycle.rs::a_strict_runtimes_live_mount_queries_in_its_tenants_partition` |
+| A follower preserves the writer's isolation mode | `tests/e2e_follower.rs::a_strict_writers_followers_isolate_as_it_does` |
+| A mount sees only its own metric series and route label | `src/serve.rs::a_strict_mounts_metrics_carry_only_its_own_series` and `src/serve.rs::a_strict_mounts_metrics_use_its_route_as_the_only_nest_label` |
+
+Send findings privately first. Record the review date, revision, surfaces in scope, exclusions,
+fix revisions and retest outcomes before changing the claim here and in the operator guide.
+Keep any outstanding findings private under the reporting process below.
+
 ## Reporting
 
 A way through any row of the table above is a vulnerability: report it privately as

@@ -80,7 +80,10 @@ restart over an existing store reports the rows it holds).
 Serving is not the same as holding data: a nest that has polled once can still have no row, and
 `nuthatch sql "SELECT count(*) ..."` straight after `--detach` then returns 0. Add `--wait-rows` to
 also block until a row is indexed (any mount's, for a runtime), for at most `--wait-timeout` seconds
-(default 300). On timeout it exits 11 (`rows_timeout`) and leaves the nest running. `/ready` and the
+(default 300). On timeout it exits 11 (`rows_timeout`) and leaves the nest running. A nest that reaches
+the tip with no row says so once on stderr while it waits, as a contract with no event in the last
+`--backfill` blocks would otherwise look like a hang. Once a row is there, `--detach` prints a `query:`
+line to paste: `nuthatch sql` over the table most of the newest rows are in. `--json` prints neither. `/ready` and the
 MCP `index_status` report `has_rows` and `first_block_indexed`. `has_rows` is true when the hot
 store holds at least one entity row, or the segment catalogue names a sealed segment with more than
 zero rows; it is not `sealed_through > 0`, since a seal can pass blocks that held no event. It is

@@ -12,7 +12,7 @@ Most forms ask for the same few things. Use these.
 - Repository: `https://github.com/nuthatch-org/nuthatch`
 - Website: `https://www.nuthatch-indexer.com`
 - Licence: `MIT OR Apache-2.0`
-- Tagline: Self-hosted EVM indexer: a contract address to a live SQL API in under two minutes.
+- Tagline: Self-hosted EVM indexer: a contract address to a live SQL API in under a minute (measured 6 to 25 s on Linux, see the README).
 - Short description: Query an EVM contract's indexed history with SQL, via a local nuthatch nest and
   nuthatch dev.
 - Long description:

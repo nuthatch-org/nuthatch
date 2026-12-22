@@ -167,13 +167,23 @@ impl Files {
 }
 
 pub async fn init(mut args: InitArgs) -> Result<()> {
+    let implicit_dir = args.dir.is_empty();
     let defaulted = resolve_dir(&mut args, Path::new("."));
+    let dir = target_dir(&args);
+    if dir.join(".npm").is_dir() {
+        bail!(
+            "Refusing to initialize '{}' because it contains .npm. The npx cache can contain \
+             symbolic links. Use a separate directory with --dir nest.",
+            dir.display()
+        );
+    }
     if defaulted {
         say_early(args.json);
+    } else if implicit_dir && args.from.is_none() {
+        warn_about_cwd();
     }
     let count = crate::count::Pending::of(&args); // RFC-0054 hook
     prose_on_stderr(args.json);
-    let dir = target_dir(&args);
     let before = Files::when(args.json, &dir);
     let mut done = scaffold(args).await?;
     if defaulted {
@@ -261,6 +271,7 @@ async fn scaffold(args: InitArgs) -> Result<Scaffolded> {
     // endpoint that does not answer before its 20 s timeout lands on the tip lookup.
     let rpc = RpcClient::new(rpc_urls.clone())?;
     rpc.verify_chain_ids(chain.chain_id).await?;
+    let rpc = SetupRpc::new(rpc);
     let tip = match rpc.block_number().await {
         Ok(t) => Some(t),
         // #3248: credentials the operator supplied were refused. Scaffolding on would end with exit 0
@@ -345,8 +356,6 @@ async fn scaffold(args: InitArgs) -> Result<Scaffolded> {
         });
     }
 
-    std::fs::create_dir_all(dir.join("abis"))
-        .with_context(|| format!("cannot create {}", dir.display()))?;
     let nest = nuthatch_scaffold::Nest {
         name: nest_name(&dir),
         chain: chain.name.clone(),
@@ -356,6 +365,9 @@ async fn scaffold(args: InitArgs) -> Result<Scaffolded> {
         null_timestamps: args.null_timestamps,
         contracts,
     };
+    refuse_overwriting(&dir, &nest)?;
+    std::fs::create_dir_all(dir.join("abis"))
+        .with_context(|| format!("cannot create {}", dir.display()))?;
     // The config and ABIs come from the scaffold as a tab gets them; the rest is written by
     // `write_nest_artifacts`, which leaves an author's existing views and semantics alone.
     for (path, bytes) in nuthatch_scaffold::files(&nest)? {
@@ -417,7 +429,7 @@ async fn scaffold(args: InitArgs) -> Result<Scaffolded> {
         say!();
         say!("note:  {note}");
     }
-    done.next = vec![step.command, "nuthatch mcp".to_string()];
+    done.next = vec![step.command, crate::launcher::command("mcp")];
     Ok(done)
 }
 
@@ -478,7 +490,7 @@ pub async fn add(args: AddArgs) -> Result<()> {
     refuse_an_indexed_nest(&dir, &config, &args.addresses)?;
 
     let rpc_urls = crate::rpc::select_rpcs(&args.rpc, config.nest.rpc_urls.iter().cloned());
-    let rpc = RpcClient::new(rpc_urls)?;
+    let rpc = SetupRpc::new(RpcClient::new(rpc_urls)?);
     let tip = rpc.block_number().await.ok();
 
     std::fs::create_dir_all(dir.join("abis"))
@@ -770,9 +782,16 @@ async fn init_from_subgraph(source: &str, args: &InitArgs) -> Result<()> {
         Some(name) => chains::resolve(name, &args.rpc).await?,
         None => chains::lookup(&network)
             .with_context(|| {
+                let known = chains::all()
+                    .iter()
+                    .map(|c| c.name)
+                    .collect::<Vec<_>>()
+                    .join(", ");
                 format!(
-                    "the manifest indexes '{network}', which nuthatch has no built-in chain for - \
-                     re-run with --chain <name> --rpc <url> to point at it yourself"
+                    "the manifest indexes '{network}', which nuthatch has no built-in chain for \
+                     (built-in: {known}). Re-run with --chain <name> --rpc <url> to point at it \
+                     yourself, exactly: nuthatch init --from-subgraph {source} --chain {network} \
+                     --rpc <url>"
                 )
             })?
             .into(),
@@ -1194,6 +1213,15 @@ async fn fetch_and_vendor_abi(
         AbiLink::Path(rel) => {
             let path = crate::subgraph_import::resolve_abi_path(home, rel)
                 .with_context(|| format!("resolving ABI `{}`", abi_ref.name))?;
+            if let crate::subgraph_import::ManifestHome::Local(d) = home {
+                if d.canonicalize().is_ok_and(|d| !path.starts_with(d)) {
+                    say!(
+                        "  note: ABI `{}` read from {} (inside the repository, outside the manifest's directory)",
+                        abi_ref.name,
+                        path.display()
+                    );
+                }
+            }
             std::fs::read_to_string(&path).with_context(|| {
                 format!("reading ABI `{}` from {}", abi_ref.name, path.display())
             })?
@@ -1428,6 +1456,21 @@ fn resolve_dir(args: &mut InitArgs, cwd: &Path) -> bool {
 fn default_dir(args: &InitArgs, cwd: &Path) -> (&'static str, bool) {
     let host = args.from.is_none() && in_host_repo(cwd);
     (if host { "nest" } else { "." }, host)
+}
+
+fn warn_about_cwd() {
+    let home = std::env::home_dir().and_then(|path| path.canonicalize().ok());
+    let reason = if home.is_some() && home == std::env::current_dir().ok() {
+        "is your home directory ($HOME)"
+    } else if std::fs::read_dir(".").is_ok_and(|mut entries| entries.next().is_some()) {
+        "is not empty"
+    } else {
+        return;
+    };
+    eprintln!(
+        "warning: the current directory {reason}. Writing nest files here. \
+         Use --dir <new-dir> to keep them in a separate directory."
+    );
 }
 
 /// Said before anything else, so it is the first thing a person sees.
@@ -1724,6 +1767,40 @@ fn refuse_existing_nest(dir: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Refuse to write over a file that shares a name with one of `init`'s outputs and is not an earlier
+/// run's (#3393). `AGENTS.md`, `.gitignore`, `views/` and `semantic.toml` are kept or merged instead.
+fn refuse_overwriting(dir: &Path, nest: &nuthatch_scaffold::Nest) -> Result<()> {
+    let abis = nest.contracts.iter().map(|c| (c.abi_path(), Some(&c.abi)));
+    let generated = [
+        "schema.json",
+        "llms.txt",
+        ".claude/skills/nuthatch/SKILL.md",
+    ]
+    .map(|path| (path.to_string(), None));
+    for (path, abi) in generated.into_iter().chain(abis) {
+        let file = dir.join(&path);
+        if !file.exists() {
+            continue;
+        }
+        let text = std::fs::read_to_string(&file).unwrap_or_default();
+        let json = serde_json::from_str::<serde_json::Value>(&text).ok();
+        let ours = match (abi, path.as_str()) {
+            (Some(abi), _) => json.is_some_and(|v| v.get("abi").unwrap_or(&v) == abi),
+            (None, "schema.json") => json.is_some_and(|v| v.get("registry_hash").is_some()),
+            (None, "llms.txt") => text.starts_with("# nuthatch nest on "),
+            (None, _) => text.starts_with("---\nname: nuthatch\n"),
+        };
+        if !ours {
+            bail!(
+                "'{}' already exists and init would overwrite it. Nothing was written. Pass \
+                 `--dir <new-dir>`, or move the file aside.",
+                file.display()
+            );
+        }
+    }
+    Ok(())
+}
+
 /// Refuse a flag the chosen way of starting a nest would parse and then never read.
 fn refuse_inapplicable(args: &InitArgs) -> Result<()> {
     let (mode, ignored): (&str, Vec<(&str, bool, &str)>) = if args.from.is_some() {
@@ -1951,7 +2028,7 @@ struct ResolvedAbi {
 }
 
 async fn resolve_abi(
-    rpc: &RpcClient,
+    rpc: &SetupRpc,
     chain_id: u64,
     address: &str,
     explorer: Option<&str>,
@@ -1986,7 +2063,7 @@ async fn resolve_abi(
 
 /// An address with no code has no ABI to find; say so before an explorer lookup sends the user off
 /// for an API key. A failed read is not a verdict, so it falls through to resolution.
-async fn require_contract_code(rpc: &RpcClient, chain_id: u64, address: &str) -> Result<()> {
+async fn require_contract_code(rpc: &SetupRpc, chain_id: u64, address: &str) -> Result<()> {
     let Ok(tip) = rpc.block_number().await else {
         return Ok(());
     };
@@ -2039,7 +2116,7 @@ enum ProxyLookup {
 /// not a recognised proxy. Direct-slot proxies (EIP-1967 / EIP-1822 / legacy zeppelinos) hold the impl
 /// address in a storage slot; an EIP-897 proxy exposes `implementation()` directly; a beacon proxy
 /// holds a beacon whose `implementation()` we then call.
-async fn resolve_implementation(rpc: &RpcClient, address: &str) -> ProxyLookup {
+async fn resolve_implementation(rpc: &SetupRpc, address: &str) -> ProxyLookup {
     // A call to `implementation()` reverts on most contracts, so only a failed storage read leaves
     // the answer unknown.
     let mut unread = false;
@@ -2123,7 +2200,7 @@ enum AbiFit {
 /// this are indexing - and the deployment window catches a contract that was busy once and has since
 /// gone quiet. A dormant contract yields [`AbiFit::NoSample`] and no claim is made.
 async fn check_abi_fits(
-    rpc: &RpcClient,
+    rpc: &SetupRpc,
     address: &str,
     abi: &serde_json::Value,
     tip: Option<u64>,
@@ -2148,7 +2225,7 @@ async fn check_abi_fits(
     let mut hist_fit: Option<AbiFit> = None;
 
     for (i, (from, to)) in windows.into_iter().enumerate() {
-        match rpc.get_logs(&[address.to_string()], &[], from, to).await {
+        match rpc.get_logs(address, from, to).await {
             Ok(logs) if !logs.is_empty() => {
                 let sample: Vec<Option<&str>> = logs
                     .iter()
@@ -2338,7 +2415,7 @@ fn resolve_start_blocks(provided: &[String], n: usize) -> Result<Vec<Option<u64>
 }
 
 async fn resolve_contract_start(
-    rpc: &RpcClient,
+    rpc: &SetupRpc,
     address: &str,
     tip: Option<u64>,
     provided: Option<u64>,
@@ -2449,7 +2526,7 @@ fn nest_name(dir: &Path) -> String {
 
 /// Binary-search the deployment block: smallest block where the contract has code.
 /// ~log2(tip) ≈ 25 `eth_getCode` calls. Best-effort - the caller tolerates failure.
-async fn detect_deploy_block(rpc: &RpcClient, address: &str, tip: u64) -> Result<u64> {
+async fn detect_deploy_block(rpc: &SetupRpc, address: &str, tip: u64) -> Result<u64> {
     if is_empty_code(&rpc.get_code(address, tip).await?) {
         bail!("no code at tip");
     }
@@ -2477,7 +2554,7 @@ fn proxy_history_may_be_missing(proxy_start: u64, implementation_start: u64) -> 
 /// from the registry, so their logs would be skipped while the cursor appears healthy.
 /// `Some` warning or `Some(None)` once checked; `None` when a block it needs could not be read.
 async fn report_proxy_history_gap(
-    rpc: &RpcClient,
+    rpc: &SetupRpc,
     implementation: Option<&str>,
     proxy_start: Option<u64>,
     tip: Option<u64>,
@@ -2588,6 +2665,80 @@ fn found_nowhere(probe: &str, probed: &[(&'static chains::Chain, Option<bool>)])
 /// Per request while probing. A public endpoint that never answers (tenderly from a Docker network,
 /// 2026-10-05) otherwise holds `init` for the client's 20 s before failover reaches the next one.
 const CHAIN_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// The pool `init` and `add` read through. Each request gets [`CHAIN_PROBE_TIMEOUT`] before the next
+/// endpoint is asked. A read that fails that way is asked again with the client's 20 s, and once every
+/// endpoint has missed the short deadline, so is each later one.
+///
+/// An endpoint can answer `eth_chainId` and then hold one read in ten for ever, whatever the method
+/// (rpc.mevblocker.io, 2026-12-22), and `init` makes about thirty.
+struct SetupRpc {
+    patient: RpcClient,
+    /// `None` when fewer than two endpoints are known to answer: there is nothing to fail over to.
+    quick: Option<RpcClient>,
+    slow: std::sync::atomic::AtomicBool,
+}
+
+impl SetupRpc {
+    fn new(patient: RpcClient) -> Self {
+        let answered: Vec<String> = patient
+            .urls
+            .iter()
+            .zip(patient.chain_id_answered())
+            .filter(|(_, answered)| *answered)
+            .map(|(url, _)| url.clone())
+            .collect();
+        let quick = (answered.len() > 1)
+            .then(|| RpcClient::with_timeout(answered, CHAIN_PROBE_TIMEOUT).ok())
+            .flatten();
+        SetupRpc {
+            patient,
+            quick,
+            slow: Default::default(),
+        }
+    }
+
+    async fn ask<T>(&self, read: impl AsyncFn(&RpcClient) -> Result<T>) -> Result<T> {
+        use std::sync::atomic::Ordering::Relaxed;
+        if let Some(quick) = self.quick.as_ref().filter(|_| !self.slow.load(Relaxed)) {
+            let started = std::time::Instant::now();
+            let answer = read(quick).await;
+            let took = started.elapsed();
+            // A prompt error is the pool's answer (a revert, a refusal), not a deadline cut short.
+            if answer.is_ok() || took < CHAIN_PROBE_TIMEOUT {
+                return answer;
+            }
+            // One endpoint hanging beside one that reverts is not a slow pool.
+            if took >= CHAIN_PROBE_TIMEOUT * quick.urls.len() as u32 {
+                self.slow.store(true, Relaxed);
+            }
+        }
+        read(&self.patient).await
+    }
+
+    async fn block_number(&self) -> Result<u64> {
+        self.ask(async |rpc| rpc.block_number().await).await
+    }
+
+    async fn get_code(&self, address: &str, block: u64) -> Result<String> {
+        self.ask(async |rpc| rpc.get_code(address, block).await)
+            .await
+    }
+
+    async fn get_storage_at(&self, address: &str, slot: &str) -> Result<String> {
+        self.ask(async |rpc| rpc.get_storage_at(address, slot).await)
+            .await
+    }
+
+    async fn eth_call(&self, to: &str, data: &str) -> Result<String> {
+        self.ask(async |rpc| rpc.eth_call(to, data).await).await
+    }
+
+    async fn get_logs(&self, address: &str, from: u64, to: u64) -> Result<Vec<crate::rpc::Log>> {
+        self.ask(async |rpc| rpc.get_logs(&[address.to_string()], &[], from, to).await)
+            .await
+    }
+}
 
 /// Whether each candidate has bytecode at `probe`, in candidate order: `None` when no endpoint of
 /// that chain answered.
@@ -2774,7 +2925,18 @@ fn persistable_rpcs_with(
 }
 
 fn next_step(dir: &str, start: Option<u64>, tip: Option<u64>, window: u64) -> NextStep {
-    let dev = format!("nuthatch dev{} --detach --wait-rows", dir_hint(dir));
+    next_step_as(crate::launcher::program(), dir, start, tip, window)
+}
+
+/// [`next_step`] with the program name given, so a test can pin either launcher.
+fn next_step_as(
+    program: &str,
+    dir: &str,
+    start: Option<u64>,
+    tip: Option<u64>,
+    window: u64,
+) -> NextStep {
+    let dev = format!("{program} dev{} --detach --wait-rows", dir_hint(dir));
     let recent = crate::indexer::TRY_OUT_BACKFILL;
     let bounded = format!("{dev} --backfill {recent}");
     let Some((start, tip)) = start.zip(tip) else {
@@ -2809,6 +2971,18 @@ fn print_next(step: &NextStep) {
     if let Some(note) = &step.note {
         say!("       {note}");
     }
+    if let Some(eta) = eta_line(step) {
+        say!("       {eta}");
+    }
+}
+
+/// The ETA under `next:`, only for a command that waits for the first row. Measured: `dev
+/// --wait-rows --backfill 300` returned in about 0.8 s on the bundled public RPCs (README, "How long
+/// it takes"); the 300 s bound is `--wait-rows`'s own.
+fn eta_line(step: &NextStep) -> Option<&'static str> {
+    step.command.contains("--wait-rows").then_some(
+        "(eta: seconds to a minute on a healthy RPC; if the first row has not landed after 300s, `--wait-rows` exits 11 and the nest keeps running)",
+    )
 }
 
 /// The next step for a nest already on disk (`schema`, `init --from`, `--from-subgraph`), which has
@@ -3413,9 +3587,57 @@ mod tests {
         );
     }
 
+    /// E5: the ETA line prints exactly when the offered command waits for a row, and it names the
+    /// 300 s bound and exit 11 that `--wait-rows` really has. It must not mention a flag-less
+    /// command's wait, and it must not use the lowercase `rpc ` that e2e_bare_help treats as a
+    /// tracing line.
+    #[test]
+    fn init_prints_an_eta_only_for_a_command_that_waits_for_rows() {
+        let waits = next_step(".", Some(6_082_465), Some(26_096_175), 20);
+        let eta = eta_line(&waits).expect("a --wait-rows command gets an ETA");
+        assert!(eta.starts_with("(eta:"), "{eta}");
+        assert!(eta.contains("300s") && eta.contains("exits 11"), "{eta}");
+        assert!(!eta.contains("rpc "), "{eta}");
+        let short = next_step(".", Some(26_090_000), Some(26_096_175), 20);
+        assert!(
+            eta_line(&short).is_some(),
+            "plain dev also carries --wait-rows"
+        );
+        let none = NextStep {
+            command: "nuthatch mcp".to_string(),
+            note: None,
+        };
+        assert_eq!(eta_line(&none), None);
+    }
+
     /// #1607: the README demo, USDC from deployment, is offered `dev --backfill 300` as the command
     /// to run, and told the full span needs the operator's own RPC. A short history is offered
     /// plain `dev`; an unread start or tip is offered the same bounded command (#3128).
+    #[test]
+    fn init_hints_name_npx_when_run_through_the_npm_wrapper() {
+        let npx = crate::launcher::program_for(Some("npx"));
+        let step = next_step_as(npx, "usdc", Some(6_082_465), Some(26_096_175), 20);
+        assert_eq!(
+            step.command,
+            "npx -y nuthatch-indexer dev --dir usdc --detach --wait-rows --backfill 300"
+        );
+        let note = step.note.unwrap();
+        assert!(
+            note.contains(
+                "npx -y nuthatch-indexer dev --dir usdc --detach --wait-rows --rpc=<url>"
+            ),
+            "{note}"
+        );
+        let direct = next_step_as(
+            crate::launcher::program_for(None),
+            ".",
+            Some(26_090_000),
+            Some(26_096_175),
+            20,
+        );
+        assert_eq!(direct.command, "nuthatch dev --detach --wait-rows");
+    }
+
     #[test]
     fn init_offers_recent_history_only_beside_a_long_backfill() {
         let step = next_step("usdc", Some(6_082_465), Some(26_096_175), 20);
@@ -3467,7 +3689,7 @@ mod tests {
         let spelled: Vec<&str> = code
             .lines()
             .filter(|l| {
-                l.contains("nuthatch dev")
+                l.contains(" dev{}")
                     && l.contains("--detach --wait-rows")
                     && !l.trim_start().starts_with("//")
             })
@@ -3863,7 +4085,7 @@ start_block = 6082465
     #[tokio::test]
     async fn resolving_an_address_with_no_code_refuses_before_any_explorer_lookup() {
         let (url, server) = fake_code_rpc("0x").await;
-        let rpc = RpcClient::new(vec![url]).unwrap();
+        let rpc = SetupRpc::new(RpcClient::new(vec![url]).unwrap());
         let err = resolve_abi(&rpc, 1, "0x000000000000000000000000000000000000dEaD", None)
             .await
             .err()
@@ -4455,7 +4677,7 @@ abi = "abis/tok.json"
         let lookup = |url: String| async move {
             let rpc =
                 RpcClient::with_timeout(vec![url], std::time::Duration::from_secs(2)).unwrap();
-            resolve_implementation(&rpc, address).await
+            resolve_implementation(&SetupRpc::new(rpc), address).await
         };
         let (failing, _a) = fake_proxy_rpc(None).await;
         assert_eq!(lookup(failing).await, ProxyLookup::Unread);
@@ -4588,6 +4810,152 @@ abi = "abis/tok.json"
         );
         hs.abort();
         hg.abort();
+    }
+
+    /// Mainnet at block 0x10 with a contract deployed at block 5, taking `delay` over `method`.
+    async fn slow_method_rpc(
+        method: &'static str,
+        delay: std::time::Duration,
+    ) -> (String, tokio::task::JoinHandle<()>) {
+        use axum::{routing::post, Json, Router};
+        use serde_json::{json, Value};
+
+        let handler = move |Json(req): Json<Value>| async move {
+            let asked = req["method"].as_str().unwrap_or_default();
+            if asked == method {
+                tokio::time::sleep(delay).await;
+            }
+            let result = match asked {
+                "eth_chainId" => json!("0x1"),
+                "eth_blockNumber" => json!("0x10"),
+                "eth_getCode" => {
+                    let block = req["params"][1].as_str().unwrap_or_default();
+                    let block = u64::from_str_radix(block.trim_start_matches("0x"), 16).unwrap();
+                    json!(if block < 5 { "0x" } else { "0x6080" })
+                }
+                "eth_getLogs" => json!([]),
+                _ => json!(format!("0x{:064x}", 0)),
+            };
+            Json(json!({"jsonrpc": "2.0", "id": 1, "result": result}))
+        };
+        let app = Router::new().route("/", post(handler));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        (format!("http://{addr}"), handle)
+    }
+
+    const SLOW_ADDRESS: &str = "0x00000000000000000000000000000000000000aa";
+
+    /// The endpoint answers `eth_chainId`, so the startup check leaves it in, then never answers one
+    /// other method.
+    #[tokio::test]
+    async fn an_endpoint_that_hangs_on_any_one_method_costs_setup_a_short_budget() {
+        let hour = std::time::Duration::from_secs(3600);
+        let runs = [
+            "eth_blockNumber",
+            "eth_getCode",
+            "eth_getStorageAt",
+            "eth_call",
+            "eth_getLogs",
+        ]
+        .map(|method| async move {
+            let (hangs, hh) = slow_method_rpc(method, hour).await;
+            let (good, hg) = slow_method_rpc("", hour).await;
+            let rpc = RpcClient::new(vec![hangs, good]).unwrap();
+            rpc.verify_chain_ids(1).await.unwrap();
+            let rpc = SetupRpc::new(rpc);
+
+            let started = std::time::Instant::now();
+            // Each twice running, so round-robin puts one of the pair to the hanging endpoint.
+            for _ in 0..2 {
+                assert_eq!(rpc.block_number().await.unwrap(), 0x10);
+            }
+            for _ in 0..2 {
+                let word = rpc.get_storage_at(SLOW_ADDRESS, "0x0").await.unwrap();
+                assert_eq!(impl_from_slot(&word), None);
+            }
+            for _ in 0..2 {
+                let ret = rpc.eth_call(SLOW_ADDRESS, IMPLEMENTATION_SELECTOR).await;
+                assert_eq!(impl_from_slot(&ret.unwrap()), None);
+            }
+            for _ in 0..2 {
+                assert!(rpc.get_logs(SLOW_ADDRESS, 1, 2).await.unwrap().is_empty());
+            }
+            let deployed = detect_deploy_block(&rpc, SLOW_ADDRESS, 0x10).await;
+            assert_eq!(deployed.unwrap(), 5);
+            let elapsed = started.elapsed();
+            assert!(
+                elapsed >= CHAIN_PROBE_TIMEOUT,
+                "{method}: the hanging endpoint was never asked"
+            );
+            assert!(
+                elapsed < std::time::Duration::from_secs(10),
+                "{method}: a hanging endpoint held setup for {elapsed:?}"
+            );
+            hh.abort();
+            hg.abort();
+        });
+        futures::future::join_all(runs).await;
+    }
+
+    #[tokio::test]
+    async fn a_pool_slower_than_the_short_deadline_is_still_waited_for() {
+        let slow = CHAIN_PROBE_TIMEOUT + std::time::Duration::from_millis(500);
+        let (a, ha) = slow_method_rpc("eth_blockNumber", slow).await;
+        let (b, hb) = slow_method_rpc("eth_blockNumber", slow).await;
+
+        let alone = SetupRpc::new(RpcClient::new(vec![a.clone()]).unwrap());
+        let both = SetupRpc::new(RpcClient::new(vec![a, b]).unwrap());
+        let (alone_tip, both_tip) = tokio::join!(alone.block_number(), both.block_number());
+        assert_eq!(alone_tip.unwrap(), 0x10);
+        assert_eq!(both_tip.unwrap(), 0x10);
+
+        let started = std::time::Instant::now();
+        assert_eq!(both.block_number().await.unwrap(), 0x10);
+        assert!(
+            started.elapsed() < CHAIN_PROBE_TIMEOUT * 2,
+            "the short deadline is paid once, not on every read"
+        );
+        ha.abort();
+        hb.abort();
+    }
+
+    /// `implementation()` reverts on most contracts, so a hang beside a refusal is an ordinary pair.
+    #[tokio::test]
+    async fn a_slow_endpoint_beside_a_refusing_one_keeps_the_short_deadline() {
+        let slow = CHAIN_PROBE_TIMEOUT + std::time::Duration::from_millis(500);
+        let (slow, hs) = slow_method_rpc("eth_getStorageAt", slow).await;
+        let (refuses, hr) = fake_proxy_rpc(None).await;
+
+        let rpc = SetupRpc::new(RpcClient::new(vec![slow, refuses]).unwrap());
+        let word = rpc.get_storage_at(SLOW_ADDRESS, "0x0").await.unwrap();
+        assert_eq!(impl_from_slot(&word), None);
+        assert!(!rpc.slow.load(std::sync::atomic::Ordering::Relaxed));
+        hs.abort();
+        hr.abort();
+    }
+
+    /// An endpoint that did not say which chain it is on answers nothing until it does (#2161).
+    #[tokio::test]
+    async fn the_quick_pool_leaves_out_an_endpoint_whose_chain_is_unverified() {
+        let (silent, hs) = silent_rpc().await;
+        let (a, ha) = fake_code_rpc("0x6080").await;
+        let (b, hb) = fake_code_rpc("0x6080").await;
+
+        let rpc = RpcClient::new(vec![silent.clone(), a.clone(), b.clone()]).unwrap();
+        rpc.verify_chain_ids(1).await.unwrap();
+        let quick = SetupRpc::new(rpc).quick.expect("two endpoints answered");
+        assert_eq!(quick.urls, vec![a.clone(), b]);
+
+        let rpc = RpcClient::new(vec![silent, a]).unwrap();
+        rpc.verify_chain_ids(1).await.unwrap();
+        assert!(SetupRpc::new(rpc).quick.is_none());
+        for h in [hs, ha, hb] {
+            h.abort();
+        }
     }
 
     /// #3248: an endpoint the operator supplied that answers HTTP 401 on `eth_blockNumber` fails `init`.
@@ -4995,7 +5363,17 @@ dataSources:
             "{msg}"
         );
         assert!(
-            msg.contains("re-run with --chain <name> --rpc <url> to point at it yourself"),
+            msg.contains("Re-run with --chain <name> --rpc <url> to point at it yourself"),
+            "{msg}"
+        );
+        assert!(
+            msg.contains(&format!(
+                "nuthatch init --from-subgraph {source} --chain avalanche --rpc <url>"
+            )),
+            "{msg}"
+        );
+        assert!(
+            msg.contains("(built-in: ") && msg.contains("arbitrum-one"),
             "{msg}"
         );
 

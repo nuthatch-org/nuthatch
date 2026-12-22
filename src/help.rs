@@ -50,6 +50,8 @@ pub const GROUPS: &[(&str, &[&str])] = &[
             "migrate",
             "prune",
             "count", // RFC-0054 hook
+            #[cfg(feature = "verifiable")]
+            "repro",
         ],
     ),
 ];
@@ -127,6 +129,37 @@ pub fn render_top_level_help(cmd: Command) -> String {
     }
 
     format!("{prefix}{}{suffix}", sections.join("\n\n"))
+}
+
+/// The README's first block: an empty directory to rows, with no key and no config. Polymarket's
+/// exchange because it trades in every 300-block window, so the last command has rows to show.
+pub const QUICKSTART: [&str; 4] = [
+    "mkdir market-nest && cd market-nest",
+    "nuthatch init 0xe3333700ca9d93003f00f0f71f8515005f6c00aa --chain polygon --alias market",
+    "nuthatch dev --detach --wait-rows --backfill 300",
+    "nuthatch sql 'SELECT block_number, side, makerAmountFilled, takerAmountFilled FROM market__order_filled LIMIT 5'",
+];
+
+/// [`QUICKSTART`] as `program` types it.
+pub fn quickstart(program: &str) -> Vec<String> {
+    QUICKSTART
+        .iter()
+        .map(|line| match line.strip_prefix("nuthatch ") {
+            Some(rest) => format!("{program} {rest}"),
+            None => line.to_string(),
+        })
+        .collect()
+}
+
+/// What `nuthatch` and `nuthatch --help` end with. The listing above is longer than a terminal, so
+/// its last lines are the ones a first run sees, and they were the exit codes.
+pub fn quickstart_help(program: &str) -> String {
+    format!(
+        "\nQuickstart, from an empty directory to SQL rows with no API key:\n  {}\n\
+         For your own contract, do the same in a new directory with its address, --chain and\n\
+         --alias: `dev` then prints a query for a table that has rows. `{program} stop` ends it.\n",
+        quickstart(program).join("\n  ")
+    )
 }
 
 /// Renders a `tracing` event as one `  · message` line, in the idiom `init` and `add` already use
@@ -214,6 +247,18 @@ mod tests {
             &regrouped[regrouped.find("\nOptions:\n").unwrap()..],
             &plain[options_at..]
         );
+    }
+
+    /// A renamed flag or command would break the first thing a stranger pastes.
+    #[test]
+    fn every_quickstart_command_parses() {
+        use clap::Parser;
+        for line in &QUICKSTART[1..] {
+            let (command, sql) = line.split_once(" '").unwrap_or((line, ""));
+            let mut argv: Vec<&str> = command.split(' ').collect();
+            argv.extend((!sql.is_empty()).then_some(sql));
+            Cli::try_parse_from(argv).unwrap_or_else(|e| panic!("{line}: {e}"));
+        }
     }
 
     #[test]
