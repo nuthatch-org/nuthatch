@@ -5,5 +5,8 @@
 - Foreground single-nest `nuthatch dev` now checks for omitted logs against the newest eight
   blocks' `logsBloom`, with up to two re-asks. Use `--bloom-check 0` to disable the check or
   `--bloom-check [N]` to cover all windows. Detached `dev` still requires the flag (#3370).
+- `nuthatch init` and `nuthatch add` ask the next RPC endpoint after 2 seconds instead of 20 when one
+  leaves a request unanswered, which `rpc.mevblocker.io` does often enough to have made most mainnet
+  `init` runs take about 22 seconds. A pool too slow for that still gets the 20.
 
 See [release notes](releases/) for published versions.

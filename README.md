@@ -91,8 +91,11 @@ fresh VM).** Seconds, min / median / max over the 3 runs on each:
 | **total** | **5.9 / 25.1 / 25.3** | **24.8 / 24.8 / 25.2** |
 
 `init` took 2.5 to 2.9 s in 3 of the 8 runs we made (the 6 tabulated plus 2 earlier fast runs not tabulated; the
-one fast tabulated run is Debian's 2.9 s, the 5.9 s total) and about 22 s in the other 5, with the same command;
-we have not isolated why. Your time depends on your link and on
+one fast tabulated run is Debian's 2.9 s, the 5.9 s total) and about 22 s in the other 5, with the same command.
+The likely cause, reproduced on 22 December 2026: `rpc.mevblocker.io`, one of the two bundled mainnet endpoints,
+leaves some requests unanswered, and each one held `init` for its 20 s timeout. From the release after 5.25.7,
+`init` and `add` ask the next endpoint after 2 s: 8 runs on one Mac that hit such a request took 4.4 to 4.7 s,
+against 22.2 to 22.6 s for 3 before the change. The table is not yet re-measured. Your time depends on your link and on
 the bundled public RPCs: `init` prints an ETA, and `--wait-rows` gives up after 300 s (exit 11, the nest
 keeps running). Six runs on one host, so a floor and a typical case, not a promise.
 
