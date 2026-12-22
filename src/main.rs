@@ -1124,7 +1124,8 @@ async fn resolve_mount_prefix(
 }
 
 /// A contract address can be shared across chains or nests with different inputs.
-/// Require the configured nest's content identity before sending SQL over HTTP.
+/// Before sending SQL over HTTP, require an instance serving this directory's store, or failing that
+/// the configured nest's content identity.
 async fn confirm_served_nest(
     client: &reqwest::Client,
     url: &str,
@@ -1138,7 +1139,6 @@ async fn confirm_served_nest(
         return Ok(());
     }
     let cfg = config::Config::load(dir)?;
-    let local_nid = nuthatch::blob::nest_nid(dir)?;
     let resp = client
         .get(format!("{url}{prefix}/"))
         .send()
@@ -1158,6 +1158,14 @@ async fn confirm_served_nest(
         .map_err(|e| nuthatch::cli_error::tag(Code::NestNotRunning, e))?;
     let success = resp.status().is_success();
     let body: serde_json::Value = resp.json().await.unwrap_or(serde_json::Value::Null);
+    // The NID hashes every file here as `dev` found it, so a view added since, or `> rows.txt`,
+    // moves ours and not the instance's. The store it holds open does not move.
+    let serves_this_store =
+        store::store_id(dir).is_some_and(|mine| body["store_id"].as_str() == Some(mine.as_str()));
+    if success && serves_this_store {
+        return Ok(());
+    }
+    let local_nid = nuthatch::blob::nest_nid(dir)?;
     let served_nid = body["nid"].as_str().unwrap_or("");
     let served_addr = body["address"].as_str().unwrap_or("");
     let mine: Vec<String> = cfg

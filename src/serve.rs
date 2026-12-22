@@ -2784,6 +2784,8 @@ fn summary_value(s: &AppState) -> Value {
         // decides whether a dataset may be adopted.
         "nid": s.nest_info["nid"],
         "data_identity": s.nest_info["data_identity"],
+        // Which store file is being served: how `sql` knows its own nest after an input edit (#3389).
+        "store_id": s.nest_info["store_id"],
         "publish": publish_summary(s),
         "views": ["balances (IVM)", "exposure (IVM)", "velocity (IVM)"],
         "endpoints": [

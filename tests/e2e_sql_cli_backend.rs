@@ -586,6 +586,70 @@ async fn bring_up_solo_runtime(root: &Path) -> std::net::SocketAddr {
     addr
 }
 
+/// #3389: the instance's NID is the directory's as it was at start. A file added or changed since
+/// moves the CLI's, and it is still this directory's instance.
+async fn answers_after(change: impl FnOnce(&Path)) {
+    let root = tempfile::tempdir().unwrap();
+    let url = format!("http://{}", bring_up_solo_runtime(root.path()).await);
+    let started_as = nuthatch::blob::nest_nid(root.path()).unwrap();
+    change(root.path());
+    assert_ne!(
+        nuthatch::blob::nest_nid(root.path()).unwrap(),
+        started_as,
+        "the change must move the NID, or this shows nothing"
+    );
+
+    let (status, output) = run_sql(root.path(), &url, "SELECT 1 AS n").await;
+
+    assert_eq!(status.code(), Some(0), "{output}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_edited_semantic_toml_still_queries_the_running_instance() {
+    answers_after(|dir| {
+        let path = dir.join("semantic.toml");
+        let mut text = std::fs::read_to_string(&path).unwrap_or_default();
+        text.push_str("\n# a note\n");
+        std::fs::write(path, text).unwrap();
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_added_view_still_queries_the_running_instance() {
+    answers_after(|dir| {
+        std::fs::create_dir_all(dir.join("views")).unwrap();
+        std::fs::write(
+            dir.join("views/20-one.sql"),
+            "CREATE VIEW one AS SELECT 1 AS n;\n",
+        )
+        .unwrap();
+    })
+    .await;
+}
+
+/// `nuthatch sql ... > rows.txt`: the shell creates the file before the binary looks.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_unrelated_file_still_queries_the_running_instance() {
+    answers_after(|dir| std::fs::write(dir.join("rows.txt"), "").unwrap()).await;
+}
+
+/// #3144 against two real instances of the same contract: each store is held, and only this
+/// directory's own instance may answer for it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn another_running_nest_on_the_port_is_still_refused() {
+    let mine = tempfile::tempdir().unwrap();
+    let theirs = tempfile::tempdir().unwrap();
+    bring_up_solo_runtime(mine.path()).await;
+    let other = format!("http://{}", bring_up_solo_runtime(theirs.path()).await);
+    std::fs::write(mine.path().join("rows.txt"), "").unwrap();
+
+    let (status, output) = run_sql(mine.path(), &other, "SELECT 1 AS n").await;
+
+    assert_eq!(status.code(), Some(4), "{output}");
+    assert!(output.contains("is not running at"), "{output}");
+}
+
 const TEMPORAL: &str = "SELECT CAST('2026-10-05' AS DATE) AS d, \
      CAST('1969-12-31' AS DATE) AS before_epoch, \
      CAST('2026-10-05 12:34:56.25' AS TIMESTAMP) AS ts, \

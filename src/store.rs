@@ -12,6 +12,33 @@ pub use nuthatch_core::store::{HotRowsSnapshot, HotStore as CoreHotStore, Lease}
 /// The redb store as the node opens it, its commits published through the feed.
 pub type Store = nuthatch_core::redb_store::Store<crate::feed::Tap>;
 
+/// An opaque id of the hot store file in `dir`, the same for `dev` and for a `sql` run beside it
+/// whatever either has been told about the nest's inputs since. `None` with no file to name.
+#[cfg(unix)]
+pub fn store_id(dir: &std::path::Path) -> Option<String> {
+    use sha2::Digest;
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::metadata(dir.join(crate::config::DB_FILE)).ok()?;
+    let mut h = sha2::Sha256::new();
+    h.update(b"nuthatch-store-id-v1");
+    h.update(meta.dev().to_le_bytes());
+    h.update(meta.ino().to_le_bytes());
+    // Device and inode numbers repeat across cloned machines; the creation time does not.
+    if let Some(born) = meta
+        .created()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+    {
+        h.update(born.as_nanos().to_le_bytes());
+    }
+    Some(hex::encode(h.finalize()))
+}
+
+#[cfg(not(unix))]
+pub fn store_id(_dir: &std::path::Path) -> Option<String> {
+    None
+}
+
 /// Every commit after a feed snapshot.
 pub type FeedDeltas = tokio::sync::broadcast::Receiver<Arc<crate::feed::Delta>>;
 

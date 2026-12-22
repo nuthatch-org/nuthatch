@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `nuthatch sql` beside a running `dev` no longer exits 4 after a file in the nest directory is added or
+  changed, such as a view, `semantic.toml` or a redirected `rows.txt`. `GET /` gains an opaque
+  `store_id`, and another nest on the port is still refused.
 - Foreground single-nest `nuthatch dev` now checks for omitted logs against the newest eight
   blocks' `logsBloom`, with up to two re-asks. Use `--bloom-check 0` to disable the check or
   `--bloom-check [N]` to cover all windows. Detached `dev` still requires the flag (#3370).

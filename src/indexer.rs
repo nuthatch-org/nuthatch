@@ -3922,6 +3922,7 @@ async fn build_nest(
         "chain_id": config.nest.chain_id,
         "nid": manifest.as_ref().map(|m| m.nid()),
         "data_identity": manifest.as_ref().map(|m| m.data_identity()),
+        "store_id": crate::store::store_id(&dir),
         "registry_hash": format!("0x{identity}"),
         "table_count": registry.tables().len(),
         "null_timestamps": registry.null_timestamps(),
