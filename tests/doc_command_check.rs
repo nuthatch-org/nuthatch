@@ -135,6 +135,21 @@ fn has_date(name: &str) -> bool {
     })
 }
 
+/// Both READMEs open with the commands `nuthatch --help` ends with, so the three cannot drift, and
+/// the last one is a query: the block used to stop at `dev`, with rows indexed and no table named.
+#[test]
+fn the_readmes_open_with_the_quickstart_help_prints() {
+    let npx = nuthatch::launcher::program_for(Some(nuthatch::launcher::NPX));
+    let quickstart = nuthatch::help::quickstart(npx);
+    assert!(quickstart.last().unwrap().contains(" sql 'SELECT "));
+    for file in ["README.md", "npm/README.md"] {
+        let text = std::fs::read_to_string(repo_root().join(file)).unwrap();
+        let (_, rest) = text.split_once("```sh\n").expect("an sh block");
+        let (block, _) = rest.split_once("\n```").expect("a closed block");
+        assert_eq!(block.lines().collect::<Vec<_>>(), quickstart, "{file}");
+    }
+}
+
 #[test]
 fn records_are_out_of_scope_and_product_docs_are_in() {
     assert!(is_product_doc("README.md"));

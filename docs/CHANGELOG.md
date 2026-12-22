@@ -8,5 +8,9 @@
 - `nuthatch init` and `nuthatch add` ask the next RPC endpoint after 2 seconds instead of 20 when one
   leaves a request unanswered, which `rpc.mevblocker.io` does often enough to have made most mainnet
   `init` runs take about 22 seconds. A pool too slow for that still gets the 20.
+- A first run ends at a query. `nuthatch dev --detach` prints a `query:` line for a table that has rows,
+  and `nuthatch` and `nuthatch --help` end with the README's four commands from an empty directory to rows.
+- While `dev --detach --wait-rows` waits on a contract with no event in its window, it says so once on
+  stderr and how to read further back. Exit 11 and `--json` output are unchanged.
 
 See [release notes](releases/) for published versions.

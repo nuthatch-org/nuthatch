@@ -55,7 +55,8 @@ async fn main() -> Result<()> {
         // `print!` panics on EPIPE (e.g. `--help | head`); clap's own help path never did
         // (`Error::exit()` swallows the io error), so match that behaviour here instead of
         // introducing a new crash on the one thing this PR touches. NIG-286.
-        let rendered = help::render_top_level_help(cli::Cli::command());
+        let rendered = help::render_top_level_help(cli::Cli::command())
+            + &help::quickstart_help(nuthatch::launcher::program());
         if asked_for_help {
             let _ = std::io::stdout().write_all(rendered.as_bytes());
             return Ok(());

@@ -479,6 +479,35 @@ async fn first_rows(client: &reqwest::Client, url: &str) -> Option<Option<u64>> 
     None
 }
 
+/// How many blocks a nest at the tip has read without finding a row, from its `/ready`. `None` while it
+/// is still reading, once it holds a row, and when it read from deployment: there is no more to read.
+fn quiet_window(ready: &serde_json::Value) -> Option<u64> {
+    let at_tip = ready["lag_blocks"] == 0 && ready["last_poll_unixtime"].as_u64() > Some(0);
+    if !at_tip || ready["has_rows"] != false || ready["history_from_deployment"] != false {
+        return None;
+    }
+    let (from, to) = (
+        ready["first_indexed"].as_u64()?,
+        ready["last_block"].as_u64()?,
+    );
+    to.checked_sub(from).map(|span| span + 1)
+}
+
+/// Said once while `--wait-rows` waits on a contract that was quiet in the window it read, which
+/// otherwise looks like a hang for the whole `--wait-timeout`.
+fn quiet_hint(stop: &str, dir: &Path, blocks: u64) -> String {
+    use crate::indexer::{start_over, StartOver};
+    // A second `--backfill` is ignored while the store holds the blocks already read.
+    let further_back = match start_over(dir) {
+        StartOver::Remove(paths) => format!("`{stop}`, remove {paths}, and rerun"),
+        StartOver::Shared(_) => format!("`{stop}`, and start a fresh nest directory"),
+    };
+    format!(
+        "  no rows yet: the nest is at the tip, and the last {blocks} blocks hold no event of its contracts.\n  \
+         Still waiting for a new one. To look further back: Ctrl-C, {further_back} with a larger --backfill."
+    )
+}
+
 /// Resolve once the foreground `dev` serving at `listen` reports a first indexed row on its own
 /// `/ready` (loopback only; any mount's, for a runtime). Used to place the feedback line. Polls
 /// every second and never resolves if rows never land: the caller races it against the command.
@@ -637,6 +666,7 @@ pub async fn start(dir: &str, listen: &str, json: bool, wait_rows: Option<Durati
     let mut rows = None;
     if let Some(within) = wait_rows {
         let waited = Instant::now();
+        let mut told = json;
         loop {
             if let Some(status) = child.try_wait()? {
                 let _ = std::fs::remove_file(state.join(RECORD));
@@ -649,6 +679,14 @@ pub async fn start(dir: &str, listen: &str, json: bool, wait_rows: Option<Durati
             if let Some(first) = first_rows(&client, &url).await {
                 rows = Some(first);
                 break;
+            }
+            if !told {
+                let ready = get_json(&client, &format!("{url}/ready")).await;
+                if let Some(blocks) = ready.and_then(|(_, body)| quiet_window(&body)) {
+                    let stop = stop_hint(crate::launcher::program(), &nest);
+                    eprintln!("{}", quiet_hint(&stop, Path::new(dir), blocks));
+                    told = true;
+                }
             }
             if waited.elapsed() > within {
                 // The nest is healthy and still indexing, so it is left running.
@@ -688,6 +726,12 @@ pub async fn start(dir: &str, listen: &str, json: bool, wait_rows: Option<Durati
         );
     } else {
         println!("✓ nuthatch dev is serving at {url} (pid {})", record.pid);
+        // A runtime's mounts are each queried by their own directory, so only a single nest gets one.
+        if rows.is_some() && nest.join(crate::config::CONFIG_FILE).exists() {
+            if let Some(query) = crate::first_query::command(&client, &url, dir).await {
+                println!("  query: {query}");
+            }
+        }
         println!("  log:   {}", log_path.display());
         println!("  stop:  {stop}");
     }
@@ -984,6 +1028,24 @@ mod tests {
             stop_child_within(&mut stubborn, Duration::from_millis(500)),
             Stopped::Killed
         );
+    }
+
+    #[test]
+    fn a_quiet_window_is_one_read_to_the_tip_without_a_row() {
+        let with = |field: &str, value: serde_json::Value| {
+            let mut ready = serde_json::json!({
+                "lag_blocks": 0, "last_poll_unixtime": 5, "has_rows": false,
+                "history_from_deployment": false, "first_indexed": 100, "last_block": 400,
+            });
+            ready[field] = value;
+            quiet_window(&ready)
+        };
+        assert_eq!(with("ready", true.into()), Some(301));
+        assert_eq!(with("lag_blocks", 7.into()), None);
+        assert_eq!(with("last_poll_unixtime", 0.into()), None);
+        assert_eq!(with("has_rows", true.into()), None);
+        // The whole history was read: a larger --backfill has nothing to add.
+        assert_eq!(with("history_from_deployment", true.into()), None);
     }
 
     #[test]

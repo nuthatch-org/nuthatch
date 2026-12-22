@@ -69,6 +69,27 @@ fn a_bare_invocation_is_still_an_error_on_stderr() {
     );
 }
 
+/// The listing is longer than a terminal, so its end is what a stranger sees: four commands to paste,
+/// in the form that works for how they got here (an `npx` user has no `nuthatch` on `PATH`).
+#[test]
+fn a_bare_invocation_ends_with_commands_that_can_be_pasted() {
+    for (via, program) in [("", "nuthatch"), ("npx", "npx -y nuthatch-indexer")] {
+        let out = Command::new(env!("CARGO_BIN_EXE_nuthatch"))
+            .env("NUTHATCH_INVOKED_VIA", via)
+            .output()
+            .expect("run nuthatch");
+        let text = String::from_utf8_lossy(&out.stderr).into_owned();
+        let lines: Vec<&str> = text.lines().rev().take(10).collect();
+        for command in ["init 0x", "dev --detach --wait-rows", "sql 'SELECT"] {
+            let typed = format!("  {program} {command}");
+            assert!(
+                lines.iter().any(|l| l.starts_with(&typed)),
+                "{typed}: {text}"
+            );
+        }
+    }
+}
+
 /// #695. A warning during `init` must arrive in `init`'s idiom, not in log format.
 ///
 /// The default filter is `nuthatch=info`, so every `tracing::warn!` in the crate prints during

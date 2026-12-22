@@ -115,7 +115,7 @@ impl Code {
                 "pass --listen 127.0.0.1:<free port>, or `nuthatch stop` the nest holding this one"
             }
             Code::RowsTimeout => {
-                "the nest is still running; read /ready for `has_rows`, or raise --wait-timeout"
+                "the nest is still running; at the tip (/ready `lag_blocks` 0) its window held no event, so read further back in a fresh nest with a larger --backfill, else raise --wait-timeout"
             }
         }
     }
