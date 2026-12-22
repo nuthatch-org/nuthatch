@@ -967,7 +967,7 @@ and `--concurrency`):
 | `--listen` | bind address. Defaults to `127.0.0.1:8288` |
 | `--rpc` | override configured endpoints without editing config. Repeatable. Single-chain runtimes only (ambiguous once a runtime spans chains) |
 | `--rpc-fallback` | endpoint(s) asked only while every other endpoint is failing. Repeatable. Put a paid key here behind free endpoints and it bills only for what they could not answer. Otherwise endpoints share the load round-robin, so a paid key in `--rpc` takes its share of every call. Single-chain runtimes only |
-| `--bloom-check [N]` | for every block a window's `eth_getLogs` answer holds no log for (all of them when it comes back empty), read the header `logsBloom` and, if one allows a log of this nest, ask again over those blocks (up to N times, default 2, backing off 200 ms and doubling, on another endpoint when the pool has one). Foreground single-nest `dev` checks the newest 8 blocks by default. Pass 0 to disable or pass a positive N to check all windows. Detached `dev` checks only with a positive N or the bare flag. See [Checking an answer against the bloom](#checking-an-answer-against-the-bloom) |
+| `--bloom-check [N]` | for every block a window's `eth_getLogs` answer holds no log for (all of them when it comes back empty), read the header `logsBloom` and, if one allows a log of this nest, ask again over those blocks (up to N times, default 2, backing off 200 ms and doubling, on another endpoint when the pool has one). Single-nest `dev`, detached or not, checks the newest 8 blocks by default. Pass 0 to disable or pass a positive N to check all windows. See [Checking an answer against the bloom](#checking-an-answer-against-the-bloom) |
 | `--history-source xatu` | **Since 5.24.2.** Read old logs and block timestamps from ethPandaOps' public Xatu Parquet, the RPC for the tail and anything it lacks. Ethereum mainnet only; off unless named. No checksum is checked on the files; two blocks per file are spot-checked against the RPC, a sample only. [Details and trust limit](history-from-xatu.md#log-content-the-trust-model) |
 | `--seal-direct` | backfill finalised history straight to Parquet, bypassing the hot store. Prerequisite for `--concurrency`; the storage path alone is not a speedup. Current figures: [benchmarks.md](benchmarks.md) |
 | `--concurrency` | concurrent window fetches during seal-direct backfill. 8-16 against your own node; low on rate-limited public RPC |
@@ -1040,7 +1040,7 @@ bundle hash, so it neither invalidates segment reuse nor forces a re-index.
 
 ## Checking an answer against the bloom
 
-A lagging RPC can answer `[]` for a block that holds logs or return the earlier blocks' logs while silently leaving out the newest block. Foreground single-nest `nuthatch dev` checks the newest eight blocks at the observed head and re-asks up to twice. Use `--bloom-check 0` to disable the check. Pass `--bloom-check` to cover all windows, including backfill, with two re-asks. Detached `dev` requires the flag to enable checking.
+A lagging RPC can answer `[]` for a block that holds logs or return the earlier blocks' logs while silently leaving out the newest block. Single-nest `nuthatch dev`, detached or not, checks the newest eight blocks at the observed head and re-asks up to twice. Use `--bloom-check 0` to disable the check. Pass `--bloom-check` to cover all windows, including backfill, with two re-asks.
 
 ```
 nuthatch dev --bloom-check

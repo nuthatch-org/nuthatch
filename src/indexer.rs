@@ -110,8 +110,7 @@ pub async fn dev(args: DevArgs) -> Result<()> {
             "bloom check on: blocks omitted from an eth_getLogs answer with a matching logsBloom are re-asked up to {n} time(s)"
         );
     }
-    let rpc = if args.bloom_check.is_none() && std::env::var_os("NUTHATCH_DETACHED_CHILD").is_none()
-    {
+    let rpc = if args.bloom_check.is_none() {
         rpc.with_tip_bloom_check(8, 2)
     } else {
         rpc

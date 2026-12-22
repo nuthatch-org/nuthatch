@@ -180,8 +180,9 @@ fn files_in(dir: &Path) -> Vec<String> {
     names
 }
 
-#[test]
-fn foreground_dev_recovers_a_tip_log_from_an_initially_empty_answer() {
+/// Runs `dev` over a chain whose first answer for the tip block is `[]` though its bloom allows a
+/// match. Returns how often the tip was asked for and `/ready` once the tip was committed.
+fn run_dev_over_a_lagging_tip(detach: bool, extra: &[&str]) -> (usize, Value) {
     use alloy_primitives::{hex as alloy_hex, Bloom, BloomInput};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
@@ -219,26 +220,39 @@ fn foreground_dev_recovers_a_tip_log_from_an_initially_empty_answer() {
     )
     .unwrap();
     let listen = format!("127.0.0.1:{}", free_port());
-    let mut child = Command::new(env!("CARGO_BIN_EXE_nuthatch"))
-        .args([
-            "dev",
-            "--dir",
-            nest.path().to_str().unwrap(),
-            "--rpc",
-            &rpc,
-            "--listen",
-            &listen,
-            "--no-admin",
-        ])
-        .env_remove("NUTHATCH_DETACHED_CHILD")
-        .stdin(Stdio::null())
-        .spawn()
-        .unwrap();
-    let reap = Reap(u64::from(child.id()));
+    let state = tempfile::tempdir().unwrap();
+    let mut args = vec![
+        "dev",
+        "--dir",
+        nest.path().to_str().unwrap(),
+        "--rpc",
+        &rpc,
+        "--listen",
+        &listen,
+        "--no-admin",
+    ];
+    args.extend_from_slice(extra);
+
+    let (reap, mut child) = if detach {
+        args.extend_from_slice(&["--detach", "--json"]);
+        let (code, stdout, stderr) = nuthatch(state.path(), &args);
+        assert_eq!(code, 0, "{stdout}{stderr}");
+        let started: Value = serde_json::from_str(stdout.trim()).expect("one JSON object");
+        (Reap(started["pid"].as_u64().expect("a pid")), None)
+    } else {
+        let child = Command::new(env!("CARGO_BIN_EXE_nuthatch"))
+            .args(&args)
+            .stdin(Stdio::null())
+            .spawn()
+            .unwrap();
+        (Reap(u64::from(child.id())), Some(child))
+    };
 
     let deadline = Instant::now() + Duration::from_secs(10);
     let ready = loop {
-        assert!(child.try_wait().unwrap().is_none(), "dev exited early");
+        if let Some(child) = child.as_mut() {
+            assert!(child.try_wait().unwrap().is_none(), "dev exited early");
+        }
         if std::net::TcpStream::connect(&listen).is_ok() {
             let ready = get_ready(&listen);
             if ready["last_block"] == TIP {
@@ -249,16 +263,42 @@ fn foreground_dev_recovers_a_tip_log_from_an_initially_empty_answer() {
         std::thread::sleep(Duration::from_millis(25));
     };
     drop(reap);
-    child.wait().unwrap();
-    assert_eq!(
-        tip_asks.load(Ordering::Relaxed),
-        2,
-        "the tip must be re-asked"
-    );
+    if let Some(mut child) = child {
+        child.wait().unwrap();
+    }
+    (tip_asks.load(Ordering::Relaxed), ready)
+}
+
+#[test]
+fn foreground_dev_recovers_a_tip_log_from_an_initially_empty_answer() {
+    let (tip_asks, ready) = run_dev_over_a_lagging_tip(false, &[]);
+    assert_eq!(tip_asks, 2, "the tip must be re-asked");
     assert_eq!(
         ready["first_block_indexed"], TIP,
         "the recovered log must be stored"
     );
+}
+
+#[test]
+fn detached_dev_recovers_a_tip_log_from_an_initially_empty_answer() {
+    let (tip_asks, ready) = run_dev_over_a_lagging_tip(true, &[]);
+    assert_eq!(tip_asks, 2, "the tip must be re-asked");
+    assert_eq!(
+        ready["first_block_indexed"], TIP,
+        "the recovered log must be stored"
+    );
+}
+
+#[test]
+fn bloom_check_zero_keeps_the_tip_check_off_detached_and_foreground() {
+    for detach in [true, false] {
+        let (tip_asks, ready) = run_dev_over_a_lagging_tip(detach, &["--bloom-check", "0"]);
+        assert_eq!(tip_asks, 1, "detach={detach}: the tip must not be re-asked");
+        assert!(
+            ready["first_block_indexed"].is_null(),
+            "detach={detach}: {ready}"
+        );
+    }
 }
 
 #[test]
