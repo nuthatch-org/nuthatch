@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::cli_error::{tag, Code};
+use crate::cli_error::{tag, tag_with_next, Code};
 
 /// How long a detached `dev` has to answer `/ready` with a first poll behind it.
 const READY_WITHIN: Duration = Duration::from_secs(120);
@@ -136,18 +136,6 @@ fn read_record(state: &Path) -> Option<Record> {
     serde_json::from_str(&raw).ok()
 }
 
-/// `nuthatch`, or `npx -y nuthatch-indexer` when this process runs from an npx cache.
-fn invocation() -> &'static str {
-    let npx = std::env::current_exe()
-        .map(|p| p.components().any(|c| c.as_os_str() == "_npx"))
-        .unwrap_or(false);
-    if npx {
-        "npx -y nuthatch-indexer"
-    } else {
-        "nuthatch"
-    }
-}
-
 /// Every detached dev recorded under `root` whose process is still ours. A record that cannot be
 /// read or confirmed is skipped: this only feeds hints, it never signals anything.
 fn running_under(root: &Path) -> Vec<Record> {
@@ -175,27 +163,47 @@ fn port_of(listen: &str) -> &str {
     listen.rsplit_once(':').map_or("8288", |(_, p)| p)
 }
 
-fn port_in_use_message(listen: &str, holders: &[&Record], invoke: &str) -> String {
+fn port_in_use_message(listen: &str, holders: &[&Record], program: &str) -> String {
     if holders.is_empty() {
         return format!(
-            "{listen} is already in use: another process listens there (not a nuthatch dev started              with --detach; find it with `lsof -i :{}`)",
+            "{listen} is already in use: another process listens there (not a nuthatch dev started \
+             with --detach; find it with `lsof -i :{}`)",
             port_of(listen)
         );
     }
     let mut msg = format!("{listen} is already in use by a detached nuthatch dev:");
     for r in holders {
         msg.push_str(&format!(
-            "\n  pid {} for {}; stop it with `{invoke} stop --dir {}`",
+            "\n  pid {} for {}; stop it with `{}`",
             r.pid,
             r.dir.display(),
-            r.dir.display()
+            stop_hint(program, &r.dir)
         ));
     }
     msg.push_str("\nor pass --listen 127.0.0.1:<free port>");
     msg
 }
 
-fn not_running_hint(nest: &Path, others: &[Record], invoke: &str) -> String {
+/// The `port_in_use` failure for `listen`, naming any detached `dev` of this user that holds it.
+/// `lead` goes first in the message.
+pub(crate) fn port_in_use(listen: &str, lead: &str) -> anyhow::Error {
+    let url = local_url(listen);
+    let running = running_devs();
+    // A detached child that lost the bind race finds its own record here.
+    let holders: Vec<&Record> = running
+        .iter()
+        .filter(|r| r.url == url && r.pid != std::process::id())
+        .collect();
+    let program = crate::launcher::program();
+    let mut next = "pass --listen 127.0.0.1:<free port>".to_string();
+    for r in &holders {
+        next.push_str(&format!(", or run `{}`", stop_hint(program, &r.dir)));
+    }
+    let message = port_in_use_message(listen, &holders, program);
+    tag_with_next(Code::PortInUse, next, anyhow::anyhow!("{lead}{message}"))
+}
+
+fn not_running_hint(nest: &Path, others: &[Record], program: &str) -> String {
     let mut msg = format!(
         "no nuthatch dev started with --detach is running for {}",
         nest.display()
@@ -204,11 +212,11 @@ fn not_running_hint(nest: &Path, others: &[Record], invoke: &str) -> String {
         msg.push_str("\nbut these are running (pid, address, nest):");
         for r in others {
             msg.push_str(&format!(
-                "\n  pid {}  {}  {}; stop it with `{invoke} stop --dir {}`",
+                "\n  pid {}  {}  {}; stop it with `{}`",
                 r.pid,
                 r.url,
                 r.dir.display(),
-                r.dir.display()
+                stop_hint(program, &r.dir)
             ));
         }
     }
@@ -548,13 +556,7 @@ pub async fn start(dir: &str, listen: &str, json: bool, wait_rows: Option<Durati
     // Whatever answers `/ready` on a taken port is not this nest, so the bind is checked first.
     if let Err(e) = std::net::TcpListener::bind(listen) {
         if e.kind() == std::io::ErrorKind::AddrInUse {
-            let url = local_url(listen);
-            let running = running_devs();
-            let holders: Vec<&Record> = running.iter().filter(|r| r.url == url).collect();
-            return Err(tag(
-                Code::PortInUse,
-                anyhow::anyhow!(port_in_use_message(listen, &holders, invocation())),
-            ));
+            return Err(port_in_use(listen, ""));
         }
     }
     let log_path = state.join(LOG);
@@ -740,14 +742,33 @@ pub async fn start(dir: &str, listen: &str, json: bool, wait_rows: Option<Durati
 
 /// The command that stops the detached `dev` for `nest`, as the operator should type it.
 fn stop_hint(program: &str, nest: &Path) -> String {
-    format!("{program} stop --dir {}", nest.display())
+    let path = nest.to_string_lossy();
+    let plain = path
+        .chars()
+        .all(|c| c.is_alphanumeric() || "/._-+".contains(c));
+    if plain {
+        format!("{program} stop --dir {path}")
+    } else {
+        format!("{program} stop --dir '{}'", path.replace('\'', r"'\''"))
+    }
+}
+
+/// The path `dir` names when it no longer exists but a `dev` was recorded for it: a nest removed
+/// under its running `dev` still holds the port.
+fn removed_nest(dir: &str) -> Option<PathBuf> {
+    let path: PathBuf = std::path::absolute(dir).ok()?.components().collect();
+    let recorded = state_dir(&path).ok()?.join(RECORD).exists();
+    recorded.then_some(path)
 }
 
 /// `nuthatch stop`: SIGTERM to the detached `dev` for `dir`, then wait for it to finish.
 pub async fn stop(dir: &str, json: bool) -> Result<()> {
-    let nest = std::fs::canonicalize(dir)
-        .with_context(|| format!("no directory at {dir}"))
-        .map_err(|e| tag(Code::NoNest, e))?;
+    let nest = std::fs::canonicalize(dir).or_else(|e| {
+        removed_nest(dir).ok_or_else(|| {
+            let e = anyhow::Error::new(e).context(format!("no directory at {dir}"));
+            tag(Code::NoNest, e)
+        })
+    })?;
     let state = state_dir(&nest)?;
     let record_path = state.join(RECORD);
     let record = match read_record(&state) {
@@ -758,7 +779,11 @@ pub async fn stop(dir: &str, json: bool) -> Result<()> {
         let _ = std::fs::remove_file(&record_path);
         return Err(tag(
             Code::NestNotRunning,
-            anyhow::anyhow!(not_running_hint(&nest, &running_devs(), invocation())),
+            anyhow::anyhow!(not_running_hint(
+                &nest,
+                &running_devs(),
+                crate::launcher::program()
+            )),
         ));
     };
     let pid = libc::pid_t::try_from(record.pid).context("pid out of range")?;
@@ -910,6 +935,27 @@ mod tests {
         );
         let none = port_in_use_message("127.0.0.1:8288", &[], "nuthatch");
         assert!(none.contains("lsof -i :8288"), "{none}");
+    }
+
+    #[test]
+    fn a_stop_command_survives_a_shell() {
+        let nest = Path::new("/tmp/today's $nest");
+        let hint = stop_hint("printf '%s\\n'", nest);
+        let out = std::process::Command::new("sh")
+            .args(["-c", &hint])
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            "stop\n--dir\n/tmp/today's $nest\n",
+            "{hint}"
+        );
+        let r = record(1, "/n/my nest", "http://127.0.0.1:8288", "/x".into(), 1);
+        let taken = port_in_use_message("127.0.0.1:8288", &[&r], "nuthatch");
+        let elsewhere = not_running_hint(Path::new("/n"), &[r], "nuthatch");
+        for m in [taken, elsewhere] {
+            assert!(m.contains("`nuthatch stop --dir '/n/my nest'`"), "{m}");
+        }
     }
 
     #[test]

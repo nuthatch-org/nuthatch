@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- A taken `--listen` port names the detached `dev` holding it, and its `stop` command, from a
+  foreground `dev` too. The printed commands are quoted for a shell and say
+  `npx -y nuthatch-indexer` when run that way, and `stop --dir` still works after the nest's directory
+  has been removed (#3391).
 - Foreground single-nest `nuthatch dev` now checks for omitted logs against the newest eight
   blocks' `logsBloom`, with up to two re-asks. Use `--bloom-check 0` to disable the check or
   `--bloom-check [N]` to cover all windows. Detached `dev` still requires the flag (#3370).

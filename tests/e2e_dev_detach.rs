@@ -443,6 +443,70 @@ fn a_taken_port_leaves_no_store_behind() {
     );
 }
 
+/// The command a taken port prints is pasted into a shell, from anywhere, under `npx`, and may name
+/// a nest whose path has a space or has since been removed.
+#[test]
+fn a_taken_port_prints_a_stop_command_that_works() {
+    let rpc = serve_rpc(42_161);
+    let state = tempfile::tempdir().unwrap();
+    let owner = tempfile::Builder::new()
+        .prefix("today's nest ")
+        .tempdir()
+        .unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let listen = format!("127.0.0.1:{}", free_port());
+    let dev = |dir: &Path, more: &[&str]| {
+        scaffold_nest(dir, "usdc", USDC);
+        Command::new(env!("CARGO_BIN_EXE_nuthatch"))
+            .env("XDG_STATE_HOME", state.path())
+            .env("NUTHATCH_INVOKED_VIA", "npx")
+            .args(["dev", "--rpc", &rpc, "--listen", &listen])
+            .args(["--no-admin", "--backfill", "300", "--dir"])
+            .arg(dir)
+            .args(more)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
+    };
+    let first = dev(owner.path(), &["--detach", "--json"]);
+    assert!(first.status.success(), "{first:?}");
+    let started: Value = serde_json::from_slice(&first.stdout).unwrap();
+    let pid = started["pid"].as_u64().unwrap();
+    let reap = Reap(pid);
+    let stop = started["stop"].as_str().unwrap();
+
+    let detached = dev(other.path(), &["--detach", "--json"]);
+    assert_eq!(detached.status.code(), Some(10), "{detached:?}");
+    let error: Value = serde_json::from_slice(&detached.stderr).unwrap();
+    for field in ["message", "next"] {
+        let said = error["error"][field].as_str().unwrap();
+        assert!(said.contains(stop), "{said}");
+    }
+    // `--json` needs `--detach`, so the foreground form answers in text.
+    let foreground = dev(other.path(), &[]);
+    assert_eq!(foreground.status.code(), Some(10), "{foreground:?}");
+    let stderr = String::from_utf8_lossy(&foreground.stderr);
+    assert!(stderr.contains(&format!("pid {pid}")), "{stderr}");
+    assert!(stderr.contains(stop), "{stderr}");
+
+    std::fs::remove_dir_all(owner.path()).unwrap();
+    let stopped = Command::new("sh")
+        .current_dir(other.path())
+        .env("XDG_STATE_HOME", state.path())
+        .env("BIN", env!("CARGO_BIN_EXE_nuthatch"))
+        .args([
+            "-c",
+            &format!("npx() {{ shift 2; \"$BIN\" \"$@\"; }}\n{stop} --json"),
+        ])
+        .output()
+        .unwrap();
+    assert!(stopped.status.success(), "{stop}: {stopped:?}");
+    let result: Value = serde_json::from_slice(&stopped.stdout).unwrap();
+    assert_eq!(result["stopped"], pid);
+    std::mem::forget(reap);
+    assert!(has_exited(pid));
+}
+
 #[test]
 fn detach_without_a_nest_is_no_nest() {
     let empty = tempfile::tempdir().unwrap();

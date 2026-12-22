@@ -179,9 +179,10 @@ pub async fn dev(args: DevArgs) -> Result<()> {
 /// empty `nuthatch.redb` behind. Other bind errors are left to that real bind to report.
 fn ensure_listen_free(listen: &str) -> Result<()> {
     match std::net::TcpListener::bind(listen) {
-        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => Err(crate::cli_error::tag(
-            crate::cli_error::Code::PortInUse,
-            anyhow::anyhow!("cannot bind {listen}: Address already in use"),
+        // `dev --detach` and the release gate look for "Address already in use".
+        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => Err(crate::detach::port_in_use(
+            listen,
+            &format!("cannot bind {listen}: Address already in use\n"),
         )),
         _ => Ok(()),
     }
