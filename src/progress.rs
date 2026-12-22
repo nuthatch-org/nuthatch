@@ -83,7 +83,8 @@ impl Backfill {
         Some(format!(
             "the RPC endpoint only allows getLogs windows of about {window} blocks, so this backfill \
              is slow: roughly {eta} remaining. Use an endpoint with a wider eth_getLogs range \
-             (`nuthatch doctor` measures it). See {WINDOW_DOCS}"
+             (`{}` measures it). See {WINDOW_DOCS}",
+            crate::launcher::command("doctor")
         ))
     }
 
@@ -228,8 +229,9 @@ fn rpc_hint(behind: u64) -> String {
     format!(
         "not catching up: still {behind} blocks behind the tip after a minute. If this nest is using \
          the bundled public RPC endpoints, they are shared and rate-limited: pass your own with \
-         `--rpc <url>` or `export NUTHATCH_RPC=<url>` (`nuthatch doctor` measures an endpoint). \
-         See https://github.com/nuthatch-org/nuthatch#bring-your-own-rpc-for-real-backfills"
+         `--rpc <url>` or `export NUTHATCH_RPC=<url>` (`{}` measures an endpoint). \
+         See https://github.com/nuthatch-org/nuthatch#bring-your-own-rpc-for-real-backfills",
+        crate::launcher::command("doctor")
     )
 }
 
