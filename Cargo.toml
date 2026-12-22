@@ -29,6 +29,11 @@ path = "src/main.rs"
 name = "it"
 path = "tests/it.rs"
 
+# #3352: its client runs as a child of this binary, so peak RSS is the client alone.
+[[test]]
+name = "wire_compression"
+path = "tests/wire_compression.rs"
+
 [[test]]
 name = "analytics_budget"
 path = "tests/analytics_budget.rs"
