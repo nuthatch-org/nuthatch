@@ -8848,7 +8848,7 @@ fn long_history_advice(span: u64, recent: u64, dir: &Path) -> String {
     }
 }
 
-enum StartOver {
+pub(crate) enum StartOver {
     /// The store and segment directory belong to this nest alone; removing them is a clean start.
     Remove(String),
     /// Sealed segments live outside the nest's directory, so nothing here is safe to delete.
@@ -8857,7 +8857,7 @@ enum StartOver {
 
 /// Deletion advice only where the segment files are inside the nest's own directory, asked of the
 /// same function that places them.
-fn start_over(dir: &Path) -> StartOver {
+pub(crate) fn start_over(dir: &Path) -> StartOver {
     let segments = seal::segments_dir(dir);
     if segments == dir.join(seal::SEGMENTS_DIR) {
         StartOver::Remove(format!(

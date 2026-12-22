@@ -79,6 +79,7 @@ pub mod feed_http;
 pub mod feed_metrics;
 pub mod feed_wire;
 pub mod feedback;
+mod first_query;
 #[cfg(feature = "flight")]
 pub mod flight;
 /// RFC-0059 checkpointed folds, behind the off-by-default `folds` feature.

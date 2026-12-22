@@ -3,11 +3,15 @@
 Runs [nuthatch](https://github.com/nuthatch-org/nuthatch), the self-hosted EVM indexer, from npm:
 
 ```sh
-mkdir usdc-nest && cd usdc-nest
-npx -y nuthatch-indexer init 0xA0b86991c6218b36c1D19D4a2e9Eb0cE3606eB48 --alias usdc
+mkdir market-nest && cd market-nest
+npx -y nuthatch-indexer init 0xe3333700ca9d93003f00f0f71f8515005f6c00aa --chain polygon --alias market
 npx -y nuthatch-indexer dev --detach --wait-rows --backfill 300
-claude mcp add nuthatch -- npx -y nuthatch-indexer mcp --url http://127.0.0.1:8288
+npx -y nuthatch-indexer sql 'SELECT block_number, side, makerAmountFilled, takerAmountFilled FROM market__order_filled LIMIT 5'
 ```
+
+That is live trades on the current Polymarket exchange, as SQL rows, with no API key. For your own contract,
+change the address, `--chain` and `--alias`. To query it from Claude:
+`claude mcp add nuthatch -- npx -y nuthatch-indexer mcp --url http://127.0.0.1:8288`.
 
 The package holds no binary and runs nothing when it is installed. On first run it downloads the
 release tarball for this package's version and platform from the project's GitHub release, checks

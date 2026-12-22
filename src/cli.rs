@@ -6,7 +6,7 @@ use clap::{Args, Parser, Subcommand};
 #[command(
     name = "nuthatch",
     version,
-    about = "Be your own indexer - one binary, one command.",
+    about = "Be your own indexer: an EVM contract address in, SQL tables on your machine out.",
     after_help = crate::cli_error::EXIT_STATUS_HELP
 )]
 pub struct Cli {

@@ -603,6 +603,73 @@ fn wait_rows_returns_once_a_row_is_indexed() {
     assert_eq!(code, 0, "{stderr}");
 }
 
+/// `dev --detach --wait-rows` over the last 300 blocks, printing for a person rather than as JSON.
+fn detach_as_typed(state: &Path, dir: &str, rpc: &str, wait: &str) -> (i32, String, String) {
+    let listen = format!("127.0.0.1:{}", free_port());
+    let mut args = vec!["dev", "--detach", "--wait-rows", "--wait-timeout", wait];
+    args.extend(["--backfill", "300", "--no-admin", "--dir", dir]);
+    args.extend(["--rpc", rpc, "--listen", &listen]);
+    nuthatch(state, &args)
+}
+
+/// The first thing a stranger does after `dev` is ask for rows, and a table name is what they lack.
+/// The line is pasted into a shell as printed, so its quoting, `--dir` and `--url` are tested too.
+#[test]
+fn the_query_dev_prints_returns_rows_when_pasted() {
+    let home = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let nest = home.path().join("my nest");
+    std::fs::create_dir(&nest).unwrap();
+    scaffold_nest(&nest, "usdc", USDC);
+    let dir = nest.to_str().unwrap();
+    let (code, stdout, stderr) = detach_as_typed(state.path(), dir, &serve_rpc(42_161), "120");
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    let query = stdout.lines().find_map(|l| l.strip_prefix("  query: "));
+
+    let bin = Path::new(env!("CARGO_BIN_EXE_nuthatch")).parent().unwrap();
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let out = Command::new("sh")
+        .args(["-c", query.unwrap_or("echo no query line")])
+        .env("PATH", path)
+        .output()
+        .expect("sh");
+    let (stopped, _, why) = nuthatch(state.path(), &["stop", "--dir", dir]);
+    assert_eq!(stopped, 0, "{why}");
+    let rows = String::from_utf8_lossy(&out.stdout);
+    let header = rows.lines().next().unwrap_or_default();
+    for column in ["block_number", "from", "to", "value"] {
+        assert!(header.contains(column), "{column}: {stdout}{rows}{out:?}");
+    }
+    assert!(
+        rows.contains(" rows)") && !rows.contains("(0 rows)"),
+        "{rows}"
+    );
+}
+
+/// A contract with no event in the window looked like a hang for the whole `--wait-timeout`. It is
+/// said once, while still waiting; the exit and the running nest are as before.
+#[test]
+fn a_quiet_window_is_named_while_wait_rows_waits() {
+    let nest = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    scaffold_nest(nest.path(), "usdc", USDC);
+    // As the notice prints it: a temporary directory is a symlink on macOS.
+    let dir = nest.path().canonicalize().unwrap();
+    let dir = dir.to_str().unwrap();
+    let (code, stdout, stderr) = detach_as_typed(state.path(), dir, &serve_empty_rpc(42_161), "4");
+    let (stopped, _, why) = nuthatch(state.path(), &["stop", "--dir", dir]);
+    assert_eq!((code, stopped), (11, 0), "{stdout}{stderr}{why}");
+    assert_eq!(stderr.matches("no rows yet").count(), 1, "{stderr}");
+    let remedy = format!("`nuthatch stop --dir {dir}`, remove {dir}/nuthatch.redb and ");
+    assert!(stderr.contains(&remedy), "{remedy}: {stderr}");
+    let notice = stderr.find("the last 301 blocks hold no event");
+    assert!(
+        notice.is_some() && notice < stderr.find("Error:"),
+        "{stderr}"
+    );
+    assert!(!stdout.contains("query:"), "no row, no query: {stdout}");
+}
+
 /// A nest that never indexes a row ends the wait with `rows_timeout`, and keeps running.
 #[test]
 fn wait_rows_times_out_with_its_own_code_and_leaves_the_nest_running() {
