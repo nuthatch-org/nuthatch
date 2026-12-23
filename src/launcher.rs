@@ -27,6 +27,11 @@ pub fn command(rest: &str) -> String {
     format!("{} {rest}", program())
 }
 
+/// Every `` `nuthatch <cmd>` `` quoted in `text`, respelt for `program`.
+pub fn respell(text: &str, program: &str) -> String {
+    text.replace("`nuthatch ", &format!("`{program} "))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -41,5 +46,15 @@ mod tests {
     #[test]
     fn the_npm_wrapper_gets_the_npx_form() {
         assert_eq!(program_for(Some("npx")), "npx -y nuthatch-indexer");
+    }
+
+    #[test]
+    fn only_quoted_commands_are_respelt() {
+        let text = "no nuthatch.toml; run `nuthatch init`, a `nuthatch.toml` key";
+        assert_eq!(respell(text, "nuthatch"), text);
+        assert_eq!(
+            respell(text, "npx -y nuthatch-indexer"),
+            "no nuthatch.toml; run `npx -y nuthatch-indexer init`, a `nuthatch.toml` key"
+        );
     }
 }

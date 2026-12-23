@@ -136,18 +136,6 @@ fn read_record(state: &Path) -> Option<Record> {
     serde_json::from_str(&raw).ok()
 }
 
-/// `nuthatch`, or `npx -y nuthatch-indexer` when this process runs from an npx cache.
-fn invocation() -> &'static str {
-    let npx = std::env::current_exe()
-        .map(|p| p.components().any(|c| c.as_os_str() == "_npx"))
-        .unwrap_or(false);
-    if npx {
-        "npx -y nuthatch-indexer"
-    } else {
-        "nuthatch"
-    }
-}
-
 /// Every detached dev recorded under `root` whose process is still ours. A record that cannot be
 /// read or confirmed is skipped: this only feeds hints, it never signals anything.
 fn running_under(root: &Path) -> Vec<Record> {
@@ -553,7 +541,11 @@ pub async fn start(dir: &str, listen: &str, json: bool, wait_rows: Option<Durati
             let holders: Vec<&Record> = running.iter().filter(|r| r.url == url).collect();
             return Err(tag(
                 Code::PortInUse,
-                anyhow::anyhow!(port_in_use_message(listen, &holders, invocation())),
+                anyhow::anyhow!(port_in_use_message(
+                    listen,
+                    &holders,
+                    crate::launcher::program()
+                )),
             ));
         }
     }
@@ -758,7 +750,11 @@ pub async fn stop(dir: &str, json: bool) -> Result<()> {
         let _ = std::fs::remove_file(&record_path);
         return Err(tag(
             Code::NestNotRunning,
-            anyhow::anyhow!(not_running_hint(&nest, &running_devs(), invocation())),
+            anyhow::anyhow!(not_running_hint(
+                &nest,
+                &running_devs(),
+                crate::launcher::program()
+            )),
         ));
     };
     let pid = libc::pid_t::try_from(record.pid).context("pid out of range")?;

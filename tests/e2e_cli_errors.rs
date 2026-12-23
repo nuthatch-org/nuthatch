@@ -216,3 +216,32 @@ fn a_runtime_directory_refuses_history_source_by_name() {
     assert_ne!(out.code, 0, "{}", out.stderr);
     assert!(out.stderr.contains("--history-source"), "{}", out.stderr);
 }
+
+/// #3392: through the npm wrapper there is no `nuthatch` on `PATH`, so no quoted command may name it.
+#[test]
+fn error_hints_name_the_launcher_the_operator_used() {
+    let empty = tempfile::tempdir().unwrap();
+    let dir = empty.path().to_str().unwrap();
+    for (via, program) in [("", "nuthatch"), ("npx", "npx -y nuthatch-indexer")] {
+        for args in [
+            &["sql", "SELECT 1", "--dir", dir][..],
+            &["sql", "SELECT 1", "--json", "--dir", dir],
+            &["dev", "--dir", dir],
+            &["dev", "--json", "--dir", dir],
+            &["sql", "--nope", "--json"],
+        ] {
+            let out = Command::new(env!("CARGO_BIN_EXE_nuthatch"))
+                .args(args)
+                .env("NUTHATCH_INVOKED_VIA", via)
+                .current_dir(empty.path())
+                .output()
+                .unwrap();
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert!(!out.status.success(), "{args:?}: {err}");
+            assert!(err.contains(&format!("`{program} ")), "{args:?}: {err}");
+            if via == "npx" {
+                assert!(!err.contains("`nuthatch "), "{args:?}: {err}");
+            }
+        }
+    }
+}

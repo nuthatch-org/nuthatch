@@ -8,6 +8,9 @@
   contract address or the chain) while `dev` is running does not change what is served: `sql` is
   answered by the running instance, with exit 0 and no warning, until `dev` restarts. A `dev` started
   before upgrading reports no `store_id`, so restart it for `sql` to recognise its store.
+- Run through `npx -y nuthatch-indexer`, the commands quoted in errors, `--json`'s `next`, and the
+  `init` and `dev` notes are now spelt that way too, not as a bare `nuthatch` that is not on `PATH`
+  (#3392).
 - Foreground single-nest `nuthatch dev` now checks for omitted logs against the newest eight
   blocks' `logsBloom`, with up to two re-asks. Use `--bloom-check 0` to disable the check or
   `--bloom-check [N]` to cover all windows. Detached `dev` still requires the flag (#3370).
