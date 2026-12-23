@@ -5,7 +5,7 @@ use nuthatch_decode::registry::{ContractSpec, DecodeRegistry, DecodedRow};
 use nuthatch_decode::rpc::Log;
 use serde_json::{json, Value};
 
-pub const CASES: [&str; 2] = ["decode", "seal"];
+pub const CASES: [&str; 3] = ["decode", "nomatch", "seal"];
 const LOGS: u64 = 5_000;
 const ABI: &str = r#"[{"type":"event","name":"Transfer","anonymous":false,"inputs":[
     {"name":"from","type":"address","indexed":true},
@@ -33,7 +33,8 @@ fn measured<T>(work: impl FnOnce() -> T) -> T {
     perfgate_start();
     let out = work();
     perfgate_stop();
-    out
+    // Used after the call, so it is never a tail jump, which callgrind does not see.
+    std::hint::black_box(out)
 }
 
 fn logs() -> Vec<Log> {
@@ -55,6 +56,20 @@ fn logs() -> Vec<Log> {
         .collect()
 }
 
+/// One log in 100 is ours; the rest alternate between an unknown event and another contract's
+/// `Transfer`.
+fn mostly_unmatched() -> Vec<Log> {
+    let mut logs = logs();
+    for (i, log) in logs.iter_mut().enumerate() {
+        match i % 100 {
+            0 => {}
+            n if n % 2 == 0 => log.topics[0] = format!("0x{:064x}", i),
+            _ => log.address = format!("0x{:040x}", i),
+        }
+    }
+    logs
+}
+
 fn decode(registry: &DecodeRegistry, logs: &[Log]) -> Result<Vec<DecodedRow>> {
     logs.iter()
         .map(|log| registry.decode(log)?.context("fixture log did not decode"))
@@ -73,6 +88,16 @@ pub fn run(case: &str) -> Result<Vec<u8>> {
     match case {
         "decode" => {
             let rows = measured(|| decode(&registry, &logs))?;
+            let json: Vec<Value> = rows.iter().map(DecodedRow::to_json).collect();
+            Ok(serde_json::to_vec(&json!(json))?)
+        }
+        "nomatch" => {
+            let logs = mostly_unmatched();
+            let rows = measured(|| {
+                logs.iter()
+                    .filter_map(|log| registry.decode(log).transpose())
+                    .collect::<Result<Vec<_>>>()
+            })?;
             let json: Vec<Value> = rows.iter().map(DecodedRow::to_json).collect();
             Ok(serde_json::to_vec(&json!(json))?)
         }

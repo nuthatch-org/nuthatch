@@ -175,3 +175,4 @@ Notes from finished jobs, one line each, oldest first. Agents add one line at th
 - 2026-12-10: a new meta key a node records at start also needs writing in `embed/plain`; `yatr plain-module` plus the `hosts/node/mirror.mjs --follow` leg shows it without browsers.
 - 2026-12-22: one `curl` probe blamed `eth_getCode` for `init`'s 20 s hang; logging the failing method over 8 real runs showed three methods and widened the fix.
 - 2026-12-23: a fix marked `Refs` leaves its issue open; `git log --grep`/`-S` first showed the npx mechanism already existed and only stragglers remained (#3392).
+- 2026-12-23: a new perfgate case turned `perfgate_stop` into a tail jump callgrind never sees; re-running unchanged code first showed the receipts reproduce in an arm64 `ubuntu:24.04` container (#3426).

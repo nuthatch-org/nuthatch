@@ -296,14 +296,14 @@ pub fn note_undecoded(
 /// (its constructor's), and never from an earlier block, so what is kept does not depend on window
 /// size or fetch path (#2150, RFC-0009 §3). `children` is only read: the children this window
 /// announces are returned for the caller to register once the window commits (#2153).
-pub fn decode_window(
+pub fn decode_window<'a>(
     registry: &DecodeRegistry,
     factory: Option<&FactorySet>,
     children: &ChildRegistry,
-    logs: &[Log],
+    logs: impl IntoIterator<Item = &'a Log>,
     timestamps: &HashMap<u64, u64>,
 ) -> (Vec<DecodedRow>, ChildRegistry, Vec<Undecoded>) {
-    let mut ordered: Vec<&Log> = logs.iter().collect();
+    let mut ordered: Vec<&Log> = logs.into_iter().collect();
     ordered.sort_by(|a, b| {
         a.block_number
             .cmp(&b.block_number)
@@ -325,22 +325,22 @@ pub fn decode_window(
             for &log in block {
                 let decoded = match registry.decode(log) {
                     Ok(Some(r)) => Some(r),
-                    Ok(None) => factory.and_then(|_| {
+                    Ok(None) => factory.filter(|_| registry.claims_child(log)).and_then(|_| {
                         let addr = log.address.to_ascii_lowercase();
                         let template = children
                             .get(&addr)
                             .filter(|c| c.discovered_block <= log.block_number)
                             .or_else(|| found.get(&addr))
                             .or_else(|| in_block.get(&addr))
-                            .map(|c| c.template.clone());
+                            .map(|c| c.template.as_str());
                         if template.is_none() {
                             missed.insert(addr);
                         }
                         let t = template?;
-                        match registry.decode_child(log, &t) {
+                        match registry.decode_child(log, t) {
                             Ok(r) => r,
                             Err(e) => {
-                                block_undecoded.push(Undecoded::new(log, Some(&t), &e));
+                                block_undecoded.push(Undecoded::new(log, Some(t), &e));
                                 None
                             }
                         }
@@ -560,9 +560,8 @@ pub async fn fetch_window(
         .filter(|c| !covered(c, children))
         .collect();
     let mut logs = fetch_discovering(source, &narrow, topic0s, from, to, |logs| {
-        let mut seen = wide_logs.clone();
-        seen.extend_from_slice(logs);
-        let (_, found, _) = decode_window(registry, Some(fs), children, &seen, &HashMap::new());
+        let seen = wide_logs.iter().chain(logs);
+        let (_, found, _) = decode_window(registry, Some(fs), children, seen, &HashMap::new());
         children
             .addresses()
             .into_iter()

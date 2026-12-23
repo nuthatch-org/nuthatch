@@ -1299,10 +1299,10 @@ impl DecodeRegistry {
             return Ok(None);
         };
         let topic0 = parse_b256(t0_str)?;
-        let emitter = parse_address(&log.address)?;
         let Some(decoders) = self.by_topic0.get(&topic0) else {
             return Ok(None);
         };
+        let emitter = parse_address(&log.address)?;
         // Contract-specific decoders first (Allium ordering; a future generic fallback appends).
         let Some(dec) = decoders.iter().find(|d| d.contract == emitter) else {
             return Ok(None);
@@ -1325,6 +1325,15 @@ impl DecodeRegistry {
             .iter()
             .find(|d| d.contract == emitter)
             .map(|d| d.alias.as_str())
+    }
+
+    /// Whether any template declares this log's topic0, so [`decode_child`](Self::decode_child)
+    /// could return something for it.
+    pub fn claims_child(&self, log: &Log) -> bool {
+        log.topics
+            .first()
+            .and_then(|t| parse_b256(t).ok())
+            .is_some_and(|t| self.templates_by_topic0.contains_key(&t))
     }
 
     /// Decode a log emitted by a discovered child under `template` (RFC-0009). The caller has already
@@ -1608,24 +1617,78 @@ pub fn snake_case(name: &str) -> String {
     out
 }
 
+// Both run on every log, matched or not, so they decode to the stack.
 fn parse_b256(s: &str) -> Result<B256> {
-    let bytes = hex::decode(s.trim_start_matches("0x")).context("bad topic hex")?;
-    if bytes.len() != 32 {
+    let hex = s.trim_start_matches("0x");
+    let mut out = [0u8; 32];
+    if hex::decode_to_slice(hex, &mut out).is_err() {
+        hex::decode(hex).context("bad topic hex")?;
         return Err(anyhow!("topic is not 32 bytes"));
     }
-    Ok(B256::from_slice(&bytes))
+    Ok(B256::from(out))
 }
 
 fn parse_address(s: &str) -> Result<Address> {
-    let bytes = hex::decode(s.trim_start_matches("0x")).context("bad address hex")?;
-    if bytes.len() != 20 {
+    let hex = s.trim_start_matches("0x");
+    let mut out = [0u8; 20];
+    if hex::decode_to_slice(hex, &mut out).is_err() {
+        hex::decode(hex).context("bad address hex")?;
         return Err(anyhow!("address is not 20 bytes"));
     }
-    Ok(Address::from_slice(&bytes))
+    Ok(Address::from(out))
 }
 
 fn parse_bytes(s: &str) -> Result<Vec<u8>> {
     hex::decode(s.trim_start_matches("0x")).context("bad data hex")
+}
+
+#[cfg(test)]
+mod early_exit {
+    use super::*;
+
+    const TOPIC: &str = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+
+    #[test]
+    fn a_log_is_skipped_only_when_no_decoder_claims_it() {
+        let ours = "0x00000000000000000000000000000000000000aa";
+        let registry = DecodeRegistry::build(vec![ContractSpec {
+            alias: "t".into(),
+            address: ours.parse().unwrap(),
+            abi: crate::abi::parse_str(
+                r#"[{"type":"event","name":"Transfer","anonymous":false,"inputs":[
+                {"name":"from","type":"address","indexed":true},
+                {"name":"to","type":"address","indexed":true},
+                {"name":"value","type":"uint256","indexed":false}]}]"#,
+            )
+            .unwrap(),
+            events: Vec::new(),
+        }])
+        .unwrap();
+        let word = format!("0x{:064x}", 1);
+        let mut log = Log {
+            address: ours.to_uppercase().replace("0X", "0x"),
+            topics: vec![TOPIC.into(), word.clone(), word.clone()],
+            data: word.clone(),
+            block_number: 1,
+            block_hash: String::new(),
+            tx_hash: String::new(),
+            log_index: 0,
+            tx_index: None,
+        };
+        assert!(registry.decode(&log).unwrap().is_some());
+
+        log.address = format!("0x{:040x}", 0xbb);
+        assert!(registry.decode(&log).unwrap().is_none());
+
+        // Claimed by topic0, so a bad address is still reported.
+        log.address = "0x12".into();
+        assert!(registry.decode(&log).is_err());
+
+        // Claimed by nobody: its data and address are never read.
+        log.topics[0] = word;
+        log.data = "not hex".into();
+        assert!(registry.decode(&log).unwrap().is_none());
+    }
 }
 
 #[cfg(test)]

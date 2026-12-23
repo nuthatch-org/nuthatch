@@ -1446,15 +1446,13 @@ async fn fetch_union_by_template(
     let mut asked: std::collections::HashSet<String> =
         narrow.iter().map(|a| a.to_ascii_lowercase()).collect();
     let mut logs = fetch_discovering(source, &narrow, topics, from, to, |logs| {
-        let mut seen = wide_logs.clone();
-        seen.extend_from_slice(logs);
         let mut known = Vec::new();
         for (i, (reg, fs, children)) in factories.iter().enumerate() {
             let (_, found, _) = decode_window(
                 reg,
                 Some(fs),
                 children,
-                &seen,
+                wide_logs.iter().chain(logs),
                 &std::collections::HashMap::new(),
             );
             known.extend(

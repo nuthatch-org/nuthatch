@@ -1,0 +1,8 @@
+{
+  "case": "nomatch",
+  "instructions": 13372639,
+  "output_sha256": "13188b258ccc14e77e82e4f856263026d5ee7c2c211887137778380e2e5e2877",
+  "target": "aarch64-unknown-linux-gnu",
+  "rustc": "1.95.0",
+  "valgrind": "valgrind-3.22.0"
+}

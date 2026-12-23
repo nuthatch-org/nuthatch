@@ -7,6 +7,7 @@ output changes at all. A fall of more than 2% passes with a notice to refresh th
 | Case | Counted |
 | --- | --- |
 | `decode` | 5,000 ERC-20 `Transfer` logs through `DecodeRegistry::decode` |
+| `nomatch` | 5,000 logs, 50 of them ours, the rest an unknown event or another contract's `Transfer` |
 | `seal` | those rows, reversed, through `seal_rows` to Parquet bytes |
 
 This is a gate on CPU work in those two paths. It says nothing about I/O, memory or wall time, which
