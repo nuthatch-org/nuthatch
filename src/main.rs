@@ -14,7 +14,11 @@
 // statements the process held 1.72 GB with a 2 GB engine pool and never gave it back, and in a day
 // it reached 7 GB and was throttled (2026-10-02). jemalloc peaked at 1.28 GB on the same four and
 // was at 0.95 GB twenty seconds later.
-#[cfg(all(target_os = "linux", not(target_env = "musl")))]
+#[cfg(all(
+    target_os = "linux",
+    not(target_env = "musl"),
+    not(feature = "dhat-heap")
+))]
 #[global_allocator]
 static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
@@ -35,8 +39,16 @@ use clap::CommandFactory;
 use nuthatch::cli_error::Code;
 use std::io::{IsTerminal as _, Write as _};
 
+#[cfg(feature = "dhat-heap")]
+#[global_allocator]
+static DHAT: dhat::Alloc = dhat::Alloc;
+
 #[tokio::main]
 async fn main() -> Result<()> {
+    #[cfg(feature = "dhat-heap")]
+    // dhat keeps ten frames by default, which inlined async code uses up before reaching its caller.
+    let _heap = dhat::Profiler::builder().trim_backtraces(Some(32)).build();
+
     // The bare top-level help invocations (clap treats `-h`/`--help`/`help` as equivalent here) get
     // the grouped `Commands:` listing (#674) instead of clap's flat one. Anything else - subcommand
     // help, parse errors, `-V` - still goes through `Cli::parse()` untouched.

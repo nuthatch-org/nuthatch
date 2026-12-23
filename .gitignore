@@ -24,6 +24,8 @@ nuthatch.toml
 !tests/fixtures/upgrade/**/*.redb
 # …and the diff goldens' nest: keyless, a public RPC only.
 !tests/fixtures/diff/**/nuthatch.toml
+# …and the profiling nest (#3429): keyless, endpoint via `--rpc`.
+!bench/profile-sync/nest/nuthatch.toml
 
 # local smoke-test nest (scripts/try-nuthatch.sh)
 nuthatch-trial/

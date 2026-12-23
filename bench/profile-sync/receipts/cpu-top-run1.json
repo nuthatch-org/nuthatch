@@ -1,0 +1,628 @@
+{
+ "stages": {
+  "seal": {
+   "incl_pct": 24.03,
+   "malloc_pct": 4.21
+  },
+  "RPC fetch and parse": {
+   "incl_pct": 14.36,
+   "malloc_pct": 5.27
+  },
+  "decode": {
+   "incl_pct": 10.0,
+   "malloc_pct": 2.44
+  },
+  "hot store window commit": {
+   "incl_pct": 10.67,
+   "malloc_pct": 0.2
+  },
+  "tx index": {
+   "incl_pct": 10.49,
+   "malloc_pct": 0.45
+  },
+  "hot store prune": {
+   "incl_pct": 6.77,
+   "malloc_pct": 0.27
+  },
+  "views (DBSP)": {
+   "incl_pct": 1.25,
+   "malloc_pct": 0.43
+  }
+ },
+ "cpu_ms": 4492,
+ "parked_ms_excluded": 302,
+ "threads_pct": {
+  "tokio-rt-worker": 91.16,
+  "dbsp-worker": 2.89,
+  "nuthatch": 2.68,
+  "nuthatch-ivm": 1.86,
+  "merger": 0.98,
+  "unnamed": 0.32,
+  "burrmill-plan": 0.1,
+  "segment-verify": 0.0
+ },
+ "malloc_self_pct": 19.41,
+ "top_self": [
+  {
+   "fn": "libsystem_malloc.dylib!_xzm_free",
+   "self_pct": 7.03,
+   "incl_pct": 8.75,
+   "callers": [
+    {
+     "via": "nuthatch_core::rpc::RpcClient::get_logs_attempt::{{closure}} [nuthatch:core/src/rpc.rs] <- nuthatch_core::rpc::RpcClient::get_logs_once::{{closure}} [nuthatch:core/src/rpc.rs]",
+     "pct": 1.04
+    },
+    {
+     "via": "serde_json::map::Map::insert [serde_json-1.0.157/src/map.rs] <- nuthatch_core::rpc::RpcClient::call_one::{{closure}} [nuthatch:core/src/rpc.rs] <- nuthatch_core::rpc::RpcClient::call_avoiding::{{closure}} [nuthatch:core/src/rpc.rs]",
+     "pct": 0.9
+    },
+    {
+     "via": "nuthatch_core::cursor::process_window::{{closure}}::{{closure}} [nuthatch:core/src/cursor.rs] <- nuthatch_core::cursor::process_window::{{closure}} [nuthatch:core/src/cursor.rs]",
+     "pct": 0.89
+    }
+   ],
+   "lines": [
+    [
+     null,
+     7.03
+    ]
+   ]
+  },
+  {
+   "fn": "libsystem_platform.dylib!_platform_memmove",
+   "self_pct": 6.03,
+   "incl_pct": 6.03,
+   "callers": [
+    {
+     "via": "nuthatch_seal::rows_to_batch [serde_json-1.0.157/src/value/mod.rs] <- nuthatch_core::seal::seal_range_inner [nuthatch:core/src/seal.rs]",
+     "pct": 0.56
+    },
+    {
+     "via": "serde_json::ser::format_escaped_str [serde_json-1.0.157/src/ser.rs] <- nuthatch_core::cursor::process_window::{{closure}}::{{closure}} [nuthatch:core/src/cursor.rs] <- nuthatch_core::cursor::process_window::{{closure}} [nuthatch:core/src/cursor.rs]",
+     "pct": 0.35
+    },
+    {
+     "via": "redb::tree_store::btree_base::LeafMutator::insert [redb-2.6.3/src/tree_store/btree_base.rs] <- nuthatch_core::redb_store::Store::commit_window_with [nuthatch:core/src/redb_store.rs] <- nuthatch_core::redb_store::Store::commit_window_blocking::{{closure}}::{{closure}} [nuthatch:core/src/redb_store.rs]",
+     "pct": 0.33
+    }
+   ],
+   "lines": [
+    [
+     null,
+     6.03
+    ]
+   ]
+  },
+  {
+   "fn": "libsystem_kernel.dylib!__fcntl",
+   "self_pct": 4.24,
+   "incl_pct": 4.24,
+   "callers": [
+    {
+     "via": "<redb::tree_store::page_store::file_backend::unix::FileBackend as redb::db::StorageBackend>::sync_data [redb-2.6.3/src/tree_store/page_store/file_backend/unix.rs] <- nuthatch_core::redb_store::Store::commit [nuthatch:core/src/redb_store.rs] <- nuthatch_core::redb_store::Store::commit_rows [nuthatch:core/src/redb_store.rs]",
+     "pct": 1.7
+    },
+    {
+     "via": "<redb::tree_store::page_store::file_backend::unix::FileBackend as redb::db::StorageBackend>::sync_data [redb-2.6.3/src/tree_store/page_store/file_backend/unix.rs] <- nuthatch::tx_index::replace [nuthatch:src/tx_index.rs] <- nuthatch::indexer::prepare_retrying::{{closure}} [nuthatch:src/indexer.rs]",
+     "pct": 1.18
+    },
+    {
+     "via": "nuthatch::seal::publish_durable [nuthatch:src/seal.rs] <- <nuthatch::seal::FsSink as nuthatch_core::seal::SegmentSink>::publish [nuthatch:src/seal.rs]",
+     "pct": 0.81
+    }
+   ],
+   "lines": [
+    [
+     null,
+     4.24
+    ]
+   ]
+  },
+  {
+   "fn": "redb::tree_store::btree_base::RawBranchBuilder::write_nth_key [redb-2.6.3/src/tree_store/btree_base.rs]",
+   "self_pct": 3.67,
+   "incl_pct": 3.67,
+   "callers": [
+    {
+     "via": "redb::tree_store::btree_base::BranchBuilder::build [redb-2.6.3/src/tree_store/btree_base.rs] <- nuthatch::tx_index::replace [nuthatch:src/tx_index.rs] <- nuthatch::indexer::prepare_retrying::{{closure}} [nuthatch:src/indexer.rs]",
+     "pct": 1.4
+    },
+    {
+     "via": "redb::tree_store::btree_base::BranchBuilder::build [redb-2.6.3/src/tree_store/btree_base.rs] <- nuthatch_core::redb_store::Store::commit_window_with [nuthatch:core/src/redb_store.rs] <- nuthatch_core::redb_store::Store::commit_window_blocking::{{closure}}::{{closure}} [nuthatch:core/src/redb_store.rs]",
+     "pct": 1.28
+    },
+    {
+     "via": "redb::tree_store::btree_base::BranchBuilder::build [redb-2.6.3/src/tree_store/btree_base.rs] <- nuthatch_core::redb_store::Store::prune_and_set_meta [nuthatch:core/src/redb_store.rs] <- <nuthatch_core::redb_store::Store as nuthatch_core::store::HotStore>::prune_and_set_meta [nuthatch:core/src/redb_store.rs]",
+     "pct": 0.94
+    }
+   ],
+   "lines": [
+    [
+     1513,
+     3.67
+    ]
+   ]
+  },
+  {
+   "fn": "core::str::validations::run_utf8_validation [rust:core/src/str/validations.rs]",
+   "self_pct": 3.54,
+   "incl_pct": 3.54,
+   "callers": [
+    {
+     "via": "<&str as redb::types::Value>::from_bytes [redb-2.6.3/src/types.rs] <- nuthatch_core::redb_store::Store::prune_and_set_meta [nuthatch:core/src/redb_store.rs] <- <nuthatch_core::redb_store::Store as nuthatch_core::store::HotStore>::prune_and_set_meta [nuthatch:core/src/redb_store.rs]",
+     "pct": 0.84
+    },
+    {
+     "via": "<&str as redb::types::Value>::from_bytes [redb-2.6.3/src/types.rs] <- nuthatch_core::redb_store::Store::commit_window_with [nuthatch:core/src/redb_store.rs] <- nuthatch_core::redb_store::Store::commit_window_blocking::{{closure}}::{{closure}} [nuthatch:core/src/redb_store.rs]",
+     "pct": 0.81
+    },
+    {
+     "via": "nuthatch_core::redb_store::Store::scan_entities_in_range [nuthatch:core/src/redb_store.rs] <- <nuthatch_core::redb_store::Store as nuthatch_core::store::HotStore>::scan_entities_in_range [nuthatch:core/src/redb_store.rs]",
+     "pct": 0.8
+    }
+   ],
+   "lines": [
+    [
+     133,
+     3.54
+    ]
+   ]
+  },
+  {
+   "fn": "<core::iter::adapters::map::Map as core::iter::traits::iterator::Iterator>::try_fold [rust:core/src/iter/adapters/map.rs]",
+   "self_pct": 3.46,
+   "incl_pct": 9.81,
+   "callers": [
+    {
+     "via": "nuthatch_decode::registry::parse_b256 [nuthatch:decode/src/registry.rs] <- nuthatch_decode::registry::build_row [nuthatch:decode/src/registry.rs]",
+     "pct": 1.72
+    },
+    {
+     "via": "nuthatch_decode::registry::parse_b256 [nuthatch:decode/src/registry.rs] <- nuthatch_decode::registry::DecodeRegistry::decode [nuthatch:decode/src/registry.rs]",
+     "pct": 0.66
+    },
+    {
+     "via": "nuthatch_decode::registry::build_row [nuthatch:decode/src/registry.rs] <- nuthatch_decode::registry::DecodeRegistry::decode [nuthatch:decode/src/registry.rs]",
+     "pct": 0.53
+    }
+   ],
+   "lines": [
+    [
+     115,
+     3.46
+    ]
+   ]
+  },
+  {
+   "fn": "libsystem_kernel.dylib!pwrite",
+   "self_pct": 3.35,
+   "incl_pct": 3.35,
+   "callers": [
+    {
+     "via": "<redb::tree_store::page_store::file_backend::unix::FileBackend as redb::db::StorageBackend>::write [redb-2.6.3/src/tree_store/page_store/file_backend/unix.rs] <- nuthatch_core::redb_store::Store::commit [nuthatch:core/src/redb_store.rs] <- nuthatch_core::redb_store::Store::commit_rows [nuthatch:core/src/redb_store.rs]",
+     "pct": 2.71
+    },
+    {
+     "via": "<redb::tree_store::page_store::file_backend::unix::FileBackend as redb::db::StorageBackend>::write [redb-2.6.3/src/tree_store/page_store/file_backend/unix.rs] <- nuthatch::tx_index::replace [nuthatch:src/tx_index.rs] <- nuthatch::indexer::prepare_retrying::{{closure}} [nuthatch:src/indexer.rs]",
+     "pct": 0.63
+    },
+    {
+     "via": "<redb::tree_store::page_store::file_backend::unix::FileBackend as redb::db::StorageBackend>::write [redb-2.6.3/src/tree_store/page_store/file_backend/unix.rs] <- core::ptr::drop_in_place [nuthatch:src/indexer.rs]",
+     "pct": 0.01
+    }
+   ],
+   "lines": [
+    [
+     null,
+     3.35
+    ]
+   ]
+  },
+  {
+   "fn": "<core::hash::sip::Hasher as core::hash::Hasher>::write [rust:core/src/hash/sip.rs]",
+   "self_pct": 3.07,
+   "incl_pct": 3.1,
+   "callers": [
+    {
+     "via": "nuthatch_seal::rows_to_batch [serde_json-1.0.157/src/value/mod.rs] <- nuthatch_core::seal::seal_range_inner [nuthatch:core/src/seal.rs]",
+     "pct": 0.79
+    },
+    {
+     "via": "nuthatch_decode::registry::DecodedRow::to_json [nuthatch:decode/src/registry.rs] <- nuthatch_core::cursor::process_window::{{closure}}::{{closure}} [nuthatch:core/src/cursor.rs]",
+     "pct": 0.23
+    },
+    {
+     "via": "serde_json::de::from_str [serde_json-1.0.157/src/de.rs] <- nuthatch_core::seal::seal_range_inner [nuthatch:core/src/seal.rs] <- nuthatch_core::cursor::process_window::{{closure}} [nuthatch:core/src/cursor.rs]",
+     "pct": 0.2
+    }
+   ],
+   "lines": [
+    [
+     258,
+     3.07
+    ]
+   ]
+  },
+  {
+   "fn": "libsystem_malloc.dylib!_xzm_xzone_malloc",
+   "self_pct": 2.97,
+   "incl_pct": 2.97,
+   "callers": [
+    {
+     "via": "nuthatch_seal::rows_to_batch [serde_json-1.0.157/src/value/mod.rs] <- nuthatch_core::seal::seal_range_inner [nuthatch:core/src/seal.rs]",
+     "pct": 0.44
+    },
+    {
+     "via": "<serde_json::value::Value as core::clone::Clone>::clone [serde_json-1.0.157/src/value/mod.rs] <- nuthatch_core::rpc::RpcClient::call_one::{{closure}} [nuthatch:core/src/rpc.rs] <- nuthatch_core::rpc::RpcClient::call_avoiding::{{closure}} [nuthatch:core/src/rpc.rs]",
+     "pct": 0.27
+    },
+    {
+     "via": "serde_json::map::Map::get [serde_json-1.0.157/src/map.rs] <- nuthatch_decode::rpc::Log::from_rpc [nuthatch:decode/src/rpc.rs] <- nuthatch_core::rpc::RpcClient::get_logs_attempt::{{closure}} [nuthatch:core/src/rpc.rs]",
+     "pct": 0.2
+    }
+   ],
+   "lines": [
+    [
+     null,
+     2.97
+    ]
+   ]
+  },
+  {
+   "fn": "core::hash::BuildHasher::hash_one [rust:core/src/hash/mod.rs]",
+   "self_pct": 2.75,
+   "incl_pct": 6.3,
+   "callers": [
+    {
+     "via": "nuthatch_seal::rows_to_batch [serde_json-1.0.157/src/value/mod.rs] <- nuthatch_core::seal::seal_range_inner [nuthatch:core/src/seal.rs]",
+     "pct": 1.05
+    },
+    {
+     "via": "serde_json::value::de::deserialize [serde_json-1.0.157/src/value/de.rs] <- nuthatch_core::rpc::RpcClient::send_classified::{{closure}} [nuthatch:core/src/rpc.rs] <- nuthatch_core::rpc::RpcClient::call_one::{{closure}} [nuthatch:core/src/rpc.rs]",
+     "pct": 0.17
+    },
+    {
+     "via": "serde_json::de::from_str [serde_json-1.0.157/src/de.rs] <- nuthatch_core::seal::seal_range_inner [nuthatch:core/src/seal.rs] <- nuthatch_core::cursor::process_window::{{closure}} [nuthatch:core/src/cursor.rs]",
+     "pct": 0.16
+    }
+   ],
+   "lines": [
+    [
+     694,
+     2.42
+    ],
+    [
+     699,
+     0.34
+    ]
+   ]
+  },
+  {
+   "fn": "libsystem_malloc.dylib!xzm_malloc",
+   "self_pct": 2.66,
+   "incl_pct": 2.66,
+   "callers": [
+    {
+     "via": "<serde_json::value::Value as core::clone::Clone>::clone [serde_json-1.0.157/src/value/mod.rs] <- nuthatch_core::rpc::RpcClient::call_one::{{closure}} [nuthatch:core/src/rpc.rs] <- nuthatch_core::rpc::RpcClient::call_avoiding::{{closure}} [nuthatch:core/src/rpc.rs]",
+     "pct": 0.3
+    },
+    {
+     "via": "nuthatch_seal::rows_to_batch [serde_json-1.0.157/src/value/mod.rs] <- nuthatch_core::seal::seal_range_inner [nuthatch:core/src/seal.rs]",
+     "pct": 0.26
+    },
+    {
+     "via": "serde_json::value::de::deserialize [serde_json-1.0.157/src/value/de.rs] <- nuthatch_core::rpc::RpcClient::send_classified::{{closure}} [nuthatch:core/src/rpc.rs] <- nuthatch_core::rpc::RpcClient::call_one::{{closure}} [nuthatch:core/src/rpc.rs]",
+     "pct": 0.25
+    }
+   ],
+   "lines": [
+    [
+     null,
+     2.66
+    ]
+   ]
+  },
+  {
+   "fn": "libsystem_platform.dylib!_platform_memcmp",
+   "self_pct": 2.59,
+   "incl_pct": 2.59,
+   "callers": [
+    {
+     "via": "nuthatch_seal::rows_to_batch [serde_json-1.0.157/src/value/mod.rs] <- nuthatch_core::seal::seal_range_inner [nuthatch:core/src/seal.rs]",
+     "pct": 1.05
+    },
+    {
+     "via": "<dbsp::dynamic::lean_vec::LeanVec as dbsp::dynamic::vec::Vector>::advance_to::{{closure}} [dbsp-0.320.0/src/dynamic/vec.rs]",
+     "pct": 0.22
+    },
+    {
+     "via": "<T as dbsp::dynamic::comparable::Comparable>::compare [dbsp-0.320.0/src/dynamic/comparable.rs]",
+     "pct": 0.17
+    }
+   ],
+   "lines": [
+    [
+     null,
+     2.59
+    ]
+   ]
+  },
+  {
+   "fn": "nuthatch!?",
+   "self_pct": 1.58,
+   "incl_pct": 1.58,
+   "callers": [
+    {
+     "via": "nuthatch_seal::rows_to_batch [serde_json-1.0.157/src/value/mod.rs] <- nuthatch_core::seal::seal_range_inner [nuthatch:core/src/seal.rs]",
+     "pct": 0.18
+    },
+    {
+     "via": "parquet::arrow::arrow_writer::byte_array::compute_min_max [parquet-59.3.3/src/arrow/arrow_writer/byte_array.rs] <- nuthatch_seal::write_parquet [nuthatch:seal/src/lib.rs] <- nuthatch_core::seal::seal_range_inner [nuthatch:core/src/seal.rs]",
+     "pct": 0.1
+    },
+    {
+     "via": "serde_json::value::de::deserialize [serde_json-1.0.157/src/value/de.rs] <- nuthatch_core::rpc::RpcClient::send_classified::{{closure}} [nuthatch:core/src/rpc.rs] <- nuthatch_core::rpc::RpcClient::call_one::{{closure}} [nuthatch:core/src/rpc.rs]",
+     "pct": 0.07
+    }
+   ],
+   "lines": [
+    [
+     null,
+     1.58
+    ]
+   ]
+  },
+  {
+   "fn": "libsystem_platform.dylib!_platform_memset",
+   "self_pct": 1.46,
+   "incl_pct": 1.46,
+   "callers": [
+    {
+     "via": "redb::tree_store::page_store::cached_file::PagedCachedFile::write [redb-2.6.3/src/tree_store/page_store/cached_file.rs] <- nuthatch_core::redb_store::Store::commit_window_with [nuthatch:core/src/redb_store.rs] <- nuthatch_core::redb_store::Store::commit_window_blocking::{{closure}}::{{closure}} [nuthatch:core/src/redb_store.rs]",
+     "pct": 0.2
+    },
+    {
+     "via": "redb::tree_store::page_store::cached_file::PagedCachedFile::write [redb-2.6.3/src/tree_store/page_store/cached_file.rs] <- nuthatch_core::redb_store::Store::prune_and_set_meta [nuthatch:core/src/redb_store.rs] <- <nuthatch_core::redb_store::Store as nuthatch_core::store::HotStore>::prune_and_set_meta [nuthatch:core/src/redb_store.rs]",
+     "pct": 0.17
+    },
+    {
+     "via": "redb::tree_store::page_store::cached_file::PagedCachedFile::write [redb-2.6.3/src/tree_store/page_store/cached_file.rs] <- nuthatch::tx_index::replace [nuthatch:src/tx_index.rs] <- nuthatch::indexer::prepare_retrying::{{closure}} [nuthatch:src/indexer.rs]",
+     "pct": 0.13
+    }
+   ],
+   "lines": [
+    [
+     null,
+     1.46
+    ]
+   ]
+  },
+  {
+   "fn": "libsystem_malloc.dylib!_malloc_zone_malloc",
+   "self_pct": 1.36,
+   "incl_pct": 1.36,
+   "callers": [
+    {
+     "via": "nuthatch_seal::rows_to_batch [serde_json-1.0.157/src/value/mod.rs] <- nuthatch_core::seal::seal_range_inner [nuthatch:core/src/seal.rs]",
+     "pct": 0.21
+    },
+    {
+     "via": "<serde_json::value::Value as core::clone::Clone>::clone [serde_json-1.0.157/src/value/mod.rs] <- nuthatch_core::rpc::RpcClient::call_one::{{closure}} [nuthatch:core/src/rpc.rs] <- nuthatch_core::rpc::RpcClient::call_avoiding::{{closure}} [nuthatch:core/src/rpc.rs]",
+     "pct": 0.15
+    },
+    {
+     "via": "serde_json::map::Map::get [serde_json-1.0.157/src/map.rs] <- nuthatch_decode::rpc::Log::from_rpc [nuthatch:decode/src/rpc.rs] <- nuthatch_core::rpc::RpcClient::get_logs_attempt::{{closure}} [nuthatch:core/src/rpc.rs]",
+     "pct": 0.14
+    }
+   ],
+   "lines": [
+    [
+     null,
+     1.36
+    ]
+   ]
+  }
+ ],
+ "top_nuthatch_inclusive": [
+  {
+   "fn": "nuthatch::indexer::index_loop::{{closure}} [nuthatch:src/indexer.rs]",
+   "incl_pct": 79.91,
+   "self_pct": 0.0
+  },
+  {
+   "fn": "nuthatch::indexer::prepare_retrying::{{closure}} [nuthatch:src/indexer.rs]",
+   "incl_pct": 79.91,
+   "self_pct": 0.03
+  },
+  {
+   "fn": "nuthatch_core::cursor::process_window::{{closure}} [nuthatch:core/src/cursor.rs]",
+   "incl_pct": 55.9,
+   "self_pct": 0.02
+  },
+  {
+   "fn": "nuthatch_core::seal::seal_range_inner [nuthatch:core/src/seal.rs]",
+   "incl_pct": 24.03,
+   "self_pct": 0.0
+  },
+  {
+   "fn": "nuthatch_core::cursor::process_window::{{closure}}::{{closure}} [nuthatch:core/src/cursor.rs]",
+   "incl_pct": 21.02,
+   "self_pct": 0.0
+  },
+  {
+   "fn": "nuthatch_core::window::fetch_window::{{closure}} [nuthatch:core/src/window.rs]",
+   "incl_pct": 13.15,
+   "self_pct": 0.0
+  },
+  {
+   "fn": "<nuthatch_core::rpc::RpcClient as nuthatch_core::source::Source>::logs::{{closure}} [nuthatch:core/src/rpc.rs]",
+   "incl_pct": 13.15,
+   "self_pct": 0.0
+  },
+  {
+   "fn": "nuthatch::indexer::NestIngest::fetch_window::{{closure}} [nuthatch:src/indexer.rs]",
+   "incl_pct": 13.15,
+   "self_pct": 0.0
+  },
+  {
+   "fn": "nuthatch_core::rpc::RpcClient::get_logs_matching::{{closure}} [nuthatch:core/src/rpc.rs]",
+   "incl_pct": 13.15,
+   "self_pct": 0.0
+  },
+  {
+   "fn": "nuthatch_core::rpc::RpcClient::get_logs_by_address::{{closure}} [nuthatch:core/src/rpc.rs]",
+   "incl_pct": 13.13,
+   "self_pct": 0.01
+  },
+  {
+   "fn": "nuthatch_core::rpc::RpcClient::get_logs_once::{{closure}} [nuthatch:core/src/rpc.rs]",
+   "incl_pct": 13.1,
+   "self_pct": 0.0
+  },
+  {
+   "fn": "nuthatch_core::rpc::RpcClient::get_logs_attempt::{{closure}} [nuthatch:core/src/rpc.rs]",
+   "incl_pct": 13.1,
+   "self_pct": 0.02
+  },
+  {
+   "fn": "nuthatch_core::redb_store::Store::commit_window_blocking::{{closure}}::{{closure}} [nuthatch:core/src/redb_store.rs]",
+   "incl_pct": 10.68,
+   "self_pct": 0.0
+  },
+  {
+   "fn": "nuthatch_core::redb_store::Store::commit_window_with [nuthatch:core/src/redb_store.rs]",
+   "incl_pct": 10.67,
+   "self_pct": 0.02
+  },
+  {
+   "fn": "nuthatch::tx_index::replace [nuthatch:src/tx_index.rs]",
+   "incl_pct": 10.49,
+   "self_pct": 0.0
+  },
+  {
+   "fn": "nuthatch_core::window::decode_window [nuthatch:core/src/window.rs]",
+   "incl_pct": 10.0,
+   "self_pct": 0.0
+  },
+  {
+   "fn": "nuthatch_decode::registry::DecodeRegistry::decode [nuthatch:decode/src/registry.rs]",
+   "incl_pct": 9.77,
+   "self_pct": 0.06
+  },
+  {
+   "fn": "nuthatch_core::rpc::RpcClient::call_avoiding::{{closure}} [nuthatch:core/src/rpc.rs]",
+   "incl_pct": 8.35,
+   "self_pct": 0.01
+  },
+  {
+   "fn": "nuthatch_core::rpc::RpcClient::call_one::{{closure}} [nuthatch:core/src/rpc.rs]",
+   "incl_pct": 8.34,
+   "self_pct": 0.0
+  },
+  {
+   "fn": "nuthatch_decode::registry::build_row [nuthatch:decode/src/registry.rs]",
+   "incl_pct": 7.77,
+   "self_pct": 0.0
+  },
+  {
+   "fn": "nuthatch_seal::rows_to_batch [serde_json-1.0.157/src/value/mod.rs]",
+   "incl_pct": 7.4,
+   "self_pct": 0.04
+  },
+  {
+   "fn": "<nuthatch_core::redb_store::Store as nuthatch_core::store::HotStore>::prune_and_set_meta [nuthatch:core/src/redb_store.rs]",
+   "incl_pct": 6.77,
+   "self_pct": 0.0
+  },
+  {
+   "fn": "nuthatch_core::redb_store::Store::prune_and_set_meta [nuthatch:core/src/redb_store.rs]",
+   "incl_pct": 6.77,
+   "self_pct": 0.01
+  },
+  {
+   "fn": "nuthatch_core::rpc::RpcClient::send_classified::{{closure}} [nuthatch:core/src/rpc.rs]",
+   "incl_pct": 5.28,
+   "self_pct": 0.0
+  },
+  {
+   "fn": "<nuthatch::feed::Tap as nuthatch_core::tap::Feed>::commit [nuthatch:src/feed.rs]",
+   "incl_pct": 4.89,
+   "self_pct": 0.0
+  },
+  {
+   "fn": "nuthatch::feed::Tap::commit [nuthatch:src/feed.rs]",
+   "incl_pct": 4.89,
+   "self_pct": 0.0
+  },
+  {
+   "fn": "nuthatch_core::redb_store::Store::commit [nuthatch:core/src/redb_store.rs]",
+   "incl_pct": 4.89,
+   "self_pct": 0.0
+  },
+  {
+   "fn": "nuthatch_core::redb_store::Store::commit_rows [nuthatch:core/src/redb_store.rs]",
+   "incl_pct": 4.89,
+   "self_pct": 0.0
+  },
+  {
+   "fn": "nuthatch_core::redb_store::Store::commit_fed::{{closure}} [nuthatch:core/src/redb_store.rs]",
+   "incl_pct": 4.89,
+   "self_pct": 0.0
+  },
+  {
+   "fn": "nuthatch_seal::write_parquet [nuthatch:seal/src/lib.rs]",
+   "incl_pct": 4.87,
+   "self_pct": 0.0
+  },
+  {
+   "fn": "nuthatch_core::redb_store::Store::commit_fed [nuthatch:core/src/redb_store.rs]",
+   "incl_pct": 4.74,
+   "self_pct": 0.0
+  },
+  {
+   "fn": "nuthatch_decode::registry::parse_b256 [nuthatch:decode/src/registry.rs]",
+   "incl_pct": 4.08,
+   "self_pct": 0.01
+  },
+  {
+   "fn": "nuthatch_decode::registry::DecodedRow::to_json [nuthatch:decode/src/registry.rs]",
+   "incl_pct": 3.55,
+   "self_pct": 0.0
+  },
+  {
+   "fn": "nuthatch::main::{{closure}} [nuthatch:src/main.rs]",
+   "incl_pct": 2.68,
+   "self_pct": 0.0
+  },
+  {
+   "fn": "nuthatch::main [nuthatch:src/main.rs]",
+   "incl_pct": 2.68,
+   "self_pct": 0.0
+  },
+  {
+   "fn": "nuthatch_core::redb_store::Store::scan_entities_in_range [nuthatch:core/src/redb_store.rs]",
+   "incl_pct": 2.62,
+   "self_pct": 0.0
+  },
+  {
+   "fn": "<nuthatch_core::redb_store::Store as nuthatch_core::store::HotStore>::scan_entities_in_range [nuthatch:core/src/redb_store.rs]",
+   "incl_pct": 2.62,
+   "self_pct": 0.0
+  },
+  {
+   "fn": "<nuthatch::seal::FsSink as nuthatch_core::seal::SegmentSink>::publish [nuthatch:src/seal.rs]",
+   "incl_pct": 2.38,
+   "self_pct": 0.0
+  },
+  {
+   "fn": "nuthatch::seal::publish_durable [nuthatch:src/seal.rs]",
+   "incl_pct": 2.37,
+   "self_pct": 0.0
+  },
+  {
+   "fn": "nuthatch::run_dev_foreground::{{closure}} [nuthatch:src/main.rs]",
+   "incl_pct": 2.21,
+   "self_pct": 0.0
+  }
+ ]
+}

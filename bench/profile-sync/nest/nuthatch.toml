@@ -1,0 +1,26 @@
+# The profiling nest (#3429): three busy mainnet contracts, every ABI event.
+# Keyless: run.py points it at replay.py with `--rpc`. Never put a key in here.
+[nest]
+name = "nest"
+chain = "mainnet"
+chain_id = 1
+rpc_urls = ["https://ethereum-rpc.publicnode.com"]
+schema_version = 2
+
+[[contracts]]
+alias = "usdc"
+address = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48"
+start_block = 26690001
+abi = "abis/usdc.json"
+
+[[contracts]]
+alias = "weth"
+address = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2"
+start_block = 26690001
+abi = "abis/weth.json"
+
+[[contracts]]
+alias = "pool"
+address = "0x88e6a0c2ddd26feeb64f039a2c41296fcb3f5640"
+start_block = 26690001
+abi = "abis/pool.json"
