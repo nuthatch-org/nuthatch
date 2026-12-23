@@ -1,0 +1,8 @@
+{
+  "case": "decode",
+  "instructions": 149507239,
+  "output_sha256": "fe60119694858654a7302e5dc20613d8468876b38f705215916dfd6204a7b367",
+  "target": "aarch64-unknown-linux-gnu",
+  "rustc": "1.95.0",
+  "valgrind": "valgrind-3.22.0"
+}
