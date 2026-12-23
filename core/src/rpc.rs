@@ -6,6 +6,9 @@ use nuthatch_decode::rpc::parse_hex_u64;
 pub use nuthatch_decode::rpc::Log;
 
 use anyhow::{anyhow, bail, Context, Result};
+use nuthatch_decode::rpc::{MapOnly, RpcLog};
+use serde::de::DeserializeOwned;
+use serde_json::value::RawValue;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -259,6 +262,91 @@ pub enum FailureClass {
     /// This endpoint will not serve us until something changes outside the process. Long cooldown,
     /// and say so loudly.
     Terminal,
+}
+
+/// A call's `result`: read straight into `T`, or as a tree where it does not have `T`'s shape, for
+/// the caller to judge as it always has.
+#[derive(Debug)]
+enum Answer<T> {
+    Typed(T),
+    Irregular(Value),
+}
+
+impl Answer<Value> {
+    fn into_value(self) -> Value {
+        match self {
+            Answer::Typed(v) | Answer::Irregular(v) => v,
+        }
+    }
+}
+
+/// The single-call envelope, borrowing `result` so it is parsed once, into what the caller wants.
+#[derive(serde::Deserialize)]
+struct Envelope<'a> {
+    error: Option<Value>,
+    // `default` alone tells an absent `result` from a `null` one.
+    #[serde(borrow, default, deserialize_with = "present")]
+    result: Option<&'a RawValue>,
+}
+
+fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<&'de RawValue>, D::Error> {
+    <&RawValue as serde::Deserialize>::deserialize(d).map(Some)
+}
+
+/// What one single-call response body says. The outer error is a body that is not JSON.
+fn read_answer<T: DeserializeOwned>(body: &[u8]) -> serde_json::Result<Result<Answer<T>>> {
+    let rejected = |err: &Value| {
+        anyhow::Error::new(ClassifiedError {
+            class: classify_rpc_error(err),
+            detail: format!("rpc error: {err}"),
+        })
+    };
+    let no_result = || anyhow!("rpc response had no result");
+    if let Ok(MapOnly(envelope)) = serde_json::from_slice::<MapOnly<Envelope>>(body) {
+        if let Some(err) = &envelope.error {
+            return Ok(Err(rejected(err)));
+        }
+        let Some(raw) = envelope.result else {
+            return Ok(Err(no_result()));
+        };
+        return Ok(Ok(match serde_json::from_str(raw.get()) {
+            Ok(typed) => Answer::Typed(typed),
+            Err(_) => Answer::Irregular(serde_json::from_str(raw.get())?),
+        }));
+    }
+    // Not an object, a repeated key, or not JSON at all: the whole tree answers.
+    let mut resp: Value = serde_json::from_slice(body)?;
+    if let Some(err) = error_of(&resp) {
+        return Ok(Err(rejected(err)));
+    }
+    Ok(match resp.get_mut("result") {
+        Some(result) => Ok(Answer::Irregular(result.take())),
+        None => Err(no_result()),
+    })
+}
+
+/// The fields a single header read wants, so the rest of the block is never built.
+#[derive(serde::Deserialize)]
+struct HeaderFields {
+    hash: Option<String>,
+    number: Option<String>,
+    timestamp: Option<String>,
+}
+
+impl From<Answer<MapOnly<HeaderFields>>> for HeaderFields {
+    fn from(answer: Answer<MapOnly<HeaderFields>>) -> Self {
+        match answer {
+            Answer::Typed(MapOnly(fields)) => fields,
+            Answer::Irregular(v) => {
+                let text = |k| v.get(k).and_then(Value::as_str).map(String::from);
+                HeaderFields {
+                    hash: text("hash"),
+                    number: text("number"),
+                    timestamp: text("timestamp"),
+                }
+            }
+        }
+    }
 }
 
 /// An RPC failure carrying its classification, so `call`/`post_with_failover` can branch on *why* a
@@ -612,6 +700,66 @@ pub fn looks_like_cap(body: &str) -> bool {
         "blocks distance",
     ];
     CAP.iter().any(|m| s.contains(m))
+}
+
+fn malformed(why: String) -> anyhow::Error {
+    anyhow::Error::new(ClassifiedError {
+        class: FailureClass::Transient,
+        detail: format!("malformed response: {why}"),
+    })
+}
+
+/// A 2xx response whose body could not be read.
+///
+/// **A body-read timeout is a size signal, not a transient blip** (RFC-0029 §6g). reqwest's
+/// `.timeout()` covers streaming the body, so a response that is large *and* slow to read fails here
+/// rather than at the status line - with the opaque text "error decoding response body" and no cap
+/// marker anywhere in it.
+///
+/// Measured on OBIB case 1 (2026-07-30): a 25,000-block window over LBTC returns a valid 3.5 MB body
+/// in 2.6 s to `curl`, but under `--concurrency 8` with the timestamp fan-out (§6c) competing for the
+/// same pool, the read exceeded the 20 s budget. Classified `Transient`, it took the *bounded*
+/// speculative-split path (RFC-0028 §3b) instead of the unbounded classified one, ran out of splits,
+/// retried five times at the same width, and **aborted the backfill**. Same range, twice.
+///
+/// This is slice 1's lesson in a second costume: `Transient` is the absence of a classification, not
+/// a finding. Halving the range halves the bytes and the read time, so narrowing is the only thing
+/// that can help - where retrying the identical width provably cannot.
+///
+/// A *syntax* error stays transient: garbage from a load balancer is no smaller in halves, and
+/// calling it narrowable would split a dead endpoint down to single blocks.
+///
+/// A caller that can still narrow passes a cap. Without one there is nothing to halve, so a stall is
+/// only slow, and calling it narrowable made one slow block "over the cap" (#2693).
+fn read_failed(e: TransportError, body_cap: Option<usize>) -> anyhow::Error {
+    let class = if e.timed_out && body_cap.is_some() {
+        FailureClass::Narrowable {
+            suggested: None,
+            escalated_from_rate_limit: false,
+        }
+    } else {
+        FailureClass::Transient
+    };
+    anyhow::Error::new(ClassifiedError {
+        class,
+        detail: format!("malformed response: {}", e.error),
+    })
+}
+
+/// The bytes of a 2xx response, refused past `body_cap`.
+async fn read_body(mut resp: impl Reply, body_cap: Option<usize>) -> Result<Vec<u8>> {
+    let cap = body_cap.unwrap_or(usize::MAX);
+    let declared = resp.content_length().unwrap_or(0) as usize;
+    if declared > cap {
+        return Err(anyhow::Error::new(BodyCapped { cap }));
+    }
+    // Grown by doubling, a body near the cap left the allocator holding several times it. The
+    // length is the provider's claim, so it reserves no more than the largest cap.
+    let mut body = Vec::with_capacity(declared.min(GETLOGS_BODY_CAP));
+    while let Some(chunk) = resp.chunk().await.map_err(|e| read_failed(e, body_cap))? {
+        append_capped(&mut body, &chunk, cap)?;
+    }
+    Ok(body)
 }
 
 /// Parse a JSON-RPC error object out of a raw body, if there is one.
@@ -1321,7 +1469,10 @@ impl<T: Transport> RpcClient<T> {
             return Ok(());
         }
         let url = &self.urls[j];
-        let v = self.call_one(url, "eth_chainId", &json!([]), None).await?;
+        let v = self
+            .call_one::<Value>(url, "eth_chainId", &json!([]), None)
+            .await?
+            .into_value();
         let got = parse_hex_u64(v.as_str().unwrap_or_default())
             .with_context(|| format!("unparseable eth_chainId from {}", redact_url(url)))?;
         let expected = self.chain.load(Ordering::Relaxed);
@@ -1421,20 +1572,21 @@ impl<T: Transport> RpcClient<T> {
         need: Option<u64>,
         body_cap: Option<usize>,
     ) -> Result<(Value, usize)> {
-        self.call_avoiding(method, params, need, body_cap, &[])
+        self.call_avoiding::<Value>(method, params, need, body_cap, &[])
             .await
+            .map(|(a, j)| (a.into_value(), j))
     }
 
     /// [`Self::call_holding_capped`], asking the endpoints in `avoid` only after every other one
     /// has failed: a re-ask wants a second opinion, not the answer it already has.
-    async fn call_avoiding(
+    async fn call_avoiding<A: DeserializeOwned + Send>(
         &self,
         method: &str,
         params: Value,
         need: Option<u64>,
         body_cap: Option<usize>,
         avoid: &[usize],
-    ) -> Result<(Value, usize)> {
+    ) -> Result<(Answer<A>, usize)> {
         let mut failures = PoolFailures::default();
         let mut attempts = 0usize;
         let mut rate_limited = 0usize;
@@ -1454,7 +1606,7 @@ impl<T: Transport> RpcClient<T> {
             attempts += 1;
             let t0 = crate::time::now();
             let answer = match self.admit(j).await {
-                Ok(()) => self.call_one(url, method, &params, body_cap).await,
+                Ok(()) => self.call_one::<A>(url, method, &params, body_cap).await,
                 Err(e) => Err(e),
             };
             match answer {
@@ -1669,6 +1821,16 @@ impl<T: Transport> RpcClient<T> {
         body: &Value,
         body_cap: Option<usize>,
     ) -> Result<Value> {
+        let resp = self.send_accepted(url, body).await?;
+        if body_cap.is_none() {
+            return resp.json().await.map_err(|e| read_failed(e, None));
+        }
+        let body = read_body(resp, body_cap).await?;
+        serde_json::from_slice(&body).map_err(|e| malformed(e.to_string()))
+    }
+
+    /// POST `body`; a transport failure or a non-2xx status comes back classified.
+    async fn send_accepted(&self, url: &str, body: &Value) -> Result<T::Reply> {
         let classified = |class: FailureClass, detail: String| {
             anyhow::Error::new(ClassifiedError { class, detail })
         };
@@ -1727,54 +1889,7 @@ impl<T: Transport> RpcClient<T> {
             }
             return Err(classified(class, detail));
         }
-        let read_failed = |e: TransportError| {
-            // **A body-read timeout is a size signal, not a transient blip** (RFC-0029 §6g). reqwest's
-            // `.timeout()` covers streaming the body, so a response that is large *and* slow to read
-            // fails here rather than at the status line - with the opaque text "error decoding response
-            // body" and no cap marker anywhere in it.
-            //
-            // Measured on OBIB case 1 (2026-07-30): a 25,000-block window over LBTC returns a valid
-            // 3.5 MB body in 2.6 s to `curl`, but under `--concurrency 8` with the timestamp fan-out
-            // (§6c) competing for the same pool, the read exceeded the 20 s budget. Classified
-            // `Transient`, it took the *bounded* speculative-split path (RFC-0028 §3b) instead of the
-            // unbounded classified one, ran out of splits, retried five times at the same width, and
-            // **aborted the backfill**. Same range, twice.
-            //
-            // This is slice 1's lesson in a second costume: `Transient` is the absence of a
-            // classification, not a finding. Halving the range halves the bytes and the read time, so
-            // narrowing is the only thing that can help - where retrying the identical width provably
-            // cannot.
-            //
-            // A *syntax* error stays transient: garbage from a load balancer is no smaller in halves,
-            // and calling it narrowable would split a dead endpoint down to single blocks.
-            //
-            // A caller that can still narrow passes a cap. Without one there is nothing to halve, so a
-            // stall is only slow, and calling it narrowable made one slow block "over the cap" (#2693).
-            let class = if e.timed_out && body_cap.is_some() {
-                FailureClass::Narrowable {
-                    suggested: None,
-                    escalated_from_rate_limit: false,
-                }
-            } else {
-                FailureClass::Transient
-            };
-            classified(class, format!("malformed response: {}", e.error))
-        };
-        let Some(cap) = body_cap else {
-            return resp.json().await.map_err(read_failed);
-        };
-        let mut resp = resp;
-        let declared = resp.content_length().unwrap_or(0) as usize;
-        if declared > cap {
-            return Err(anyhow::Error::new(BodyCapped { cap }));
-        }
-        // Grown by doubling, a body near the cap left the allocator holding several times it.
-        let mut body = Vec::with_capacity(declared);
-        while let Some(chunk) = resp.chunk().await.map_err(read_failed)? {
-            append_capped(&mut body, &chunk, cap)?;
-        }
-        serde_json::from_slice(&body)
-            .map_err(|e| classified(FailureClass::Transient, format!("malformed response: {e}")))
+        Ok(resp)
     }
 
     /// Single-endpoint POST for tests that need the *classification* of a raw transport failure,
@@ -1803,24 +1918,23 @@ impl<T: Transport> RpcClient<T> {
         Ok(resp)
     }
 
-    async fn call_one(
+    async fn call_one<A: DeserializeOwned>(
         &self,
         url: &str,
         method: &str,
         params: &Value,
         body_cap: Option<usize>,
-    ) -> Result<Value> {
+    ) -> Result<Answer<A>> {
         let body = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
-        let resp: Value = self.send_classified(url, &body, body_cap).await?;
-        if let Some(err) = error_of(&resp) {
-            return Err(anyhow::Error::new(ClassifiedError {
-                class: classify_rpc_error(err),
-                detail: format!("rpc error: {err}"),
-            }));
-        }
-        resp.get("result")
-            .cloned()
-            .ok_or_else(|| anyhow!("rpc response had no result"))
+        let resp = self.send_accepted(url, &body).await?;
+        let body = read_body(resp, body_cap).await?;
+        read_answer(&body).map_err(|e| {
+            malformed(match body_cap {
+                Some(_) => e.to_string(),
+                // The words an uncapped read has always used.
+                None => "error decoding response body".into(),
+            })
+        })?
     }
 
     /// One call asked of every endpoint the pool would serve from, for a question whose answer must
@@ -1863,7 +1977,10 @@ impl<T: Transport> RpcClient<T> {
             let url = &self.urls[j];
             attempts += 1;
             let answer = match self.admit(j).await {
-                Ok(()) => self.call_one(url, method, &params, None).await,
+                Ok(()) => self
+                    .call_one::<Value>(url, method, &params, None)
+                    .await
+                    .map(Answer::into_value),
                 Err(e) => Err(e),
             };
             match answer {
@@ -1938,7 +2055,7 @@ impl<T: Transport> RpcClient<T> {
             self.http.inc_rpc_method("eth_chainId");
             let r = crate::time::timeout(
                 VERIFY_TIMEOUT,
-                self.call_one(url, "eth_chainId", &json!([]), None),
+                self.call_one::<Value>(url, "eth_chainId", &json!([]), None),
             )
             .await;
             (j, url, r)
@@ -1946,6 +2063,7 @@ impl<T: Transport> RpcClient<T> {
         for (j, url, outcome) in futures::future::join_all(checks).await {
             match outcome {
                 Ok(Ok(v)) => {
+                    let v = v.into_value();
                     let got = parse_hex_u64(v.as_str().unwrap_or_default()).with_context(|| {
                         format!("unparseable eth_chainId from {}", redact_url(url))
                     })?;
@@ -2655,24 +2773,23 @@ impl<T: Transport> RpcClient<T> {
     /// The node's `finalized` block number (L1-aware on an L2 like Arbitrum), or None if the
     /// endpoint doesn't serve the `finalized` tag. Used by the `FinalizedTag` finality policy.
     pub async fn finalized_block(&self) -> Result<Option<u64>> {
-        let result = self
-            .call("eth_getBlockByNumber", json!(["finalized", false]))
+        let header = self.header_fields(json!(["finalized", false])).await?;
+        Ok(header.number.and_then(|s| parse_hex_u64(&s).ok()))
+    }
+
+    async fn header_fields(&self, params: Value) -> Result<HeaderFields> {
+        let (answer, _) = self
+            .call_avoiding::<MapOnly<HeaderFields>>("eth_getBlockByNumber", params, None, None, &[])
             .await?;
-        Ok(result
-            .get("number")
-            .and_then(Value::as_str)
-            .and_then(|s| parse_hex_u64(s).ok()))
+        Ok(answer.into())
     }
 
     /// Canonical block hash for a height, or None if the node doesn't have that block.
     pub async fn block_hash(&self, number: u64) -> Result<Option<String>> {
-        let result = self
-            .call(
-                "eth_getBlockByNumber",
-                json!([format!("0x{number:x}"), false]),
-            )
+        let header = self
+            .header_fields(json!([format!("0x{number:x}"), false]))
             .await?;
-        Ok(result.get("hash").and_then(Value::as_str).map(String::from))
+        Ok(header.hash)
     }
 
     /// The block a transaction was mined in, from its receipt, or None if the node has no receipt.
@@ -2689,20 +2806,14 @@ impl<T: Transport> RpcClient<T> {
 
     /// [`Self::block_hash`] and the same header's timestamp, from one `eth_getBlockByNumber`.
     pub async fn block_record(&self, number: u64) -> Result<Option<(String, Option<u64>)>> {
-        let result = self
-            .call(
-                "eth_getBlockByNumber",
-                json!([format!("0x{number:x}"), false]),
-            )
+        let header = self
+            .header_fields(json!([format!("0x{number:x}"), false]))
             .await?;
-        let Some(hash) = result.get("hash").and_then(Value::as_str) else {
+        let Some(hash) = header.hash else {
             return Ok(None);
         };
-        let ts = result
-            .get("timestamp")
-            .and_then(Value::as_str)
-            .and_then(|s| parse_hex_u64(s).ok());
-        Ok(Some((hash.to_string(), ts)))
+        let ts = header.timestamp.and_then(|s| parse_hex_u64(&s).ok());
+        Ok(Some((hash, ts)))
     }
 
     /// Every log from `addresses` matching any of `topic0s`: one `eth_getLogs`, or one per group of
@@ -3075,7 +3186,7 @@ impl<T: Transport> RpcClient<T> {
         filter.insert("fromBlock".into(), json!(format!("0x{from:x}")));
         filter.insert("toBlock".into(), json!(format!("0x{to:x}")));
         let (result, answered_by) = self
-            .call_avoiding(
+            .call_avoiding::<Vec<RpcLog>>(
                 "eth_getLogs",
                 json!([Value::Object(filter)]),
                 Some(to),
@@ -3098,16 +3209,7 @@ impl<T: Transport> RpcClient<T> {
                 }
                 e
             })?;
-        let arr = result
-            .as_array()
-            .ok_or_else(|| anyhow!("eth_getLogs did not return an array"))?;
-        self.remember_log_timestamps(arr);
-        // A log a reorg took back is not on the chain, whichever call a provider marks it on (#2222).
-        let logs: Vec<Log> = arr
-            .iter()
-            .filter(|l| l.get("removed").and_then(Value::as_bool) != Some(true))
-            .map(Log::from_rpc)
-            .collect::<Result<_>>()?;
+        let logs = self.accept_logs(result)?;
         // A log outside `[from, to]` means this provider answered some other range. Dropping the
         // stray and taking the rest would read as "no logs in the range" and move the cursor past
         // blocks nobody validated (a provider answered `[m, m]` with block m-1's logs). Refuse the
@@ -3153,19 +3255,44 @@ impl<T: Transport> RpcClient<T> {
         Ok((kept, answered_by))
     }
 
+    /// The logs of an `eth_getLogs` result that are on the chain, noting the timestamps they carry.
+    fn accept_logs(&self, result: Answer<Vec<RpcLog>>) -> Result<Vec<Log>> {
+        // A log a reorg took back is not on the chain, whichever call a provider marks it on (#2222).
+        let arr = match result {
+            Answer::Typed(wire) => {
+                self.remember_log_timestamps(
+                    wire.iter()
+                        .filter(|l| !l.removed)
+                        .filter_map(|l| Some((l.log.block_number, l.block_timestamp?))),
+                );
+                return Ok(wire
+                    .into_iter()
+                    .filter(|l| !l.removed)
+                    .map(|l| l.log)
+                    .collect());
+            }
+            Answer::Irregular(v) => v,
+        };
+        let arr = arr
+            .as_array()
+            .ok_or_else(|| anyhow!("eth_getLogs did not return an array"))?;
+        let present = || {
+            arr.iter()
+                .filter(|l| l.get("removed").and_then(Value::as_bool) != Some(true))
+        };
+        self.remember_log_timestamps(present().filter_map(|l| {
+            let block = parse_hex_u64(l.get("blockNumber")?.as_str()?).ok()?;
+            let ts = parse_hex_u64(l.get("blockTimestamp")?.as_str()?).ok()?;
+            Some((block, ts))
+        }));
+        present().map(Log::from_rpc).collect()
+    }
+
     /// Nodes that carry `blockTimestamp` on each log (execution-apis, 2025) answer the header
     /// `block_timestamps` would otherwise buy per block: on a backfill, most of the RPC bill.
-    fn remember_log_timestamps(&self, logs: &[Value]) {
-        let found: HashMap<u64, u64> = logs
-            .iter()
-            .filter(|l| l.get("removed").and_then(Value::as_bool) != Some(true))
-            .filter_map(|l| {
-                let block = parse_hex_u64(l.get("blockNumber")?.as_str()?).ok()?;
-                let ts = parse_hex_u64(l.get("blockTimestamp")?.as_str()?).ok()?;
-                // arb1.arbitrum.io sends `0x0` on every log: absent, not the epoch.
-                (ts != 0).then_some((block, ts))
-            })
-            .collect();
+    fn remember_log_timestamps(&self, logs: impl Iterator<Item = (u64, u64)>) {
+        // arb1.arbitrum.io sends `0x0` on every log: absent, not the epoch.
+        let found: HashMap<u64, u64> = logs.filter(|&(_, ts)| ts != 0).collect();
         if found.is_empty() {
             return;
         }
