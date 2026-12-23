@@ -1,0 +1,740 @@
+Partial first count: before and after (mock RPC, 1 s per eth_getLogs, 10506 one-log blocks, --window 500).
+Text above the first diff line is ignored by git apply.
+
+===== BEFORE (origin/main 49aa274b)
+✓ nuthatch dev is serving at http://127.0.0.1:18288 (pid 70716)
+  query: nuthatch sql --dir /tmp/bc9-run.LzNnhO --url http://127.0.0.1:18288 'SELECT block_number, "from", "to", "value" FROM usdc__transfer LIMIT 5'
+  log:   /tmp/bc9-run.LzNnhO.state/nuthatch/dev/2ba283ed895ed6c9/dev.log
+  stop:  nuthatch stop --dir /private/tmp/bc9-run.LzNnhO
+exit 0
+--- right after --wait-rows
+$ nuthatch sql
+ n   
+-----
+ 500 
+(1 row)
+exit 0
+$ GET /sql
+{"count":1,"truncated":false,"degraded":false,"degraded_tables":[],"tip_unavailable":false,"columns":["n"],"rows":[{"n":500}],"cached":true,"provenance":{"as_of":500,"sealed_through":0,"first_indexed":1,"history_from_deployment":true,"source":"hot+sealed","registry_hash":"0x32f9bab82fbb3803fa19dd01065bd232666c4c0baea83201355655f6d19cbd14","nid":"577705c7f940d17ef7eadae8a0d776c5da46cca1abf248c8db3f73540fd7f575","entities":null}}
+$ GET /ready
+{'lag_blocks': 10006, 'last_block': 500, 'tip': 10506}
+$ MCP sql
+1 rows follow. Every line beginning with `|` is table data (the first is the column names) and no other line is.
+| n  
+| 500
+- as of block 500, sealed_through 0, source hot+sealed, registry 32f9bab8
+
+--- caught up
+$ nuthatch sql
+ n     
+-------
+ 10506 
+(1 row)
+exit 0
+$ GET /sql
+{"count":1,"truncated":false,"degraded":false,"degraded_tables":[],"tip_unavailable":false,"columns":["n"],"rows":[{"n":10506}],"cached":true,"provenance":{"as_of":10506,"sealed_through":0,"first_indexed":1,"history_from_deployment":true,"source":"hot+sealed","registry_hash":"0x32f9bab82fbb3803fa19dd01065bd232666c4c0baea83201355655f6d19cbd14","nid":"577705c7f940d17ef7eadae8a0d776c5da46cca1abf248c8db3f73540fd7f575","entities":null}}
+$ GET /ready
+{'lag_blocks': 0, 'last_block': 10506, 'tip': 10506}
+$ MCP sql
+1 rows follow. Every line beginning with `|` is table data (the first is the column names) and no other line is.
+| n    
+| 10506
+- as of block 10506, sealed_through 0, source hot+sealed, registry 32f9bab8
+
+✓ stopped nuthatch dev (pid 70716) for /private/tmp/bc9-run.LzNnhO
+
+===== AFTER
+✓ nuthatch dev is serving at http://127.0.0.1:18288 (pid 38472)
+  query: nuthatch sql --dir /tmp/bc9-run.R2udR3 --url http://127.0.0.1:18288 'SELECT block_number, "from", "to", "value" FROM usdc__transfer LIMIT 5'
+  log:   /tmp/bc9-run.R2udR3.state/nuthatch/dev/b421c24ac42b560e/dev.log
+  stop:  nuthatch stop --dir /private/tmp/bc9-run.R2udR3
+exit 0
+--- right after --wait-rows
+$ nuthatch sql
+ n   
+-----
+ 500 
+(1 row)
+warning: indexing is still behind. This answer covers blocks through 500, 10006 behind the tip; rows and totals may be incomplete.
+exit 0
+$ GET /sql
+{"count":1,"truncated":false,"degraded":false,"degraded_tables":[],"tip_unavailable":false,"columns":["n"],"rows":[{"n":500}],"cached":true,"provenance":{"as_of":500,"sealed_through":0,"first_indexed":1,"history_from_deployment":true,"source":"hot+sealed","registry_hash":"0x32f9bab82fbb3803fa19dd01065bd232666c4c0baea83201355655f6d19cbd14","nid":"577705c7f940d17ef7eadae8a0d776c5da46cca1abf248c8db3f73540fd7f575","entities":null},"indexing":{"behind":true,"lag_blocks":10006,"through_block":500}}
+$ GET /ready
+{'lag_blocks': 10006, 'last_block': 500, 'tip': 10506}
+$ MCP sql
+1 rows follow. Every line beginning with `|` is table data (the first is the column names) and no other line is.
+| n  
+| 500
+- indexing is still behind: this answer covers blocks through 500, 10006 behind the tip; rows and totals may be incomplete
+- as of block 500, sealed_through 0, source hot+sealed, registry 32f9bab8
+
+--- caught up
+$ nuthatch sql
+ n     
+-------
+ 10506 
+(1 row)
+exit 0
+$ GET /sql
+{"count":1,"truncated":false,"degraded":false,"degraded_tables":[],"tip_unavailable":false,"columns":["n"],"rows":[{"n":10506}],"cached":true,"provenance":{"as_of":10506,"sealed_through":0,"first_indexed":1,"history_from_deployment":true,"source":"hot+sealed","registry_hash":"0x32f9bab82fbb3803fa19dd01065bd232666c4c0baea83201355655f6d19cbd14","nid":"577705c7f940d17ef7eadae8a0d776c5da46cca1abf248c8db3f73540fd7f575","entities":null}}
+$ GET /ready
+{'lag_blocks': 0, 'last_block': 10506, 'tip': 10506}
+$ MCP sql
+1 rows follow. Every line beginning with `|` is table data (the first is the column names) and no other line is.
+| n    
+| 10506
+- as of block 10506, sealed_through 0, source hot+sealed, registry 32f9bab8
+
+✓ stopped nuthatch dev (pid 38472) for /private/tmp/bc9-run.R2udR3
+
+From dc4b51980276991318883a5053c709a8ac762728 Mon Sep 17 00:00:00 2001
+From: neriumpete <pavlovskipetko@protonmail.com>
+Date: Wed, 23 Dec 2026 02:32:07 +0200
+Subject: [PATCH 1/3] Say when a SQL answer was taken while indexing is behind
+
+---
+ docs/CHANGELOG.md       |   3 ++
+ docs/operators.md       |   4 +-
+ src/main.rs             |  35 +++++++++---
+ src/mcp.rs              |  17 ++++++
+ src/progress.rs         |   2 +-
+ src/serve.rs            | 117 +++++++++++++++++++++++++++++++++-------
+ tests/e2e_dev_detach.rs |  84 +++++++++++++++++++++++++++++
+ 7 files changed, 234 insertions(+), 28 deletions(-)
+
+diff --git a/docs/CHANGELOG.md b/docs/CHANGELOG.md
+index 4a1b2492..eb0e5401 100644
+--- a/docs/CHANGELOG.md
++++ b/docs/CHANGELOG.md
+@@ -2,6 +2,9 @@
+ 
+ ## Unreleased
+ 
++- A SQL answer given while indexing is more than 50 blocks behind says so: `/sql` and `/q/{name}` add
++  `indexing` (`lag_blocks`, `through_block`), and `nuthatch sql` and the MCP `sql` tool warn. Rows and
++  exit codes are unchanged.
+ - Foreground single-nest `nuthatch dev` now checks for omitted logs against the newest eight
+   blocks' `logsBloom`, with up to two re-asks. Use `--bloom-check 0` to disable the check or
+   `--bloom-check [N]` to cover all windows. Detached `dev` still requires the flag (#3370).
+diff --git a/docs/operators.md b/docs/operators.md
+index 34c58e91..341428a1 100644
+--- a/docs/operators.md
++++ b/docs/operators.md
+@@ -1225,7 +1225,7 @@ Per-nest routes. In a runtime they are prefixed: `/<name>/sql`, `/<name>/tables`
+ | `GET /metrics` | Prometheus text exposition |
+ | `GET /tables`, `GET /table/{name}` | schema and recent rows, merged hot and cold; `"degraded": true` and the table in `degraded_tables`, as on `/sql`, when the sealed rows could not be read |
+ | `GET /schema` | the full data model |
+-| `GET /sql?q=…`, `POST /sql` | read-only analytical SQL over hot and sealed data; `POST` takes `{"q": "…", "max_rows": n}` as its body and answers exactly as `GET` does; `at_block=N` or `at_time=<unix seconds>` answers over the facts as they stood then, placed as `/at` places a time, with authored entities left out because they hold only the present (#2942); the answer carries `cached`, `degraded`, `tip_unavailable` and a `provenance` block (`as_of`, `sealed_through`, `first_indexed`, `history_from_deployment`, `nid`, `registry_hash`; the two lower-bound fields are the ones `/ready` and `GET /` carry). With `Accept: application/vnd.apache.arrow.stream`, or `format=arrow` in the query or the body, the rows come back as an Arrow IPC stream and the rest of that envelope as JSON in the `x-nuthatch-answer` header, under the same caps (RFC-0079); a refusal is JSON either way |
++| `GET /sql?q=…`, `POST /sql` | read-only analytical SQL over hot and sealed data; `POST` takes `{"q": "…", "max_rows": n}` as its body and answers exactly as `GET` does; `at_block=N` or `at_time=<unix seconds>` answers over the facts as they stood then, placed as `/at` places a time, with authored entities left out because they hold only the present (#2942); the answer carries `cached`, `degraded`, `tip_unavailable` and a `provenance` block (`as_of`, `sealed_through`, `first_indexed`, `history_from_deployment`, `nid`, `registry_hash`; the two lower-bound fields are the ones `/ready` and `GET /` carry). While the cursor is more than 50 blocks short of the tip (of finality under `--finality-only`) when the query starts, the answer also carries `indexing` (`behind`, `lag_blocks` as on `/ready`, `through_block`), and `nuthatch sql` and the MCP `sql` tool say so: rows and totals may be incomplete. With `Accept: application/vnd.apache.arrow.stream`, or `format=arrow` in the query or the body, the rows come back as an Arrow IPC stream and the rest of that envelope as JSON in the `x-nuthatch-answer` header, under the same caps (RFC-0079); a refusal is JSON either way |
+ | `GET /explain`, `POST /explain` | binds caller-supplied SQL without running it (`valid`, `note`); guarded like `/sql` |
+ | `GET /diff` | what happened in a range (`from`, `to`), a `block`, or a `tx` with its `block`: the document `nuthatch diff --format json` prints, or `format=text`/`markdown`; `flow=true` for the token flow. One `/sql` permit per diff, `/sql`'s hot-row ceilings and its 30 s budget; refused on a mount whose `sql` mode is not `open` (RFC-0071). A diff whose read passes 500,000 distinct (token, from, to) edges is refused. An address-history nest under `nuthatch dev` serves the same route over its watched addresses' rows, read from one snapshot of its store, under the same permit count and 30 s budget; a directory of chains serves none |
+ | `GET /queries`, `GET /q/{name}`, `POST /q/{name}` | the mount's `sql` mode (`open`, `allowlist`, `deny`) and its declared queries (RFC-0034), and one of them by name; `POST` takes the arguments as a JSON object. `Accept: application/vnd.apache.arrow.stream` answers in Arrow as `/sql` does; there is no `format=arrow` here, since the query string carries the query's own parameters |
+@@ -1250,7 +1250,7 @@ curl -G localhost:8288/sql --data-urlencode 'q=SELECT * FROM weth__transfer' \
+ The body is one Arrow IPC stream (`application/vnd.apache.arrow.stream`): the schema, then the
+ batches, readable by pyarrow, Polars, DuckDB, DataFusion or Arrow JS. The `x-nuthatch-answer` header
+ is the JSON envelope less `rows`, escaped to ASCII: `columns`, `count`, `truncated`, `degraded`,
+-`degraded_tables`, `tip_unavailable`, `cached` and `provenance`, as the JSON answer carries them. The rows are
++`degraded_tables`, `tip_unavailable`, `cached`, `provenance` and, while behind, `indexing`, as the JSON answer carries them. The rows are
+ the JSON answer's, in the same order: decoded and encoded as `/sql` encodes JSON, an Arrow answer
+ equals the JSON one row for row, and a test holds that over sealed and hot rows on `/sql` and
+ `/q/{name}`. What differs is type, not value: 256-bit integers are the same decimal text (`Utf8`),
+diff --git a/src/main.rs b/src/main.rs
+index 59d17e64..ba11d65d 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -780,7 +780,7 @@ async fn run_sql(args: cli::SqlArgs) -> Result<()> {
+     let backend = SqlBackend::open(&args.dir, &args.url).await?;
+     match args.query.clone() {
+         Some(query) => {
+-            let out = backend.query(&query).await?;
++            let (out, behind) = backend.query_noting_lag(&query).await?;
+             if args.json {
+                 for row in &out.rows {
+                     println!("{row}");
+@@ -789,6 +789,9 @@ async fn run_sql(args: cli::SqlArgs) -> Result<()> {
+                 print_table(&out);
+             }
+             report_caveats(&out);
++            if let Some(line) = behind {
++                eprintln!("{line}");
++            }
+             Ok(())
+         }
+         None => repl(backend).await,
+@@ -1291,6 +1294,15 @@ impl SqlBackend {
+     /// `degraded_tables`) survive the local/HTTP split instead of being flattened away at the boundary
+     /// - the HTTP branch reconstructs them from the JSON the node already sends.
+     async fn query(&self, sql: &str) -> Result<analytics::QueryOutput> {
++        Ok(self.query_noting_lag(sql).await?.0)
++    }
++
++    /// [`Self::query`], with the line to print when the running node says it is still behind. A
++    /// local store has no tip to compare against, so it says nothing.
++    async fn query_noting_lag(
++        &self,
++        sql: &str,
++    ) -> Result<(analytics::QueryOutput, Option<String>)> {
+         match self {
+             SqlBackend::Local { dir, store } => {
+                 // Live tip ∪ sealed history, disjoint by the sealed watermark (COR-1).
+@@ -1352,7 +1364,7 @@ impl SqlBackend {
+                 ) {
+                     Ok(mut out) => {
+                         out.tip_unavailable = tip_unavailable;
+-                        Ok(out)
++                        Ok((out, None))
+                     }
+                     Err(e) => {
+                         // Errors as prompts (RFC-0016 §3), same as the HTTP path: classify against the
+@@ -1467,7 +1479,14 @@ impl SqlBackend {
+                             .collect()
+                     })
+                     .unwrap_or_default();
+-                Ok(analytics::QueryOutput {
++                let behind = body.get("indexing").map(|i| {
++                    format!(
++                        "warning: indexing is still behind. This answer covers blocks through {}, {} \
++                         behind the tip; rows and totals may be incomplete.",
++                        i["through_block"], i["lag_blocks"]
++                    )
++                });
++                let out = analytics::QueryOutput {
+                     rows,
+                     columns,
+                     truncated,
+@@ -1481,7 +1500,8 @@ impl SqlBackend {
+                     segments: None,
+                     scan_bound: None,
+                     ipc: None,
+-                })
++                };
++                Ok((out, behind))
+             }
+         }
+     }
+@@ -1508,10 +1528,13 @@ async fn repl(backend: SqlBackend) -> Result<()> {
+                     continue;
+                 }
+                 // A query error is printed, never fatal - the session stays open.
+-                match backend.query(line).await {
+-                    Ok(out) => {
++                match backend.query_noting_lag(line).await {
++                    Ok((out, behind)) => {
+                         print_table(&out);
+                         report_caveats(&out);
++                        if let Some(line) = behind {
++                            eprintln!("{line}");
++                        }
+                     }
+                     Err(e) => eprintln!("error: {e:#}"),
+                 }
+diff --git a/src/mcp.rs b/src/mcp.rs
+index fa54edd1..dff99af2 100644
+--- a/src/mcp.rs
++++ b/src/mcp.rs
+@@ -1526,6 +1526,13 @@ fn format_sql_result(raw: &str, limit: u64) -> String {
+     if !notice.is_empty() {
+         out.push_str(&format!("\n… {}\n", notice.trim_start()));
+     }
++    if let Some(i) = v.get("indexing") {
++        out.push_str(&format!(
++            "- indexing is still behind: this answer covers blocks through {}, {} behind the tip; \
++             rows and totals may be incomplete\n",
++            i["through_block"], i["lag_blocks"]
++        ));
++    }
+     if let Some(p) = v.get("provenance") {
+         let as_of = p
+             .get("as_of")
+@@ -2226,6 +2233,16 @@ mod tests {
+         assert!(tools.iter().any(|t| t["name"] == "exposure"));
+     }
+ 
++    #[test]
++    fn a_sql_result_says_when_indexing_is_still_behind() {
++        let raw = r#"{"count":1,"truncated":false,"rows":[{"n":500}],"indexing":{"behind":true,"lag_blocks":10006,"through_block":500}}"#;
++        let text = format_sql_result(raw, 200);
++        assert!(
++            text.contains("still behind: this answer covers blocks through 500, 10006 behind"),
++            "{text}"
++        );
++    }
++
+     #[test]
+     fn tool_and_prompt_surface_follows_shape() {
+         let names = |v: &Value| {
+diff --git a/src/progress.rs b/src/progress.rs
+index ffd6081b..5ce0e8fd 100644
+--- a/src/progress.rs
++++ b/src/progress.rs
+@@ -220,7 +220,7 @@ const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(60);
+ 
+ /// Behind the tip by more than this many blocks, and not closing the gap between two heartbeats, the
+ /// nest is not catching up. Under it, a few blocks of lag is ordinary tip-following.
+-const NOT_CATCHING_UP_BLOCKS: u64 = 50;
++pub(crate) const NOT_CATCHING_UP_BLOCKS: u64 = 50;
+ 
+ /// What to say when a nest is not catching up. The bundled public endpoints are shared and
+ /// rate-limited, and on a busy contract or a fast chain (Base) they cannot keep pace with the tip.
+diff --git a/src/serve.rs b/src/serve.rs
+index f218375f..2aa66b61 100644
+--- a/src/serve.rs
++++ b/src/serve.rs
+@@ -2365,6 +2365,53 @@ fn sealed_first_block(dir: &std::path::Path) -> Option<u64> {
+     })
+ }
+ 
++/// Before its first commit a cursor stands just below its start block, not at block 0: a nest
++/// waiting for finality to reach its start is not the whole chain behind.
++fn cursor_position(s: &AppState, last: u64) -> u64 {
++    if last != 0 {
++        return last;
++    }
++    s.store
++        .get_meta(crate::indexer::START_BLOCK_KEY)
++        .ok()
++        .flatten()
++        .and_then(|v| v.parse::<u64>().ok())
++        .map_or(0, |start| start.saturating_sub(1))
++}
++
++/// What a SQL answer says when the cursor had not reached the tip as the query began, so a short
++/// count is not read as the whole one. Read before the query: its rows cover at least this far.
++fn indexing_behind(s: &AppState) -> Option<Value> {
++    use crate::metrics::METRICS;
++    let (tip, last, ceiling) = match &s.runtime_health {
++        Some((name, _)) => {
++            let m = METRICS.nest(name);
++            (m.tip(), m.last_block(), m.ceiling())
++        }
++        None => (
++            METRICS.tip_height(),
++            METRICS.last_block(),
++            METRICS.ceiling(),
++        ),
++    };
++    // Seal-direct fills segments before `last_block` moves.
++    let position = cursor_position(s, last).max(s.store.sealed_through());
++    behind_note(tip, position, ceiling)
++}
++
++/// `lag_blocks` is `/ready`'s. Judged against the ceiling where there is one, since a
++/// `--finality-only` nest waiting at finality has nothing left to index.
++fn behind_note(tip: u64, position: u64, ceiling: u64) -> Option<Value> {
++    let target = if ceiling == 0 { tip } else { ceiling };
++    (target.saturating_sub(position) > crate::progress::NOT_CATCHING_UP_BLOCKS).then(|| {
++        json!({
++            "behind": true,
++            "lag_blocks": tip.saturating_sub(position),
++            "through_block": position,
++        })
++    })
++}
++
+ /// Compute [`NestReadiness`] for one nest. See that type for why it is not inline in [`ready`].
+ pub(crate) fn nest_readiness(s: &AppState) -> NestReadiness {
+     use crate::metrics::{now_unix, METRICS};
+@@ -2428,18 +2475,7 @@ pub(crate) fn nest_readiness(s: &AppState) -> NestReadiness {
+     ) = seal_direct;
+     let now = now_unix();
+     let age = (last_poll != 0).then(|| now.saturating_sub(last_poll));
+-    // Before its first commit a cursor stands just below its start block, not at block 0: a nest
+-    // waiting for finality to reach its start is not the whole chain behind.
+-    let position = if last == 0 {
+-        s.store
+-            .get_meta(crate::indexer::START_BLOCK_KEY)
+-            .ok()
+-            .flatten()
+-            .and_then(|v| v.parse::<u64>().ok())
+-            .map_or(0, |start| start.saturating_sub(1))
+-    } else {
+-        last
+-    };
++    let position = cursor_position(s, last);
+     let lag = tip.saturating_sub(position);
+     // A wedge is judged against where the cursor may go: under `--finality-only` that is the finality
+     // boundary, and one waiting there for the next finalized block is caught up (#1575).
+@@ -5031,6 +5067,7 @@ async fn named_query_answer(
+             }
+         }
+     }
++    let behind = indexing_behind(&s);
+     // `Accept` alone asks for Arrow here: the query string carries the query's own parameters.
+     let arrow = wants_arrow(&headers, None);
+     let mut run = match named_scan(&s, sql.clone(), pin, true, arrow).await {
+@@ -5077,7 +5114,7 @@ async fn named_query_answer(
+             .observe_named_scan(bound.cold_bytes.saturating_add(bound.hot_bytes));
+     }
+     if let Some(ipc) = run.out.ipc.take() {
+-        return arrow_response(&s, &run.out, ipc, &run.watermarks, run.provenance);
++        return arrow_response(&s, &run.out, ipc, &run.watermarks, run.provenance, behind);
+     }
+     sql_response(
+         &s,
+@@ -5086,6 +5123,7 @@ async fn named_query_answer(
+         &run.watermarks,
+         run.provenance,
+         false,
++        behind,
+     )
+ }
+ 
+@@ -5657,6 +5695,7 @@ fn remembered(
+     s: &AppState,
+     sql: &str,
+     max_rows: usize,
++    behind: Option<Value>,
+ ) -> std::result::Result<
+     axum::response::Response,
+     Option<(
+@@ -5714,6 +5753,7 @@ fn remembered(
+                     &hit.watermarks,
+                     (as_of, sealed_through),
+                     true,
++                    behind,
+                 ));
+             }
+         }
+@@ -5788,6 +5828,11 @@ async fn run_sql_query_at(
+         .max_rows
+         .unwrap_or(s.limits.max_rows)
+         .clamp(1, s.limits.max_rows);
++    // A query at a past block is complete however far the cursor has to go.
++    let behind = match historical_block {
++        Some(_) => None,
++        None => indexing_behind(&s),
++    };
+     // The deterministic memo (#1186): the identity of this answer is the statement plus every input
+     // it reads - the served segments, the hot rows' generation, entity watermarks, authored files. A
+     // remembered answer for that identity is the answer, and it is returned before the permit gate,
+@@ -5813,10 +5858,13 @@ async fn run_sql_query_at(
+         };
+         let (st, sql) = (s.clone(), q.q.clone());
+         let scope = crate::metrics::serving_scope();
++        let behind_hit = behind.clone();
+         // `cost::`'s, so a remembered answer's rows reach the request's meter (#3095).
+         match crate::cost::spawn_blocking(move || {
+             let _slot = slot;
+-            crate::metrics::within_serving_scope(scope, || remembered(&st, &sql, max_rows))
++            crate::metrics::within_serving_scope(scope, || {
++                remembered(&st, &sql, max_rows, behind_hit)
++            })
+         })
+         .await
+         {
+@@ -5998,7 +6046,7 @@ async fn run_sql_query_at(
+         Ok(Ok((mut out, watermarks, after, as_of))) => {
+             let provenance = (as_of, after.1);
+             if let Some(ipc) = out.ipc.take() {
+-                return arrow_response(&s, &out, ipc, &watermarks, provenance);
++                return arrow_response(&s, &out, ipc, &watermarks, provenance, behind);
+             }
+             if let Some((key, generation, sealed, before)) = memo {
+                 if after.0 == Some(generation) && after.2 == Some(sealed) && watermarks == before {
+@@ -6014,6 +6062,7 @@ async fn run_sql_query_at(
+                 &watermarks,
+                 provenance,
+                 false,
++                behind,
+             )
+         }
+         Ok(Err(e)) => sql_error_response(&s, e, &q.q),
+@@ -6621,6 +6670,7 @@ fn sql_facts_envelope(
+     watermarks: &crate::entity_view::Watermarks,
+     (as_of, sealed_through): (Option<u64>, u64),
+     cached: bool,
++    behind: Option<Value>,
+     rows: Value,
+ ) -> Value {
+     crate::cost::result_rows(count as u64);
+@@ -6641,7 +6691,7 @@ fn sql_facts_envelope(
+                 .filter(|n| names.contains(&n.to_ascii_lowercase())),
+         );
+     }
+-    answer::sql_envelope(
++    let mut envelope = answer::sql_envelope(
+         &answer::SqlFacts {
+             count,
+             truncated: out.truncated,
+@@ -6665,7 +6715,11 @@ fn sql_facts_envelope(
+             segments: out.segments.as_deref(),
+         },
+         rows,
+-    )
++    );
++    if let Some(behind) = behind {
++        envelope["indexing"] = behind;
++    }
++    envelope
+ }
+ 
+ /// The header an Arrow answer's envelope travels in: its facts, less the rows, which are the body.
+@@ -6680,9 +6734,18 @@ fn arrow_response(
+     ipc: crate::engine::Ipc,
+     watermarks: &crate::entity_view::Watermarks,
+     provenance: (Option<u64>, u64),
++    behind: Option<Value>,
+ ) -> axum::response::Response {
+-    let mut envelope =
+-        sql_facts_envelope(s, out, ipc.rows, watermarks, provenance, false, Value::Null);
++    let mut envelope = sql_facts_envelope(
++        s,
++        out,
++        ipc.rows,
++        watermarks,
++        provenance,
++        false,
++        behind,
++        Value::Null,
++    );
+     if let Some(o) = envelope.as_object_mut() {
+         o.remove("rows");
+     }
+@@ -6725,6 +6788,7 @@ fn sql_response(
+     watermarks: &crate::entity_view::Watermarks,
+     (as_of, sealed_through): (Option<u64>, u64),
+     cached: bool,
++    behind: Option<Value>,
+ ) -> axum::response::Response {
+     let response = sql_facts_envelope(
+         s,
+@@ -6733,6 +6797,7 @@ fn sql_response(
+         watermarks,
+         (as_of, sealed_through),
+         cached,
++        behind,
+         match rows {
+             SqlRows::Values(v) => json!(v),
+             // Written in place when the body is serialized, below.
+@@ -7343,6 +7408,20 @@ fn hot_held_while_running() -> &'static HotHeld {
+ #[cfg(test)]
+ mod tests {
+     use super::*;
++
++    #[test]
++    fn an_answer_is_called_behind_only_past_ordinary_tip_lag() {
++        assert_eq!(behind_note(1000, 950, 0), None);
++        assert_eq!(
++            behind_note(1000, 949, 0),
++            Some(json!({"behind": true, "lag_blocks": 51, "through_block": 949}))
++        );
++        // `--finality-only`, waiting at finality: caught up.
++        assert_eq!(behind_note(1000, 900, 900), None);
++        assert_eq!(behind_note(1000, 800, 900).unwrap()["lag_blocks"], 200);
++        // No tip known.
++        assert_eq!(behind_note(0, 500, 0), None);
++    }
+     use crate::store::Store;
+ 
+     /// #2600, #2612: a delta's rows are projected whole whatever the route's row and byte caps, and
+diff --git a/tests/e2e_dev_detach.rs b/tests/e2e_dev_detach.rs
+index 823fbc29..212f9d21 100644
+--- a/tests/e2e_dev_detach.rs
++++ b/tests/e2e_dev_detach.rs
+@@ -709,3 +709,87 @@ fn wait_rows_times_out_with_its_own_code_and_leaves_the_nest_running() {
+     let (code, _, stderr) = nuthatch(state.path(), &["stop", "--dir", dir]);
+     assert_eq!(code, 0, "the nest was left running: {stderr}");
+ }
++
++/// A count taken while the backfill is still running says so, and says nothing once it has caught up.
++#[test]
++fn a_sql_answer_says_when_indexing_is_still_behind() {
++    use std::sync::atomic::{AtomicBool, Ordering};
++    use std::sync::Arc;
++    use std::time::{Duration, Instant};
++
++    let release = Arc::new(AtomicBool::new(false));
++    let released = release.clone();
++    // Logs past block 100 are refused until released, so the cursor stops short of the tip.
++    let rpc = serve_rpc_with_answer(move |req| {
++        if req["method"] == "eth_getLogs"
++            && parse(&req["params"][0]["toBlock"]) > 100
++            && !released.load(Ordering::Relaxed)
++        {
++            return json!({"jsonrpc": "2.0", "id": req["id"].clone(),
++                "error": {"code": -32000, "message": "try again"}});
++        }
++        answer(req, 42_161, true)
++    });
++    let nest = tempfile::tempdir().unwrap();
++    let state = tempfile::tempdir().unwrap();
++    scaffold_nest(nest.path(), "usdc", USDC);
++    let dir = nest.path().to_str().unwrap();
++    let listen = format!("127.0.0.1:{}", free_port());
++    let url = format!("http://{listen}");
++
++    let (code, out, err) = nuthatch(
++        state.path(),
++        &[
++            "dev",
++            "--dir",
++            dir,
++            "--rpc",
++            &rpc,
++            "--listen",
++            &listen,
++            "--window",
++            "50",
++            "--concurrency",
++            "1",
++            "--no-admin",
++            "--detach",
++            "--wait-rows",
++            "--json",
++        ],
++    );
++    assert_eq!(code, 0, "{out}{err}");
++    let started: Value = serde_json::from_str(out.trim()).unwrap();
++    let _reap = Reap(started["pid"].as_u64().unwrap());
++
++    let count = "SELECT%20count(*)%20AS%20n%20FROM%20usdc__transfer";
++    let behind = get_json(&listen, &format!("/sql?q={count}"));
++    let note = &behind["indexing"];
++    assert_eq!(note["behind"], true, "{behind}");
++    let through = note["through_block"].as_u64().unwrap();
++    assert!(through <= 100, "{behind}");
++    assert_eq!(note["lag_blocks"], TIP - through, "{behind}");
++
++    let again = get_json(&listen, &format!("/sql?q={count}"));
++    assert_eq!(again["cached"], true, "{again}");
++    assert_eq!(again["indexing"]["behind"], true, "{again}");
++
++    let query = "SELECT count(*) AS n FROM usdc__transfer";
++    let sql = ["sql", "--dir", dir, "--url", &url, "--json", query];
++    let (code, out, err) = nuthatch(state.path(), &sql);
++    assert_eq!(code, 0, "{err}");
++    assert_eq!(out.lines().count(), 1, "{out}");
++    assert!(err.contains("indexing is still behind"), "{err}");
++
++    release.store(true, Ordering::Relaxed);
++    let deadline = Instant::now() + Duration::from_secs(60);
++    while get_ready(&listen)["lag_blocks"] != 0 {
++        assert!(Instant::now() < deadline, "never caught up");
++        std::thread::sleep(Duration::from_millis(100));
++    }
++    let whole = get_json(&listen, &format!("/sql?q={count}"));
++    assert_eq!(whole["rows"][0]["n"], TIP, "{whole}");
++    assert!(whole.get("indexing").is_none(), "{whole}");
++    let (code, _, err) = nuthatch(state.path(), &sql);
++    assert_eq!(code, 0, "{err}");
++    assert!(!err.contains("still behind"), "{err}");
++}
+-- 
+2.50.1 (Apple Git-155)
+
+
+From ff7c777b5b61c39d7b2387d358c11757ac5d2464 Mon Sep 17 00:00:00 2001
+From: neriumpete <pavlovskipetko@protonmail.com>
+Date: Wed, 23 Dec 2026 02:48:56 +0200
+Subject: [PATCH 2/3] Keep sql_facts_envelope under the argument lint
+
+---
+ src/serve.rs | 26 ++++++++++----------------
+ 1 file changed, 10 insertions(+), 16 deletions(-)
+
+diff --git a/src/serve.rs b/src/serve.rs
+index 2aa66b61..d977e1e9 100644
+--- a/src/serve.rs
++++ b/src/serve.rs
+@@ -6670,7 +6670,6 @@ fn sql_facts_envelope(
+     watermarks: &crate::entity_view::Watermarks,
+     (as_of, sealed_through): (Option<u64>, u64),
+     cached: bool,
+-    behind: Option<Value>,
+     rows: Value,
+ ) -> Value {
+     crate::cost::result_rows(count as u64);
+@@ -6691,7 +6690,7 @@ fn sql_facts_envelope(
+                 .filter(|n| names.contains(&n.to_ascii_lowercase())),
+         );
+     }
+-    let mut envelope = answer::sql_envelope(
++    answer::sql_envelope(
+         &answer::SqlFacts {
+             count,
+             truncated: out.truncated,
+@@ -6715,11 +6714,13 @@ fn sql_facts_envelope(
+             segments: out.segments.as_deref(),
+         },
+         rows,
+-    );
++    )
++}
++
++fn note_behind(envelope: &mut Value, behind: Option<Value>) {
+     if let Some(behind) = behind {
+         envelope["indexing"] = behind;
+     }
+-    envelope
+ }
+ 
+ /// The header an Arrow answer's envelope travels in: its facts, less the rows, which are the body.
+@@ -6736,16 +6737,9 @@ fn arrow_response(
+     provenance: (Option<u64>, u64),
+     behind: Option<Value>,
+ ) -> axum::response::Response {
+-    let mut envelope = sql_facts_envelope(
+-        s,
+-        out,
+-        ipc.rows,
+-        watermarks,
+-        provenance,
+-        false,
+-        behind,
+-        Value::Null,
+-    );
++    let mut envelope =
++        sql_facts_envelope(s, out, ipc.rows, watermarks, provenance, false, Value::Null);
++    note_behind(&mut envelope, behind);
+     if let Some(o) = envelope.as_object_mut() {
+         o.remove("rows");
+     }
+@@ -6790,20 +6784,20 @@ fn sql_response(
+     cached: bool,
+     behind: Option<Value>,
+ ) -> axum::response::Response {
+-    let response = sql_facts_envelope(
++    let mut response = sql_facts_envelope(
+         s,
+         out,
+         rows.count(),
+         watermarks,
+         (as_of, sealed_through),
+         cached,
+-        behind,
+         match rows {
+             SqlRows::Values(v) => json!(v),
+             // Written in place when the body is serialized, below.
+             SqlRows::Serialized { .. } => Value::Null,
+         },
+     );
++    note_behind(&mut response, behind);
+     // Room for the body is taken before a remembered one is copied, and after a computed one,
+     // already bounded by the permit that computed it, is serialized (#2212).
+     let full = |why| refused(s, why, "SQL response bytes in flight");
+-- 
+2.50.1 (Apple Git-155)
+
+
+From 328674782569cd06c926ee69117119ba77519443 Mon Sep 17 00:00:00 2001
+From: neriumpete <pavlovskipetko@protonmail.com>
+Date: Wed, 23 Dec 2026 02:49:51 +0200
+Subject: [PATCH 3/3] Note the three tests that fail on main on the macOS
+ worker
+
+---
+ CLAUDE.md | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/CLAUDE.md b/CLAUDE.md
+index ca501c14..fc5d9fa4 100644
+--- a/CLAUDE.md
++++ b/CLAUDE.md
+@@ -174,3 +174,4 @@ Notes from finished jobs, one line each, oldest first. Agents add one line at th
+ - 2026-12-10: a floor test stayed green with one of three call sites reverted; revert each site alone, and give co-tenants different floors.
+ - 2026-12-10: a new meta key a node records at start also needs writing in `embed/plain`; `yatr plain-module` plus the `hosts/node/mirror.mjs --follow` leg shows it without browsers.
+ - 2026-12-22: one `curl` probe blamed `eth_getCode` for `init`'s 20 s hang; logging the failing method over 8 real runs showed three methods and widened the fix.
++- 2026-12-23: two `mcp::authoring` tests and one `pr_review_harness` test fail on untouched main on the macOS worker; run them on a base worktree before blaming the diff.
+-- 
+2.50.1 (Apple Git-155)
+
