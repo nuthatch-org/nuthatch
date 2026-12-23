@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Run through `npx -y nuthatch-indexer`, the commands quoted in errors, `--json`'s `next`, and the
+  `init` and `dev` notes are now spelt that way too, not as a bare `nuthatch` that is not on `PATH`
+  (#3392).
 - Foreground single-nest `nuthatch dev` now checks for omitted logs against the newest eight
   blocks' `logsBloom`, with up to two re-asks. Use `--bloom-check 0` to disable the check or
   `--bloom-check [N]` to cover all windows. Detached `dev` still requires the flag (#3370).
