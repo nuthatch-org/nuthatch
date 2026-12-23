@@ -1,0 +1,46 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 229952d..39af6d3 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -93,6 +93,7 @@ path = "tests/crash_points.rs"
+ required-features = ["crash-points"]
+ 
+ [dependencies]
++dhat = "0.3"
+ # graph-node's own pluralisation, so a generated root field name matches it by construction rather
+ # than by a rule reimplemented here (`graph/src/data/graphql/ext.rs:360` calls `to_plural`).
+ # BSD-2-Clause, already on deny.toml's allowlist, pure Rust - no effect on the static binary.
+@@ -264,7 +265,8 @@ debug = "line-tables-only"
+ 
+ [profile.release]
+ lto = "thin"
+-strip = true
++strip = false
++debug = "line-tables-only"
+ 
+ # What the release workflow ships. CI and the footprint gates build the thin `release` profile.
+ # No `panic = "abort"`: dbsp and folds rely on catch_unwind.
+diff --git a/src/main.rs b/src/main.rs
+index 59d17e6..14d6ff5 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -14,9 +14,8 @@
+ // statements the process held 1.72 GB with a 2 GB engine pool and never gave it back, and in a day
+ // it reached 7 GB and was throttled (2026-10-02). jemalloc peaked at 1.28 GB on the same four and
+ // was at 0.95 GB twenty seconds later.
+-#[cfg(all(target_os = "linux", not(target_env = "musl")))]
+ #[global_allocator]
+-static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
++static GLOBAL: dhat::Alloc = dhat::Alloc;
+ 
+ // With transparent huge pages on (Debian's default), pages jemalloc purged stayed resident inside
+ // their huge pages: the allocations nest peaked at 2435 MiB with jemalloc holding 1527 (#1773).
+@@ -37,6 +36,8 @@ use std::io::{IsTerminal as _, Write as _};
+ 
+ #[tokio::main]
+ async fn main() -> Result<()> {
++    let _dhat = dhat::Profiler::builder().trim_backtraces(Some(48)).build();
++
+     // The bare top-level help invocations (clap treats `-h`/`--help`/`help` as equivalent here) get
+     // the grouped `Commands:` listing (#674) instead of clap's flat one. Anything else - subcommand
+     // help, parse errors, `-V` - still goes through `Cli::parse()` untouched.

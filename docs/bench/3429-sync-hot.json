@@ -1,0 +1,30 @@
+{
+  "bench": "backfill",
+  "label": null,
+  "nest": "usdc-120",
+  "chain": "mainnet",
+  "from_block": 26680000,
+  "to_block": 26682999,
+  "blocks": 3000,
+  "initial_window": 20,
+  "window_adaptive": true,
+  "seal_direct": false,
+  "concurrency": 1,
+  "runs": 1,
+  "events": 272904,
+  "wall_clock_s": 65.36,
+  "events_per_sec": 4175.32,
+  "peak_rss_mb": 178,
+  "rpc_requests": 138,
+  "factory": false,
+  "children": 0,
+  "calls_declared": 0,
+  "calls_resolved": 0,
+  "events_declared": [
+    "Transfer"
+  ],
+  "commit": "b005ec5b",
+  "provider": "eth-pokt.nodies.app",
+  "hardware": "18 cores, 48 GB RAM",
+  "work_backing": "disk"
+}

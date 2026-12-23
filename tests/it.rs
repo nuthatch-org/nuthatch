@@ -220,6 +220,8 @@ mod port_emit;
 mod port_report;
 #[path = "pr_review_harness.rs"]
 mod pr_review_harness;
+#[path = "profile_summary_script.rs"]
+mod profile_summary_script;
 #[path = "reading_published_nest.rs"]
 mod reading_published_nest;
 #[path = "release_download_ledger.rs"]

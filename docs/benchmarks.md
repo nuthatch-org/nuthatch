@@ -10,6 +10,8 @@ the build when a citation on this page has no such file, or when the file is mis
 This page documents the harness and the pinned workloads; the baseline matrix is filled in from
 real runs (an endpoint retaining historical logs is needed for the historical ranges).
 
+Where the time and the allocations go within a backfill is in [profiling-sync.md](profiling-sync.md).
+
 ## The harness
 
 ```sh

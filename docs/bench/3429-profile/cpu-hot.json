@@ -1,0 +1,48 @@
+{
+  "samples_on_cpu": 1308,
+  "samples_disk_wait": 526,
+  "samples_bench_rss_sampler": 1346,
+  "top_self": [
+    {
+      "function": "_platform_memmove",
+      "percent": 8.9,
+      "called_from": "nuthatch_core::redb_store::Store<F>::commit_window_with"
+    },
+    {
+      "function": "pwrite",
+      "percent": 7.5,
+      "called_from": "nuthatch_core::redb_store::Store<F>::commit_fed::_{{closure}}"
+    },
+    {
+      "function": "_xzm_free",
+      "percent": 7.3,
+      "called_from": "nuthatch::bench::one_run::_{{closure}}"
+    }
+  ],
+  "top_nuthatch": [
+    {
+      "function": "nuthatch_core::redb_store::Store<F>::commit_window_with",
+      "percent": 13.7
+    },
+    {
+      "function": "nuthatch_core::rpc::RpcClient<T>::send_classified::_{{closure}}",
+      "percent": 13.0
+    },
+    {
+      "function": "nuthatch::bench::one_run::_{{closure}}",
+      "percent": 12.2
+    },
+    {
+      "function": "nuthatch_decode::registry::build_row",
+      "percent": 9.5
+    },
+    {
+      "function": "nuthatch_core::redb_store::Store<F>::commit_fed::_{{closure}}",
+      "percent": 8.8
+    },
+    {
+      "function": "(no nuthatch frame)",
+      "percent": 8.3
+    }
+  ]
+}

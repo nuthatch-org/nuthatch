@@ -1,0 +1,48 @@
+{
+  "samples_on_cpu": 1656,
+  "samples_disk_wait": 169,
+  "samples_bench_rss_sampler": 3636,
+  "top_self": [
+    {
+      "function": "_platform_memmove",
+      "percent": 9.1,
+      "called_from": "nuthatch_seal::rows_to_batch"
+    },
+    {
+      "function": "_xzm_free",
+      "percent": 9.0,
+      "called_from": "nuthatch_core::rpc::RpcClient<T>::call_one::_{{closure}}"
+    },
+    {
+      "function": "_xzm_xzone_malloc",
+      "percent": 5.4,
+      "called_from": "nuthatch_core::rpc::RpcClient<T>::send_classified::_{{closure}}"
+    }
+  ],
+  "top_nuthatch": [
+    {
+      "function": "nuthatch_core::rpc::RpcClient<T>::send_classified::_{{closure}}",
+      "percent": 14.6
+    },
+    {
+      "function": "nuthatch_decode::registry::build_row",
+      "percent": 11.4
+    },
+    {
+      "function": "nuthatch_core::seal::seal_range_inner",
+      "percent": 11.2
+    },
+    {
+      "function": "nuthatch_seal::rows_to_batch",
+      "percent": 10.8
+    },
+    {
+      "function": "(no nuthatch frame)",
+      "percent": 8.2
+    },
+    {
+      "function": "nuthatch_core::rpc::RpcClient<T>::call_one::_{{closure}}",
+      "percent": 7.7
+    }
+  ]
+}

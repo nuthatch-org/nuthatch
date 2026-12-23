@@ -1,0 +1,94 @@
+{
+  "total": {
+    "bytes": 7795994091,
+    "blocks": 56052006,
+    "peak_bytes": 89875178
+  },
+  "top_by_bytes": [
+    {
+      "function": "{async_fn#0}",
+      "at": "core/src/rpc.rs:1776",
+      "calls": "from_slice<serde_json::value::Value>",
+      "bytes": 1178911942,
+      "blocks": 8622900,
+      "peak_bytes": 0,
+      "percent": 15.1
+    },
+    {
+      "function": "nuthatch_core::seal::seal_range_inner",
+      "at": "",
+      "calls": "from_trait<serde_json::read::StrRead, serde_json::value::Value>",
+      "bytes": 968713676,
+      "blocks": 9006211,
+      "peak_bytes": 42568439,
+      "percent": 12.4
+    },
+    {
+      "function": "to_json",
+      "at": "decode/src/registry.rs:698",
+      "calls": "insert",
+      "bytes": 787752324,
+      "blocks": 1847016,
+      "peak_bytes": 0,
+      "percent": 10.1
+    }
+  ],
+  "top_by_blocks": [
+    {
+      "function": "nuthatch_core::seal::seal_range_inner",
+      "at": "",
+      "calls": "from_trait<serde_json::read::StrRead, serde_json::value::Value>",
+      "bytes": 968713676,
+      "blocks": 9006211,
+      "peak_bytes": 42568439,
+      "percent": 16.1
+    },
+    {
+      "function": "{async_fn#0}",
+      "at": "core/src/rpc.rs:1776",
+      "calls": "from_slice<serde_json::value::Value>",
+      "bytes": 1178911942,
+      "blocks": 8622900,
+      "peak_bytes": 0,
+      "percent": 15.4
+    },
+    {
+      "function": "{async_fn#0}",
+      "at": "core/src/rpc.rs:1822",
+      "calls": "cloned<serde_json::value::Value>",
+      "bytes": 756902402,
+      "blocks": 7388255,
+      "peak_bytes": 0,
+      "percent": 13.2
+    }
+  ],
+  "top_at_peak": [
+    {
+      "function": "nuthatch_core::seal::seal_range_inner",
+      "at": "",
+      "calls": "from_trait<serde_json::read::StrRead, serde_json::value::Value>",
+      "bytes": 968713676,
+      "blocks": 9006211,
+      "peak_bytes": 42568439,
+      "percent": 47.4
+    },
+    {
+      "function": "seal_rows",
+      "at": "src/indexer.rs:4197",
+      "calls": "to_string<serde_json::value::Value>",
+      "bytes": 390336048,
+      "blocks": 1231344,
+      "peak_bytes": 18053120,
+      "percent": 20.1
+    },
+    {
+      "function": "write_parquet",
+      "at": "seal/src/lib.rs:246",
+      "calls": "write<&mut alloc::vec::Vec<u8, alloc::alloc::Global>>",
+      "bytes": 440999873,
+      "blocks": 10674,
+      "peak_bytes": 14672407,
+      "percent": 16.3
+    }
+  ]
+}

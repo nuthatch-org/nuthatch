@@ -1,0 +1,94 @@
+{
+  "total": {
+    "bytes": 6791656721,
+    "blocks": 38692812,
+    "peak_bytes": 108750577
+  },
+  "top_by_bytes": [
+    {
+      "function": "commit_window_with<nuthatch::feed::Tap>",
+      "at": "core/src/redb_store.rs:919",
+      "calls": "insert<&str, &str, &str, &str>",
+      "bytes": 1663525266,
+      "blocks": 574011,
+      "peak_bytes": 92595904,
+      "percent": 24.5
+    },
+    {
+      "function": "{async_fn#0}",
+      "at": "core/src/rpc.rs:1776",
+      "calls": "from_slice<serde_json::value::Value>",
+      "bytes": 1043982470,
+      "blocks": 7643845,
+      "peak_bytes": 7027390,
+      "percent": 15.4
+    },
+    {
+      "function": "to_json",
+      "at": "decode/src/registry.rs:698",
+      "calls": "insert",
+      "bytes": 698361336,
+      "blocks": 1637424,
+      "peak_bytes": 0,
+      "percent": 10.3
+    }
+  ],
+  "top_by_blocks": [
+    {
+      "function": "{async_fn#0}",
+      "at": "core/src/rpc.rs:1776",
+      "calls": "from_slice<serde_json::value::Value>",
+      "bytes": 1043982470,
+      "blocks": 7643845,
+      "peak_bytes": 7027390,
+      "percent": 19.8
+    },
+    {
+      "function": "{async_fn#0}",
+      "at": "core/src/rpc.rs:1822",
+      "calls": "cloned<serde_json::value::Value>",
+      "bytes": 671012000,
+      "blocks": 6549834,
+      "peak_bytes": 6732103,
+      "percent": 16.9
+    },
+    {
+      "function": "parse_b256",
+      "at": "decode/src/registry.rs:1612",
+      "calls": "decode<&str>",
+      "bytes": 61130496,
+      "blocks": 3274848,
+      "peak_bytes": 0,
+      "percent": 8.5
+    }
+  ],
+  "top_at_peak": [
+    {
+      "function": "commit_window_with<nuthatch::feed::Tap>",
+      "at": "core/src/redb_store.rs:919",
+      "calls": "insert<&str, &str, &str, &str>",
+      "bytes": 1663525266,
+      "blocks": 574011,
+      "peak_bytes": 92595904,
+      "percent": 85.1
+    },
+    {
+      "function": "{async_fn#0}",
+      "at": "core/src/rpc.rs:1776",
+      "calls": "from_slice<serde_json::value::Value>",
+      "bytes": 1043982470,
+      "blocks": 7643845,
+      "peak_bytes": 7027390,
+      "percent": 6.5
+    },
+    {
+      "function": "{async_fn#0}",
+      "at": "core/src/rpc.rs:1822",
+      "calls": "cloned<serde_json::value::Value>",
+      "bytes": 671012000,
+      "blocks": 6549834,
+      "peak_bytes": 6732103,
+      "percent": 6.2
+    }
+  ]
+}
