@@ -1299,10 +1299,11 @@ impl DecodeRegistry {
             return Ok(None);
         };
         let topic0 = parse_b256(t0_str)?;
-        let emitter = parse_address(&log.address)?;
+        // Before the address: an unclaimed topic0 is most of a wide fetch.
         let Some(decoders) = self.by_topic0.get(&topic0) else {
             return Ok(None);
         };
+        let emitter = parse_address(&log.address)?;
         // Contract-specific decoders first (Allium ordering; a future generic fallback appends).
         let Some(dec) = decoders.iter().find(|d| d.contract == emitter) else {
             return Ok(None);
@@ -1319,12 +1320,21 @@ impl DecodeRegistry {
     /// The alias of the contract decoder [`decode`](Self::decode) would match `log` against, if any.
     pub fn alias_of(&self, log: &Log) -> Option<&str> {
         let topic0 = parse_b256(log.topics.first()?).ok()?;
+        let decoders = self.by_topic0.get(&topic0)?;
         let emitter = parse_address(&log.address).ok()?;
-        self.by_topic0
-            .get(&topic0)?
+        decoders
             .iter()
             .find(|d| d.contract == emitter)
             .map(|d| d.alias.as_str())
+    }
+
+    /// Whether any template declares this log's topic0, i.e. whether [`decode_child`](Self::decode_child)
+    /// could match it under some template.
+    pub fn templates_claim(&self, log: &Log) -> bool {
+        log.topics
+            .first()
+            .and_then(|t| parse_b256(t).ok())
+            .is_some_and(|t| self.templates_by_topic0.contains_key(&t))
     }
 
     /// Decode a log emitted by a discovered child under `template` (RFC-0009). The caller has already
@@ -1608,20 +1618,23 @@ pub fn snake_case(name: &str) -> String {
     out
 }
 
+// Parsed onto the stack: these run for every fetched log, matched or not.
 fn parse_b256(s: &str) -> Result<B256> {
-    let bytes = hex::decode(s.trim_start_matches("0x")).context("bad topic hex")?;
-    if bytes.len() != 32 {
-        return Err(anyhow!("topic is not 32 bytes"));
+    let mut out = B256::ZERO;
+    match hex::decode_to_slice(s.trim_start_matches("0x"), out.as_mut_slice()) {
+        Ok(()) => Ok(out),
+        Err(hex::FromHexError::InvalidStringLength) => Err(anyhow!("topic is not 32 bytes")),
+        Err(e) => Err(e).context("bad topic hex"),
     }
-    Ok(B256::from_slice(&bytes))
 }
 
 fn parse_address(s: &str) -> Result<Address> {
-    let bytes = hex::decode(s.trim_start_matches("0x")).context("bad address hex")?;
-    if bytes.len() != 20 {
-        return Err(anyhow!("address is not 20 bytes"));
+    let mut out = Address::ZERO;
+    match hex::decode_to_slice(s.trim_start_matches("0x"), out.as_mut_slice()) {
+        Ok(()) => Ok(out),
+        Err(hex::FromHexError::InvalidStringLength) => Err(anyhow!("address is not 20 bytes")),
+        Err(e) => Err(e).context("bad address hex"),
     }
-    Ok(Address::from_slice(&bytes))
 }
 
 fn parse_bytes(s: &str) -> Result<Vec<u8>> {
@@ -2688,6 +2701,39 @@ mod tests {
             log_index: li,
             tx_index: None,
         }
+    }
+
+    /// #3426: an unclaimed topic0 is answered before the address is read; a claimed one is not.
+    #[test]
+    fn the_no_match_exit_skips_nothing_a_decoder_would_match() {
+        let reg = DecodeRegistry::build(vec![spec("t", USDC, ERC20)]).unwrap();
+        let topic0 = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+        let who = "0x000000000000000000000000943f303a8019652d3a14b29954b2d780dde42ca3";
+        let data = format!("0x{:064x}", 7);
+        let matching = log(USDC, &[topic0, who, who], &data, 1, 0);
+        assert!(reg.decode(&matching).unwrap().is_some());
+        assert_eq!(reg.alias_of(&matching), Some("t"));
+        let shouted = format!("0x{}", USDC[2..].to_ascii_uppercase());
+        assert!(reg
+            .decode(&log(&shouted, &[topic0, who, who], &data, 1, 0))
+            .unwrap()
+            .is_some());
+
+        let other = format!("0x{:064x}", 1);
+        assert!(reg
+            .decode(&log("junk", &[&other], "0x", 1, 0))
+            .unwrap()
+            .is_none());
+        let err = reg.decode(&log("0x12", &[topic0], "0x", 1, 0)).unwrap_err();
+        assert_eq!(err.to_string(), "address is not 20 bytes");
+        let err = reg.decode(&log(USDC, &["0x12"], "0x", 1, 0)).unwrap_err();
+        assert_eq!(err.to_string(), "topic is not 32 bytes");
+        assert!(reg.decode(&log(USDC, &["0xzz"], "0x", 1, 0)).is_err());
+
+        assert!(
+            !reg.templates_claim(&matching),
+            "a contract's topic0 is not a template's"
+        );
     }
 
     const ERC20: &str = r#"[

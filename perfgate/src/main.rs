@@ -127,6 +127,11 @@ fn main() -> Result<()> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_ungated_stress_case_still_runs() {
+        workload::run("no_match").unwrap();
+    }
+
     // Output does not depend on the platform, so this holds on a laptop with no valgrind.
     #[test]
     fn every_case_still_produces_its_receipts_output() {

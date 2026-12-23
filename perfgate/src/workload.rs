@@ -1,6 +1,6 @@
 //! The measured work. Inputs are generated, never fetched, so a count moves only when code does.
 
-use anyhow::{Context, Result};
+use anyhow::{ensure, Context, Result};
 use nuthatch_decode::registry::{ContractSpec, DecodeRegistry, DecodedRow};
 use nuthatch_decode::rpc::Log;
 use serde_json::{json, Value};
@@ -55,6 +55,20 @@ fn logs() -> Vec<Log> {
         .collect()
 }
 
+/// The `no_match` case, runnable but not gated: it has no receipt yet. One log in a hundred matches. The rest split between a topic0 nothing declares and a `Transfer`
+/// from another token.
+fn mostly_unmatched() -> Vec<Log> {
+    let mut logs = logs();
+    for (i, log) in logs.iter_mut().enumerate() {
+        match i % 100 {
+            0 => {}
+            n if n % 2 == 0 => log.address = "0x00000000000000000000000000000000000000bb".into(),
+            _ => log.topics[0] = format!("0x{:064x}", 1),
+        }
+    }
+    logs
+}
+
 fn decode(registry: &DecodeRegistry, logs: &[Log]) -> Result<Vec<DecodedRow>> {
     logs.iter()
         .map(|log| registry.decode(log)?.context("fixture log did not decode"))
@@ -73,6 +87,17 @@ pub fn run(case: &str) -> Result<Vec<u8>> {
     match case {
         "decode" => {
             let rows = measured(|| decode(&registry, &logs))?;
+            let json: Vec<Value> = rows.iter().map(DecodedRow::to_json).collect();
+            Ok(serde_json::to_vec(&json!(json))?)
+        }
+        "no_match" => {
+            let logs = mostly_unmatched();
+            let rows = measured(|| {
+                logs.iter()
+                    .filter_map(|log| registry.decode(log).transpose())
+                    .collect::<Result<Vec<_>>>()
+            })?;
+            ensure!(rows.len() == 50, "{} rows matched", rows.len());
             let json: Vec<Value> = rows.iter().map(DecodedRow::to_json).collect();
             Ok(serde_json::to_vec(&json!(json))?)
         }

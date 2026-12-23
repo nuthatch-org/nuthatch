@@ -3799,6 +3799,7 @@ async fn build_nest(
         dir: dir.clone(),
         faults: Arc::new(NodeFaults { dir: dir.clone() }),
         store: shared_store.clone(),
+        event_schema: registry.schema().into(),
         registry: registry.clone(),
         balances: balances.clone(),
         exposure: exposure.clone(),
@@ -5121,13 +5122,13 @@ fn decode_bodies(
             let Some(to_addr) = tx.get("to").and_then(|t| t.as_str()) else {
                 continue;
             };
-            let lower = to_addr.to_ascii_lowercase();
-            let Ok(addr) = lower.parse::<alloy_primitives::Address>() else {
+            // Every transaction on the chain passes here, so nothing is allocated before the match.
+            let Ok(addr) = to_addr.parse::<alloy_primitives::Address>() else {
                 continue;
             };
             // `addresses` is the getLogs filter and holds only contracts with events, so a
             // calldata-only contract has to be admitted by the call registry itself.
-            if !creg.declares(addr) && !addresses.iter().any(|a| a.eq_ignore_ascii_case(&lower)) {
+            if !creg.declares(addr) && !addresses.iter().any(|a| a.eq_ignore_ascii_case(to_addr)) {
                 continue;
             }
             let input = hex::decode(
@@ -5148,7 +5149,7 @@ fn decode_bodies(
                 .and_then(|f| f.parse::<alloy_primitives::Address>().ok())
             else {
                 anyhow::bail!(
-                    "block {b}: a transaction to {lower} carries no readable `from`. Every call row \
+                    "block {b}: a transaction to {addr:#x} carries no readable `from`. Every call row \
                      records its sender, and inventing one would be worse than stopping."
                 );
             };
@@ -5246,6 +5247,10 @@ async fn resolve_calls_for_window_upto(
                 ));
             }
         }
+    }
+
+    if wanted.is_empty() {
+        return Ok(Vec::new());
     }
 
     let capacity =
@@ -7231,6 +7236,8 @@ pub struct NestIngest {
     dir: PathBuf,
     store: Arc<dyn crate::store::HotStore>,
     registry: Arc<DecodeRegistry>,
+    /// `registry.schema()`, built once: only a reorg reads it, and every window needs it to hand.
+    event_schema: Arc<[crate::registry::TableSchema]>,
     balances: BalanceView,
     exposure: ExposureView,
     velocity: VelocityView,
@@ -7953,7 +7960,7 @@ impl NestIngest {
     fn rollback_reorg(&mut self, ancestor: u64) -> Result<u64> {
         // The sidecar first (#3278): a crash between the two leaves an index unknown, never stale.
         self.store.drop_tx_indexes_above(ancestor)?;
-        let schema = self.registry.schema();
+        let schema = self.event_schema.clone();
         let children = self.factory.is_some().then_some(&mut self.children);
         nuthatch_core::cursor::rollback_reorg(nest_of!(self, &schema, children), ancestor)
     }
@@ -7969,7 +7976,7 @@ impl NestIngest {
         tip: u64,
     ) -> Result<Option<usize>> {
         use nuthatch_core::cursor::Processed;
-        let schema = self.registry.schema();
+        let schema = self.event_schema.clone();
         let extra = NodeRows {
             registry: &self.registry,
             top_level_calls: self.top_level_calls,
@@ -9800,6 +9807,120 @@ fn take_after_commit_failure() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #3426: the address match no longer lowercases first, so a checksummed `to` must still match
+    /// both ways in: the getLogs address list and the call registry's own declarations.
+    #[test]
+    fn a_checksummed_recipient_still_reaches_the_call_decoder() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("abis")).unwrap();
+        std::fs::write(
+            dir.path().join("abis/c.json"),
+            r#"[{"type":"function","name":"poke","inputs":[],"outputs":[],"stateMutability":"nonpayable"}]"#,
+        )
+        .unwrap();
+        let config: Config = toml::from_str(
+            r#"
+[nest]
+name = "t"
+chain = "mainnet"
+chain_id = 1
+rpc_urls = ["https://rpc"]
+[[contracts]]
+alias = "c"
+address = "0xabcdefabcdefabcdefabcdefabcdefabcdefabcd"
+abi = "abis/c.json"
+[extract]
+top_level_calls = true
+"#,
+        )
+        .unwrap();
+        let creg = crate::calldata::CallRegistry::from_nest(dir.path(), &config).unwrap();
+        let empty = crate::calldata::CallRegistry::build(vec![], &config.extract).unwrap();
+        let to = "0xABCDEFabcdefABCDEFabcdefABCDEFabcdefABCD";
+        let bodies = std::collections::HashMap::from([(
+            10u64,
+            serde_json::json!({"hash": "0xaa", "timestamp": "0x1", "transactions": [
+                {"to": to, "from": to, "input": "0x18178358", "hash": "0xt",
+                 "transactionIndex": "0x0"},
+                {"to": "0x3333333333333333333333333333333333333333", "input": "0x18178358"},
+            ]}),
+        )]);
+        let listed = [to.to_ascii_lowercase()];
+        // The empty registry admits it by the address list and keeps it as a raw call.
+        for (creg, addresses) in [(&creg, &[][..]), (&empty, &listed[..])] {
+            let mut rows = Vec::new();
+            decode_bodies(creg, addresses, &[10], &bodies, false, false, &mut rows).unwrap();
+            assert_eq!(rows.len(), 1);
+        }
+        // An address-listed `to` with no sender is still refused, not skipped.
+        let mut headless = bodies.clone();
+        headless.get_mut(&10).unwrap()["transactions"][0]["from"] = serde_json::Value::Null;
+        for (creg, addresses) in [(&creg, &[][..]), (&empty, &listed[..])] {
+            let out = &mut Vec::new();
+            assert!(decode_bodies(creg, addresses, &[10], &headless, false, false, out).is_err());
+        }
+    }
+
+    /// #3426: no declared read due means no header fetch; one due still fetches.
+    #[tokio::test]
+    async fn a_window_with_no_declared_read_due_fetches_no_headers() {
+        struct Headers(std::sync::atomic::AtomicUsize);
+        #[async_trait::async_trait]
+        impl Source for Headers {
+            async fn tip(&self) -> Result<u64> {
+                unreachable!()
+            }
+            async fn block_hash(&self, _: u64) -> Result<Option<String>> {
+                unreachable!()
+            }
+            async fn logs(
+                &self,
+                _: &crate::source::LogFilter,
+                _: u64,
+                _: u64,
+            ) -> Result<Vec<crate::rpc::Log>> {
+                unreachable!()
+            }
+            async fn block_headers(
+                &self,
+                _: &[u64],
+            ) -> Result<std::collections::HashMap<u64, serde_json::Value>> {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                anyhow::bail!("asked")
+            }
+        }
+        let source = Headers(Default::default());
+        let rpc = crate::rpc::RpcClient::new(vec!["http://127.0.0.1:9/".into()]).unwrap();
+        let calls: Vec<crate::calls::CallDecl> = vec![serde_json::from_value(serde_json::json!({
+            "name": "supply",
+            "contract": "0x1111111111111111111111111111111111111111",
+            "calldata": "0x18160ddd",
+            "every": 100,
+        }))
+        .unwrap()];
+        let ts = std::collections::HashMap::new();
+        let run = |from, to| {
+            resolve_calls_for_window_upto(
+                &source,
+                &calls,
+                &rpc,
+                1,
+                &[],
+                from,
+                to,
+                &ts,
+                true,
+                false,
+                None,
+                Some(1),
+            )
+        };
+        assert!(run(1, 99).await.unwrap().is_empty());
+        assert_eq!(source.0.load(std::sync::atomic::Ordering::Relaxed), 0);
+        assert!(run(100, 100).await.is_err());
+        assert_eq!(source.0.load(std::sync::atomic::Ordering::Relaxed), 1);
+    }
 
     /// A short body map used to fall through as "this block had no calls" (#2754).
     #[test]
@@ -12742,6 +12863,114 @@ template="tok"
             3,
             "sealed tables: {:?}",
             m.tables.keys().collect::<Vec<_>>()
+        );
+    }
+
+    /// #3426: child routing is skipped only for a topic0 no template declares. The child's log comes
+    /// before its announcement, so it also has to survive the rerun, under a mixed-case address.
+    #[test]
+    fn a_child_log_is_routed_past_logs_no_template_claims() {
+        use crate::registry::{ContractSpec, DecodeRegistry, TemplateSpec};
+        let abi = |json: &str| serde_json::from_str::<alloy_json_abi::JsonAbi>(json).unwrap();
+        let factory = "0x1111111111111111111111111111111111111111";
+        let pool = "0xabcdefabcdefabcdefabcdefabcdefabcdefabcd";
+        let reg = DecodeRegistry::build_with_templates(
+            vec![ContractSpec {
+                alias: "factory".into(),
+                address: factory.parse().unwrap(),
+                abi: abi(r#"[{"type":"event","name":"PoolCreated","anonymous":false,"inputs":[{"name":"pool","type":"address","indexed":false}]}]"#),
+                events: Vec::new(),
+            }],
+            vec![TemplateSpec {
+                name: "pool".into(),
+                abi: abi(r#"[{"type":"event","name":"Swap","anonymous":false,"inputs":[{"name":"amount","type":"uint256","indexed":false}]}]"#),
+                events: Vec::new(),
+            }],
+        )
+        .unwrap();
+        let fs = FactorySet::build(
+            &toml::from_str::<Config>(
+                r#"
+[nest]
+name = "t"
+chain = "mainnet"
+chain_id = 1
+rpc_urls = ["https://rpc"]
+[[contracts]]
+alias = "factory"
+address = "0x1111111111111111111111111111111111111111"
+abi = "abis/f.json"
+[[templates]]
+name = "pool"
+abi = "abis/p.json"
+[[factories]]
+watch = "factory"
+event = "PoolCreated"
+child_param = "pool"
+template = "pool"
+"#,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let topic0 = |table: &str| {
+            let d = reg.tables().into_iter().find(|d| d.table == table).unwrap();
+            format!("0x{}", hex::encode(d.topic0))
+        };
+        let log = |address: &str, topic0: String, data: String, log_index| crate::rpc::Log {
+            address: address.into(),
+            topics: vec![topic0],
+            data,
+            block_number: 100,
+            block_hash: "0xbh".into(),
+            tx_hash: "0xt".into(),
+            log_index,
+            tx_index: None,
+        };
+        let shouted = format!("0x{}", pool[2..].to_ascii_uppercase());
+        let unclaimed = format!("0x{:064x}", 1);
+        let amount = format!("0x{:064x}", 500);
+        let logs = vec![
+            log(&shouted, topic0("pool__swap"), amount.clone(), 0),
+            log(pool, unclaimed.clone(), "0x".into(), 1),
+            log(
+                "0x3333333333333333333333333333333333333333",
+                unclaimed,
+                "0x".into(),
+                2,
+            ),
+            log(
+                "0x4444444444444444444444444444444444444444",
+                topic0("pool__swap"),
+                amount,
+                3,
+            ),
+            log(
+                factory,
+                topic0("factory__pool_created"),
+                format!("0x{:0>64}", &pool[2..]),
+                4,
+            ),
+            log(pool, topic0("pool__swap"), "0x".into(), 5),
+        ];
+        let (rows, children, undecoded) = decode_window(
+            &reg,
+            Some(&fs),
+            &ChildRegistry::new(),
+            &logs,
+            &std::collections::HashMap::new(),
+        );
+        let got: Vec<_> = rows
+            .iter()
+            .map(|r| (r.log_index, r.table.as_str()))
+            .collect();
+        assert_eq!(got, [(0, "pool__swap"), (4, "factory__pool_created")]);
+        assert_eq!(rows[0].address, pool);
+        assert!(children.contains(pool));
+        assert_eq!(
+            undecoded.len(),
+            1,
+            "a claimed child log that does not decode is still kept"
         );
     }
 

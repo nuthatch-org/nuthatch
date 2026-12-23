@@ -9,6 +9,8 @@ output changes at all. A fall of more than 2% passes with a notice to refresh th
 | `decode` | 5,000 ERC-20 `Transfer` logs through `DecodeRegistry::decode` |
 | `seal` | those rows, reversed, through `seal_rows` to Parquet bytes |
 
+`perfgate run no_match` runs a no-match-heavy decode (5,000 logs, 50 matching). It is not gated.
+
 This is a gate on CPU work in those two paths. It says nothing about I/O, memory or wall time, which
 the footprint, point-read and tip-lag jobs cover.
 
