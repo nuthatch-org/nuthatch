@@ -197,6 +197,9 @@ url = { version = "2", optional = true }
 # RFC-0069: `nuthatch watch` draws with ratatui. MIT, as is every crate it adds.
 ratatui = { version = "0.30.2", optional = true, default-features = false, features = ["crossterm", "layout-cache"] }
 
+# #3429: heap profiling, behind `dhat-heap`. MIT OR Apache-2.0.
+dhat = { version = "0.3", optional = true }
+
 # RFC-0079 S2's Flight SQL, behind the `flight` feature.
 arrow-flight = { version = "59", features = ["flight-sql"], optional = true }
 tonic = { version = "0.14", optional = true }
@@ -241,6 +244,9 @@ sync-server = []
 # #1717: named points where a test build aborts when `NUTHATCH_CRASH_AT` names them. Off by default,
 # and a default build compiles every point to nothing.
 crash-points = []
+# #3429: swaps the global allocator for dhat's and writes `dhat-heap.json` to the working directory on a
+# clean exit. For profiling only (`bench/profile-sync/`); slow, and never in a release.
+dhat-heap = ["dep:dhat"]
 
 [dev-dependencies]
 # The fixture chains the end-to-end tests point the real binary at, served in-process.

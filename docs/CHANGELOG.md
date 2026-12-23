@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- An opt-in `dhat-heap` cargo feature writes a heap profile on a clean exit, and `bench/profile-sync/`
+  profiles a fixed mainnet range with it and with `samply` ([results](perf/profile-sync.md)). Default
+  and release builds are unchanged (#3429).
 - Run through `npx -y nuthatch-indexer`, the commands quoted in errors, `--json`'s `next`, and the
   `init` and `dev` notes are now spelt that way too, not as a bare `nuthatch` that is not on `PATH`
   (#3392).

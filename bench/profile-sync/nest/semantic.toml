@@ -1,0 +1,376 @@
+# semantic.toml - what this nest's data *means* (RFC-0016). Read by the MCP `schema`
+# tool, the admin UI, and the scaffolded skill. Edit descriptions freely; the
+# `[table.*.footguns]` are DERIVED from the ABI and regenerated - leave them be.
+
+schema_version = 1
+
+[nest]
+description = "The `nest` nest on mainnet. (seeded from the ABI - edit semantic.toml to improve this)"
+
+[table.pool__burn]
+description = "`Burn(address,int24,int24,uint128,uint256,uint256)` events emitted by the `pool` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per Burn(address,int24,int24,uint128,uint256,uint256) event"
+
+[table.pool__burn.columns]
+amount = "The `amount` uint128 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+amount0 = "The `amount0` uint256 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+amount1 = "The `amount1` uint256 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+owner = "The `owner` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+tickLower = "The `tickLower` int24 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+tickUpper = "The `tickUpper` int24 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+
+[table.pool__burn.footguns]
+big_ints = [
+    "amount",
+    "amount0",
+    "amount1",
+]
+overflows_dec = [
+    "amount0",
+    "amount1",
+]
+
+[table.pool__collect]
+description = "`Collect(address,address,int24,int24,uint128,uint128)` events emitted by the `pool` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per Collect(address,address,int24,int24,uint128,uint128) event"
+
+[table.pool__collect.columns]
+amount0 = "The `amount0` uint128 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+amount1 = "The `amount1` uint128 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+owner = "The `owner` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+recipient = "The `recipient` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+tickLower = "The `tickLower` int24 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+tickUpper = "The `tickUpper` int24 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+
+[table.pool__collect.footguns]
+big_ints = [
+    "amount0",
+    "amount1",
+]
+
+[table.pool__collect_protocol]
+description = "`CollectProtocol(address,address,uint128,uint128)` events emitted by the `pool` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per CollectProtocol(address,address,uint128,uint128) event"
+
+[table.pool__collect_protocol.columns]
+amount0 = "The `amount0` uint128 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+amount1 = "The `amount1` uint128 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+recipient = "The `recipient` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+sender = "The `sender` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+
+[table.pool__collect_protocol.footguns]
+big_ints = [
+    "amount0",
+    "amount1",
+]
+
+[table.pool__flash]
+description = "`Flash(address,address,uint256,uint256,uint256,uint256)` events emitted by the `pool` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per Flash(address,address,uint256,uint256,uint256,uint256) event"
+
+[table.pool__flash.columns]
+amount0 = "The `amount0` uint256 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+amount1 = "The `amount1` uint256 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+paid0 = "The `paid0` uint256 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+paid1 = "The `paid1` uint256 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+recipient = "The `recipient` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+sender = "The `sender` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+
+[table.pool__flash.footguns]
+big_ints = [
+    "amount0",
+    "amount1",
+    "paid0",
+    "paid1",
+]
+overflows_dec = [
+    "amount0",
+    "amount1",
+    "paid0",
+    "paid1",
+]
+
+[table.pool__increase_observation_cardinality_next]
+description = "`IncreaseObservationCardinalityNext(uint16,uint16)` events emitted by the `pool` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per IncreaseObservationCardinalityNext(uint16,uint16) event"
+
+[table.pool__increase_observation_cardinality_next.columns]
+observationCardinalityNextNew = "The `observationCardinalityNextNew` uint16 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+observationCardinalityNextOld = "The `observationCardinalityNextOld` uint16 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+
+[table.pool__initialize]
+description = "`Initialize(uint160,int24)` events emitted by the `pool` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per Initialize(uint160,int24) event"
+
+[table.pool__initialize.columns]
+sqrtPriceX96 = "The `sqrtPriceX96` uint160 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+tick = "The `tick` int24 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+
+[table.pool__initialize.footguns]
+big_ints = ["sqrtPriceX96"]
+overflows_dec = ["sqrtPriceX96"]
+
+[table.pool__mint]
+description = "`Mint(address,address,int24,int24,uint128,uint256,uint256)` events emitted by the `pool` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per Mint(address,address,int24,int24,uint128,uint256,uint256) event"
+
+[table.pool__mint.columns]
+amount = "The `amount` uint128 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+amount0 = "The `amount0` uint256 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+amount1 = "The `amount1` uint256 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+owner = "The `owner` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+sender = "The `sender` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+tickLower = "The `tickLower` int24 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+tickUpper = "The `tickUpper` int24 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+
+[table.pool__mint.footguns]
+big_ints = [
+    "amount",
+    "amount0",
+    "amount1",
+]
+overflows_dec = [
+    "amount0",
+    "amount1",
+]
+
+[table.pool__set_fee_protocol]
+description = "`SetFeeProtocol(uint8,uint8,uint8,uint8)` events emitted by the `pool` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per SetFeeProtocol(uint8,uint8,uint8,uint8) event"
+
+[table.pool__set_fee_protocol.columns]
+feeProtocol0New = "The `feeProtocol0New` uint8 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+feeProtocol0Old = "The `feeProtocol0Old` uint8 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+feeProtocol1New = "The `feeProtocol1New` uint8 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+feeProtocol1Old = "The `feeProtocol1Old` uint8 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+
+[table.pool__swap]
+description = "`Swap(address,address,int256,int256,uint160,uint128,int24)` events emitted by the `pool` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per Swap(address,address,int256,int256,uint160,uint128,int24) event"
+
+[table.pool__swap.columns]
+amount0 = "The `amount0` int256 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+amount1 = "The `amount1` int256 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+liquidity = "The `liquidity` uint128 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+recipient = "The `recipient` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+sender = "The `sender` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+sqrtPriceX96 = "The `sqrtPriceX96` uint160 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+tick = "The `tick` int24 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+
+[table.pool__swap.footguns]
+big_ints = [
+    "amount0",
+    "amount1",
+    "sqrtPriceX96",
+    "liquidity",
+]
+overflows_dec = [
+    "amount0",
+    "amount1",
+    "sqrtPriceX96",
+]
+
+[table.usdc__approval]
+description = "`Approval(address,address,uint256)` events emitted by the `usdc` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per Approval(address,address,uint256) event"
+
+[table.usdc__approval.columns]
+owner = "The `owner` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+spender = "The `spender` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+value = "The `value` uint256 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+
+[table.usdc__approval.footguns]
+big_ints = ["value"]
+overflows_dec = ["value"]
+
+[table.usdc__authorization_canceled]
+description = "`AuthorizationCanceled(address,bytes32)` events emitted by the `usdc` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per AuthorizationCanceled(address,bytes32) event"
+
+[table.usdc__authorization_canceled.columns]
+authorizer = "The `authorizer` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+nonce = "The `nonce` bytes32 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+
+[table.usdc__authorization_used]
+description = "`AuthorizationUsed(address,bytes32)` events emitted by the `usdc` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per AuthorizationUsed(address,bytes32) event"
+
+[table.usdc__authorization_used.columns]
+authorizer = "The `authorizer` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+nonce = "The `nonce` bytes32 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+
+[table.usdc__blacklisted]
+description = "`Blacklisted(address)` events emitted by the `usdc` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per Blacklisted(address) event"
+
+[table.usdc__blacklisted.columns]
+_account = "The `_account` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+
+[table.usdc__blacklister_changed]
+description = "`BlacklisterChanged(address)` events emitted by the `usdc` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per BlacklisterChanged(address) event"
+
+[table.usdc__blacklister_changed.columns]
+newBlacklister = "The `newBlacklister` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+
+[table.usdc__burn]
+description = "`Burn(address,uint256)` events emitted by the `usdc` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per Burn(address,uint256) event"
+
+[table.usdc__burn.columns]
+amount = "The `amount` uint256 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+burner = "The `burner` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+
+[table.usdc__burn.footguns]
+big_ints = ["amount"]
+overflows_dec = ["amount"]
+
+[table.usdc__master_minter_changed]
+description = "`MasterMinterChanged(address)` events emitted by the `usdc` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per MasterMinterChanged(address) event"
+
+[table.usdc__master_minter_changed.columns]
+newMasterMinter = "The `newMasterMinter` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+
+[table.usdc__mint]
+description = "`Mint(address,address,uint256)` events emitted by the `usdc` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per Mint(address,address,uint256) event"
+
+[table.usdc__mint.columns]
+amount = "The `amount` uint256 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+minter = "The `minter` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+to = "The `to` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+
+[table.usdc__mint.footguns]
+reserved_words = ["to"]
+big_ints = ["amount"]
+overflows_dec = ["amount"]
+
+[table.usdc__minter_configured]
+description = "`MinterConfigured(address,uint256)` events emitted by the `usdc` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per MinterConfigured(address,uint256) event"
+
+[table.usdc__minter_configured.columns]
+minter = "The `minter` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+minterAllowedAmount = "The `minterAllowedAmount` uint256 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+
+[table.usdc__minter_configured.footguns]
+big_ints = ["minterAllowedAmount"]
+overflows_dec = ["minterAllowedAmount"]
+
+[table.usdc__minter_removed]
+description = "`MinterRemoved(address)` events emitted by the `usdc` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per MinterRemoved(address) event"
+
+[table.usdc__minter_removed.columns]
+oldMinter = "The `oldMinter` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+
+[table.usdc__ownership_transferred]
+description = "`OwnershipTransferred(address,address)` events emitted by the `usdc` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per OwnershipTransferred(address,address) event"
+
+[table.usdc__ownership_transferred.columns]
+newOwner = "The `newOwner` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+previousOwner = "The `previousOwner` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+
+[table.usdc__pause]
+description = "`Pause()` events emitted by the `usdc` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per Pause() event"
+
+[table.usdc__pauser_changed]
+description = "`PauserChanged(address)` events emitted by the `usdc` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per PauserChanged(address) event"
+
+[table.usdc__pauser_changed.columns]
+newAddress = "The `newAddress` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+
+[table.usdc__rescuer_changed]
+description = "`RescuerChanged(address)` events emitted by the `usdc` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per RescuerChanged(address) event"
+
+[table.usdc__rescuer_changed.columns]
+newRescuer = "The `newRescuer` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+
+[table.usdc__transfer]
+description = "`Transfer(address,address,uint256)` events emitted by the `usdc` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per Transfer(address,address,uint256) event"
+
+[table.usdc__transfer.columns]
+from = "The `from` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+to = "The `to` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+value = "The `value` uint256 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+
+[table.usdc__transfer.footguns]
+reserved_words = [
+    "from",
+    "to",
+]
+big_ints = ["value"]
+overflows_dec = ["value"]
+
+[table.usdc__un_blacklisted]
+description = "`UnBlacklisted(address)` events emitted by the `usdc` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per UnBlacklisted(address) event"
+
+[table.usdc__un_blacklisted.columns]
+_account = "The `_account` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+
+[table.usdc__unpause]
+description = "`Unpause()` events emitted by the `usdc` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per Unpause() event"
+
+[table.weth__approval]
+description = "`Approval(address,address,uint256)` events emitted by the `weth` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per Approval(address,address,uint256) event"
+
+[table.weth__approval.columns]
+guy = "The `guy` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+src = "The `src` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+wad = "The `wad` uint256 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+
+[table.weth__approval.footguns]
+big_ints = ["wad"]
+overflows_dec = ["wad"]
+
+[table.weth__deposit]
+description = "`Deposit(address,uint256)` events emitted by the `weth` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per Deposit(address,uint256) event"
+
+[table.weth__deposit.columns]
+dst = "The `dst` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+wad = "The `wad` uint256 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+
+[table.weth__deposit.footguns]
+big_ints = ["wad"]
+overflows_dec = ["wad"]
+
+[table.weth__transfer]
+description = "`Transfer(address,address,uint256)` events emitted by the `weth` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per Transfer(address,address,uint256) event"
+
+[table.weth__transfer.columns]
+dst = "The `dst` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+src = "The `src` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+wad = "The `wad` uint256 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+
+[table.weth__transfer.footguns]
+big_ints = ["wad"]
+overflows_dec = ["wad"]
+
+[table.weth__withdrawal]
+description = "`Withdrawal(address,uint256)` events emitted by the `weth` contract. (seeded from the ABI - edit semantic.toml to improve this)"
+grain = "one row per Withdrawal(address,uint256) event"
+
+[table.weth__withdrawal.columns]
+src = "The `src` address parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+wad = "The `wad` uint256 parameter. (seeded from the ABI - edit semantic.toml to improve this)"
+
+[table.weth__withdrawal.footguns]
+big_ints = ["wad"]
+overflows_dec = ["wad"]
+
+[view]
+
+# Authored views (views/*.sql) are described here so the MCP/`/schema` can render them:
+# [view.your_view_name]
+# description = "What this derivation computes."
