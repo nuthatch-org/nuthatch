@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `scripts/pgo-build.sh` makes an opt-in profile-guided `dist` build, trained offline. Release binaries
+  are unchanged; figures are in `docs/bench/pgo.md` (#3427).
 - Run through `npx -y nuthatch-indexer`, the commands quoted in errors, `--json`'s `next`, and the
   `init` and `dev` notes are now spelt that way too, not as a bare `nuthatch` that is not on `PATH`
   (#3392).
