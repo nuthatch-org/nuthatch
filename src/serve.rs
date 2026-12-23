@@ -6670,7 +6670,6 @@ fn sql_facts_envelope(
     watermarks: &crate::entity_view::Watermarks,
     (as_of, sealed_through): (Option<u64>, u64),
     cached: bool,
-    behind: Option<Value>,
     rows: Value,
 ) -> Value {
     crate::cost::result_rows(count as u64);
@@ -6691,7 +6690,7 @@ fn sql_facts_envelope(
                 .filter(|n| names.contains(&n.to_ascii_lowercase())),
         );
     }
-    let mut envelope = answer::sql_envelope(
+    answer::sql_envelope(
         &answer::SqlFacts {
             count,
             truncated: out.truncated,
@@ -6715,11 +6714,13 @@ fn sql_facts_envelope(
             segments: out.segments.as_deref(),
         },
         rows,
-    );
+    )
+}
+
+fn note_behind(envelope: &mut Value, behind: Option<Value>) {
     if let Some(behind) = behind {
         envelope["indexing"] = behind;
     }
-    envelope
 }
 
 /// The header an Arrow answer's envelope travels in: its facts, less the rows, which are the body.
@@ -6736,16 +6737,9 @@ fn arrow_response(
     provenance: (Option<u64>, u64),
     behind: Option<Value>,
 ) -> axum::response::Response {
-    let mut envelope = sql_facts_envelope(
-        s,
-        out,
-        ipc.rows,
-        watermarks,
-        provenance,
-        false,
-        behind,
-        Value::Null,
-    );
+    let mut envelope =
+        sql_facts_envelope(s, out, ipc.rows, watermarks, provenance, false, Value::Null);
+    note_behind(&mut envelope, behind);
     if let Some(o) = envelope.as_object_mut() {
         o.remove("rows");
     }
@@ -6790,20 +6784,20 @@ fn sql_response(
     cached: bool,
     behind: Option<Value>,
 ) -> axum::response::Response {
-    let response = sql_facts_envelope(
+    let mut response = sql_facts_envelope(
         s,
         out,
         rows.count(),
         watermarks,
         (as_of, sealed_through),
         cached,
-        behind,
         match rows {
             SqlRows::Values(v) => json!(v),
             // Written in place when the body is serialized, below.
             SqlRows::Serialized { .. } => Value::Null,
         },
     );
+    note_behind(&mut response, behind);
     // Room for the body is taken before a remembered one is copied, and after a computed one,
     // already bounded by the permit that computed it, is serialized (#2212).
     let full = |why| refused(s, why, "SQL response bytes in flight");
