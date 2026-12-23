@@ -537,19 +537,13 @@ pub fn block_row(number: u64, header: &Json, timestamps: bool, null: bool) -> Op
     // endpoints) becomes the zero address rather than failing the whole window.
     let addr = |k: &str| -> Value {
         let raw = header.get(k).and_then(Json::as_str).unwrap_or_default();
-        let mut out = [0u8; 20];
-        if let Ok(bytes) = hex::decode(raw.trim_start_matches("0x")) {
-            if bytes.len() == 20 {
-                out.copy_from_slice(&bytes);
-            }
-        }
-        Value::Address(out)
+        Value::Address(parse_fixed::<20>(raw, "miner").unwrap_or_default())
     };
     // `bytes32` is `StorageKind::FixedBytes`, whose value is `Value::Bytes` - matching what an
     // ordinary bytes32 event param produces, so `parent_hash` is not a special case downstream.
     let fixed_bytes = |k: &str| -> Value {
         let raw = header.get(k).and_then(Json::as_str).unwrap_or_default();
-        Value::Bytes(hex::decode(raw.trim_start_matches("0x")).unwrap_or_default())
+        Value::Bytes(parse_bytes(raw).unwrap_or_default())
     };
     let hash = header.get("hash").and_then(Json::as_str)?.to_string();
     let tx_count = header
@@ -1608,24 +1602,32 @@ pub fn snake_case(name: &str) -> String {
     out
 }
 
-fn parse_b256(s: &str) -> Result<B256> {
-    let bytes = hex::decode(s.trim_start_matches("0x")).context("bad topic hex")?;
-    if bytes.len() != 32 {
-        return Err(anyhow!("topic is not 32 bytes"));
+/// Exactly `N` bytes of hex, on the stack: most logs a combined filter returns are dispatched on
+/// these and dropped, so the good path must not allocate (`tests/zero_alloc.rs`).
+fn parse_fixed<const N: usize>(s: &str, what: &str) -> Result<[u8; N]> {
+    let s = s.trim_start_matches("0x");
+    let mut out = [0u8; N];
+    if hex::decode_to_slice(s, &mut out).is_err() {
+        hex::decode(s).with_context(|| format!("bad {what} hex"))?;
+        bail!("{what} is not {N} bytes");
     }
-    Ok(B256::from_slice(&bytes))
+    Ok(out)
+}
+
+fn parse_b256(s: &str) -> Result<B256> {
+    parse_fixed(s, "topic").map(B256::new)
 }
 
 fn parse_address(s: &str) -> Result<Address> {
-    let bytes = hex::decode(s.trim_start_matches("0x")).context("bad address hex")?;
-    if bytes.len() != 20 {
-        return Err(anyhow!("address is not 20 bytes"));
-    }
-    Ok(Address::from_slice(&bytes))
+    parse_fixed::<20>(s, "address").map(Address::from)
 }
 
+/// Sized up front: `hex::decode` collects with no size hint and regrows as it goes.
 fn parse_bytes(s: &str) -> Result<Vec<u8>> {
-    hex::decode(s.trim_start_matches("0x")).context("bad data hex")
+    let s = s.trim_start_matches("0x");
+    let mut out = vec![0u8; s.len() / 2];
+    hex::decode_to_slice(s, &mut out).context("bad data hex")?;
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -2269,6 +2271,19 @@ mod stored_roundtrip {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_malformed_topic_or_address_says_which_way_it_is_wrong() {
+        let said = |r: Result<B256>| r.unwrap_err().to_string();
+        assert_eq!(said(parse_b256("0xzz")), "bad topic hex");
+        assert_eq!(said(parse_b256("0xabc")), "bad topic hex");
+        assert_eq!(said(parse_b256("0xabcd")), "topic is not 32 bytes");
+        let long = format!("0x{}", "ab".repeat(21));
+        assert_eq!(
+            parse_address(&long).unwrap_err().to_string(),
+            "address is not 20 bytes"
+        );
+    }
 
     /// nuthatch-org/nuthatch#1116 - the L1 block an L2 block was sequenced against.
     ///

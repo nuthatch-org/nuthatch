@@ -45,7 +45,7 @@ impl Log {
             })
             .transpose()?
             .unwrap_or_default();
-        let log_index = parse_hex_u64(&field_str(v, "logIndex")?)?;
+        let log_index = parse_hex_u64(field(v, "logIndex")?)?;
         // `DecodedRow::seq` packs log_index into 20 bits; a wider one would collide with another row.
         if log_index >= 1 << 20 {
             bail!("log index {log_index} does not fit the 20-bit _seq field");
@@ -54,7 +54,7 @@ impl Log {
             address: field_str(v, "address")?,
             topics,
             data: field_str(v, "data").unwrap_or_default(),
-            block_number: parse_hex_u64(&field_str(v, "blockNumber")?)?,
+            block_number: parse_hex_u64(field(v, "blockNumber")?)?,
             block_hash: field_str(v, "blockHash").unwrap_or_default(),
             tx_hash: field_str(v, "transactionHash")?,
             log_index,
@@ -75,11 +75,14 @@ impl Log {
     }
 }
 
-fn field_str(v: &Value, key: &str) -> Result<String> {
+fn field<'a>(v: &'a Value, key: &str) -> Result<&'a str> {
     v.get(key)
         .and_then(Value::as_str)
-        .map(String::from)
         .ok_or_else(|| anyhow!("log missing field '{key}'"))
+}
+
+fn field_str(v: &Value, key: &str) -> Result<String> {
+    field(v, key).map(String::from)
 }
 
 pub fn parse_hex_u64(s: &str) -> Result<u64> {

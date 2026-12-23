@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Log decode allocates less: a log no decoder matches now costs no allocation (was 6), and an ERC-20
+  `Transfer` costs 18 (was 35). Test budgets hold both, and the header to block row paths (#3423).
 - Run through `npx -y nuthatch-indexer`, the commands quoted in errors, `--json`'s `next`, and the
   `init` and `dev` notes are now spelt that way too, not as a bare `nuthatch` that is not on `PATH`
   (#3392).
