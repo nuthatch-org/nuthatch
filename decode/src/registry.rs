@@ -5,7 +5,7 @@
 //! into a typed row keyed to a per-(alias, event) table. No LLM ever sits here - it is deterministic
 //! Rust, and the registry's content hash is recorded so re-execution is verifiable.
 
-use alloy_dyn_abi::{DynSolValue, EventExt};
+use alloy_dyn_abi::{DynSolEvent, DynSolValue, EventExt, Specifier};
 use alloy_json_abi::{Event, JsonAbi};
 use alloy_primitives::{Address, B256, I256, U256};
 use anyhow::{anyhow, bail, Context, Result};
@@ -409,6 +409,9 @@ pub struct EventDecoder {
     pub topic0: B256,
     pub signature: String,
     event: Event,
+    /// `event`'s types resolved once, as alloy would otherwise rebuild them for every log. `None`
+    /// for an ABI that does not resolve, so decode still reports why.
+    resolved: Option<DynSolEvent>,
 }
 
 /// A tuple's named components, in ABI order, or empty when the ABI names none of them.
@@ -473,6 +476,7 @@ impl EventDecoder {
             columns,
             topic0: event.selector(),
             signature: event.signature(),
+            resolved: event.resolve().ok(),
             event,
         }
     }
@@ -537,19 +541,14 @@ pub fn block_row(number: u64, header: &Json, timestamps: bool, null: bool) -> Op
     // endpoints) becomes the zero address rather than failing the whole window.
     let addr = |k: &str| -> Value {
         let raw = header.get(k).and_then(Json::as_str).unwrap_or_default();
-        let mut out = [0u8; 20];
-        if let Ok(bytes) = hex::decode(raw.trim_start_matches("0x")) {
-            if bytes.len() == 20 {
-                out.copy_from_slice(&bytes);
-            }
-        }
-        Value::Address(out)
+        // Parsed whole or not at all: a failed parse may leave the buffer half written.
+        Value::Address(parse_address(raw).map_or([0; 20], |a| a.into_array()))
     };
     // `bytes32` is `StorageKind::FixedBytes`, whose value is `Value::Bytes` - matching what an
     // ordinary bytes32 event param produces, so `parent_hash` is not a special case downstream.
     let fixed_bytes = |k: &str| -> Value {
         let raw = header.get(k).and_then(Json::as_str).unwrap_or_default();
-        Value::Bytes(hex::decode(raw.trim_start_matches("0x")).unwrap_or_default())
+        Value::Bytes(parse_bytes(raw).unwrap_or_default())
     };
     let hash = header.get("hash").and_then(Json::as_str)?.to_string();
     let tx_count = header
@@ -1362,16 +1361,18 @@ fn build_row(
     timestamps: bool,
     null: bool,
 ) -> Result<DecodedRow> {
-    let topics: Vec<B256> = log
-        .topics
-        .iter()
-        .map(|t| parse_b256(t))
-        .collect::<Result<_>>()?;
+    // A fifth slot, so that too many topics is still alloy's mismatch.
+    let mut topics = [B256::ZERO; 5];
+    for (slot, t) in topics.iter_mut().zip(&log.topics) {
+        *slot = parse_b256(t)?;
+    }
+    let topics = topics.iter().copied().take(log.topics.len());
     let data = parse_bytes(&log.data)?;
-    let decoded = dec
-        .event
-        .decode_log_parts(topics.iter().copied(), &data)
-        .map_err(|e| anyhow!("decode {}: {e}", dec.signature))?;
+    let decoded = match &dec.resolved {
+        Some(event) => event.decode_log_parts(topics, &data),
+        None => dec.event.decode_log_parts(topics, &data),
+    }
+    .map_err(|e| anyhow!("decode {}: {e}", dec.signature))?;
 
     let mut indexed = decoded.indexed.iter();
     let mut body = decoded.body.iter();
@@ -1398,7 +1399,8 @@ fn build_row(
         log_index: log.log_index,
         tx_index: log.tx_index,
         tx_hash: log.tx_hash.clone(),
-        address: format!("0x{}", hex::encode(emitter)),
+        // `FixedBytes` displays as lowercase 0x hex in one write, where `Address` would checksum.
+        address: emitter.0.to_string(),
     })
 }
 
@@ -1609,23 +1611,29 @@ pub fn snake_case(name: &str) -> String {
 }
 
 fn parse_b256(s: &str) -> Result<B256> {
-    let bytes = hex::decode(s.trim_start_matches("0x")).context("bad topic hex")?;
-    if bytes.len() != 32 {
-        return Err(anyhow!("topic is not 32 bytes"));
+    let mut out = [0u8; 32];
+    match hex::decode_to_slice(s.trim_start_matches("0x"), &mut out) {
+        Ok(()) => Ok(B256::from(out)),
+        Err(hex::FromHexError::InvalidStringLength) => Err(anyhow!("topic is not 32 bytes")),
+        Err(e) => Err(e).context("bad topic hex"),
     }
-    Ok(B256::from_slice(&bytes))
 }
 
 fn parse_address(s: &str) -> Result<Address> {
-    let bytes = hex::decode(s.trim_start_matches("0x")).context("bad address hex")?;
-    if bytes.len() != 20 {
-        return Err(anyhow!("address is not 20 bytes"));
+    let mut out = [0u8; 20];
+    match hex::decode_to_slice(s.trim_start_matches("0x"), &mut out) {
+        Ok(()) => Ok(Address::from(out)),
+        Err(hex::FromHexError::InvalidStringLength) => Err(anyhow!("address is not 20 bytes")),
+        Err(e) => Err(e).context("bad address hex"),
     }
-    Ok(Address::from_slice(&bytes))
 }
 
+/// Sized up front: `hex::decode` collects without a size hint and regrows as it goes.
 fn parse_bytes(s: &str) -> Result<Vec<u8>> {
-    hex::decode(s.trim_start_matches("0x")).context("bad data hex")
+    let s = s.trim_start_matches("0x");
+    let mut out = vec![0; s.len() / 2];
+    hex::decode_to_slice(s, &mut out).context("bad data hex")?;
+    Ok(out)
 }
 
 #[cfg(test)]
