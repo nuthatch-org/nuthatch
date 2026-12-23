@@ -26,10 +26,24 @@
 //! output says what the endpoint *is*, and which nests it suits.
 
 use anyhow::{Context, Result};
+use futures::StreamExt;
 use serde_json::{json, Value};
 
-use crate::rpc::RpcClient;
+use crate::rpc::{FailureClass, RpcClient};
 use crate::source::Source;
+
+// A topic0 no event can produce, for the no-address case. Without it this probe sends an empty
+// address AND topic filter, which is not a width probe at all - it asks for *every log on the
+// chain* over the span (#432), so the endpoint refuses on result count and `doctor` reports that
+// as the provider's *width* cap. Filtering on a topic that matches nothing keeps the response
+// empty at every span, so the loop measures the range limit it claims to measure.
+const NO_MATCH_TOPIC0: &str = "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff";
+
+/// Endpoints probed at once. Each has at most four requests in flight.
+const ENDPOINT_FANOUT: usize = 4;
+
+/// The pause before a throttled section is asked again.
+const THROTTLE_PAUSE: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Ceiling for a **range-only** recommendation (`max_window` measured with no `--address`).
 ///
@@ -239,6 +253,9 @@ async fn sample_addresses(url: &str, from: u64, to: u64) -> Result<Vec<String>> 
         "params": [{"fromBlock": format!("0x{from:x}"), "toBlock": format!("0x{to:x}")}],
     });
     let mut resp = http.post(url).json(&body).send().await?;
+    if resp.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
+        anyhow::bail!("429 Too Many Requests");
+    }
     let mut buf: Vec<u8> = Vec::new();
     while let Some(chunk) = resp.chunk().await? {
         if buf.len() + chunk.len() > DISCOVERY_MAX_BYTES {
@@ -263,7 +280,9 @@ async fn sample_addresses(url: &str, from: u64, to: u64) -> Result<Vec<String>> 
         .collect())
 }
 
-async fn discover_probe_address(url: &str, tip: u64) -> Option<(String, usize)> {
+/// The second value is whether the sample was cut short by a rate limit.
+async fn discover_probe_address(url: &str, tip: u64) -> (Option<(String, usize)>, bool) {
+    let mut throttled = false;
     // The same offset the width probe uses: at the tip an endpoint may refuse for reorg reasons
     // rather than width, and a sample that fails for the wrong reason is worse than no sample.
     let to = tip.saturating_sub(100);
@@ -295,7 +314,11 @@ async fn discover_probe_address(url: &str, tip: u64) -> Option<(String, usize)> 
             // A refusal ends the ladder either way - and that includes the byte cap, which is
             // deliberately a refusal rather than a truncation: half a sample would rank contracts
             // by whichever happened to be serialised first, which is not a measurement of anything.
-            Err(_) => break,
+            Err(e) => {
+                let msg = format!("{e:#}").replace(url, "").to_ascii_lowercase();
+                throttled = msg.contains("429") || msg.contains("rate limit");
+                break;
+            }
         }
     }
     let mut tally: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
@@ -304,9 +327,10 @@ async fn discover_probe_address(url: &str, tip: u64) -> Option<(String, usize)> 
     }
     // Ties broken on the address, so two runs over the same window recommend the same thing. A
     // report an operator cannot reproduce is a report they cannot check.
-    tally
+    let busiest = tally
         .into_iter()
-        .max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(&a.0)))
+        .max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(&a.0)));
+    (busiest, throttled)
 }
 
 /// Probe `url`. Never fails on a bad endpoint - a broken endpoint is the *finding*, not an error.
@@ -335,45 +359,43 @@ fn refused(msg: &str, url: &str) -> bool {
 }
 
 pub async fn probe(url: &str, addresses: &[String]) -> Result<Probe> {
-    let rpc = RpcClient::new(vec![url.to_string()])
-        .with_context(|| format!("'{url}' is not a usable URL"))?;
-    let mut notes = Vec::new();
+    Ok(survey(url, addresses, false).await?.0)
+}
 
-    let tip = match rpc.block_number().await {
-        Ok(t) => t,
-        Err(e) => {
-            // Everything else needs a tip to probe against, so this is terminal for the probe - but
-            // it is still a *result*, and the message is the useful part (403, auth, DNS).
-            notes.push(format!("cannot read the chain tip: {e:#}"));
-            // If the tip is unreadable, **nothing** downstream was measured - so archive is UNKNOWN,
-            // not absent. Reporting "no archive" here would be asserting a capability verdict from
-            // zero evidence, which is the failure this whole command exists to prevent. (Found by
-            // running it: probing 1rpc.io repeatedly exhausted its free quota, after which the
-            // endpoint could not answer anything and the report confidently called it non-archive.)
-            return Ok(Probe {
-                max_window: None,
-                max_batch: None,
-                archive: false,
-                archive_unknown: true,
-                notes,
-                range_only: addresses.is_empty(),
-                old_logs: OldLogs::NotProbed,
-            });
-        }
-    };
+/// A busy contract, how many sampled logs it emitted, and the window measured against it.
+type Discovered = (String, usize, Probe);
 
+fn client(url: &str) -> Result<RpcClient> {
+    RpcClient::new(vec![url.to_string()]).with_context(|| format!("'{url}' is not a usable URL"))
+}
+
+fn throttled(e: &anyhow::Error) -> bool {
+    matches!(
+        crate::rpc::class_of(e),
+        Some(
+            FailureClass::RateLimited { .. }
+                | FailureClass::Narrowable {
+                    escalated_from_rate_limit: true,
+                    ..
+                }
+        )
+    )
+}
+
+#[derive(Default)]
+struct Ladder {
+    max_window: Option<u64>,
+    note: Option<String>,
+    throttled: bool,
+}
+
+async fn ladder(url: &str, tip: u64, addresses: &[String]) -> Result<Ladder> {
+    let rpc = client(url)?;
     // --- getLogs width -------------------------------------------------------------------------
     // Doubling from a small span, over a range just behind the tip. Probing *at* the tip risks the
     // endpoint refusing for reorg reasons rather than width, which would misreport the cap.
     //
-    // A topic0 no event can produce, for the no-address case. Without it this probe sends an empty
-    // address AND topic filter, which is not a width probe at all - it asks for *every log on the
-    // chain* over the span (#432), so the endpoint refuses on result count and `doctor` reports that
-    // as the provider's *width* cap. Filtering on a topic that matches nothing keeps the response
-    // empty at every span, so the loop measures the range limit it claims to measure.
-    const NO_MATCH_TOPIC0: &str =
-        "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff";
-    let mut max_window = None;
+    let mut out = Ladder::default();
     let mut span = 10u64;
     while span <= 200_000 {
         let to = tip.saturating_sub(100);
@@ -386,23 +408,36 @@ pub async fn probe(url: &str, addresses: &[String]) -> Result<Probe> {
                 .expect("a one-topic filter is non-empty")
         });
         match rpc.logs(&probe, from, to).await {
-            Ok(_) => max_window = Some(span),
+            Ok(_) => out.max_window = Some(span),
             Err(e) => {
+                out.throttled = throttled(&e);
                 let msg = format!("{e:#}");
-                if max_window.is_none() {
-                    notes.push(format!("even a {span}-block getLogs failed: {msg}"));
+                if out.max_window.is_none() {
+                    out.note = Some(format!("even a {span}-block getLogs failed: {msg}"));
                 }
                 break;
             }
         }
         span *= 2;
     }
+    Ok(out)
+}
 
+struct Batches {
+    max_batch: Option<usize>,
+    notes: Vec<String>,
+    throttled: bool,
+}
+
+async fn batches(url: &str) -> Result<Batches> {
+    let rpc = client(url)?;
     // --- batch size ----------------------------------------------------------------------------
     // Sizes an operator actually meets: the free-plan cap of 3 is real (issue #241), and 200 is what
     // the timestamp path uses. A partial answer counts as failure - a batch that silently returns
     // fewer results than asked is worse than one that refuses, because it seals wrong data.
     let mut max_batch = None;
+    let mut notes = Vec::new();
+    let mut was_throttled = false;
     for n in [2usize, 3, 5, 10, 20, 50, 100, 200] {
         let batch: Vec<_> = (0..n)
             .map(|i| json!({"jsonrpc":"2.0","id":i,"method":"eth_blockNumber","params":[]}))
@@ -421,6 +456,7 @@ pub async fn probe(url: &str, addresses: &[String]) -> Result<Probe> {
                 }
             }
             Err(e) => {
+                was_throttled = throttled(&e);
                 if max_batch.is_none() {
                     notes.push(format!("batching unusable at {n}: {e:#}"));
                 }
@@ -428,13 +464,31 @@ pub async fn probe(url: &str, addresses: &[String]) -> Result<Probe> {
             }
         }
     }
+    Ok(Batches {
+        max_batch,
+        notes,
+        throttled: was_throttled,
+    })
+}
 
+struct History {
+    archive: bool,
+    archive_unknown: bool,
+    old_logs: OldLogs,
+    notes: Vec<String>,
+    throttled: bool,
+}
+
+async fn history(url: &str, tip: u64, addresses: &[String]) -> Result<History> {
+    let rpc = client(url)?;
     // --- archive depth -------------------------------------------------------------------------
     // A pinned `eth_call` a long way behind the tip. `eth_getBalance` on the zero address is the
     // cheapest universally-valid historical read - no contract required, no ABI, and every node that
     // keeps state answers it.
     let deep = tip.saturating_sub(1_000_000).max(1);
     let mut archive_unknown = false;
+    let mut notes = Vec::new();
+    let mut was_throttled = false;
     let archive = match rpc
         .call(
             "eth_getBalance",
@@ -447,6 +501,7 @@ pub async fn probe(url: &str, addresses: &[String]) -> Result<Probe> {
     {
         Ok(v) => !v.is_null(),
         Err(e) => {
+            was_throttled = throttled(&e);
             let msg = format!("{e:#}");
             // **"Refused" is not "absent".** Measured on 1rpc.io, whose archive probe fails with
             // "You've reached the usage limit for your current plan" - a billing fact, not a
@@ -484,6 +539,7 @@ pub async fn probe(url: &str, addresses: &[String]) -> Result<Probe> {
                 true
             }
             Err(e) => {
+                was_throttled = throttled(&e);
                 let msg = format!("{e:#}");
                 old_logs = OldLogs::Refused;
                 if refused(&msg, url) {
@@ -501,6 +557,104 @@ pub async fn probe(url: &str, addresses: &[String]) -> Result<Probe> {
             }
         }
     };
+    Ok(History {
+        archive,
+        archive_unknown,
+        old_logs,
+        notes,
+        throttled: was_throttled,
+    })
+}
+
+/// The window a discovered contract gets. Only `getLogs` is asked again: batch size and archive
+/// depth belong to the endpoint.
+async fn discovered_window(url: &str, tip: u64) -> Result<(Option<Discovered>, bool)> {
+    let (found, sample_throttled) = discover_probe_address(url, tip).await;
+    let Some((addr, seen)) = found else {
+        return Ok((None, sample_throttled));
+    };
+    let l = ladder(url, tip, std::slice::from_ref(&addr)).await?;
+    let window = Probe {
+        max_window: l.max_window,
+        max_batch: None,
+        archive: false,
+        archive_unknown: true,
+        notes: Vec::new(),
+        range_only: false,
+        old_logs: OldLogs::NotProbed,
+    };
+    Ok((Some((addr, seen, window)), sample_throttled || l.throttled))
+}
+
+/// [`probe`], and with `discover` the window against a contract found on the chain. The sections
+/// run concurrently, each on its own client so a refusal of one cannot rest the others.
+async fn survey(
+    url: &str,
+    addresses: &[String],
+    discover: bool,
+) -> Result<(Probe, Option<Discovered>)> {
+    let rpc = client(url)?;
+    let mut notes = Vec::new();
+    let tip = match rpc.block_number().await {
+        Ok(t) => t,
+        Err(e) => {
+            // Everything else needs a tip to probe against, so this is terminal for the probe - but
+            // it is still a *result*, and the message is the useful part (403, auth, DNS).
+            notes.push(format!("cannot read the chain tip: {e:#}"));
+            // If the tip is unreadable, **nothing** downstream was measured - so archive is UNKNOWN,
+            // not absent. Reporting "no archive" here would be asserting a capability verdict from
+            // zero evidence, which is the failure this whole command exists to prevent. (Found by
+            // running it: probing 1rpc.io repeatedly exhausted its free quota, after which the
+            // endpoint could not answer anything and the report confidently called it non-archive.)
+            let dead = Probe {
+                max_window: None,
+                max_batch: None,
+                archive: false,
+                archive_unknown: true,
+                notes,
+                range_only: addresses.is_empty(),
+                old_logs: OldLogs::NotProbed,
+            };
+            return Ok((dead, None));
+        }
+    };
+
+    let filtered = || async {
+        if discover {
+            discovered_window(url, tip).await
+        } else {
+            Ok((None, false))
+        }
+    };
+    let (range, batch, past, found) = tokio::join!(
+        ladder(url, tip, addresses),
+        batches(url),
+        history(url, tip, addresses),
+        filtered(),
+    );
+    let (mut range, mut batch, mut past, mut found) = (range?, batch?, past?, found?);
+
+    // A rate limit may be our own concurrency's doing, so that section is asked again, alone.
+    if range.throttled {
+        tokio::time::sleep(THROTTLE_PAUSE).await;
+        range = ladder(url, tip, addresses).await?;
+    }
+    if batch.throttled {
+        tokio::time::sleep(THROTTLE_PAUSE).await;
+        batch = batches(url).await?;
+    }
+    if past.throttled {
+        tokio::time::sleep(THROTTLE_PAUSE).await;
+        past = history(url, tip, addresses).await?;
+    }
+    if found.1 {
+        tokio::time::sleep(THROTTLE_PAUSE).await;
+        found = filtered().await?;
+    }
+
+    notes.extend(range.note);
+    notes.append(&mut batch.notes);
+    notes.append(&mut past.notes);
 
     // This probe filters on a topic0 no event can produce (see above), so its response is empty at
     // every span and it can never meet a result-count cap - it only ever measures the provider's
@@ -508,7 +662,7 @@ pub async fn probe(url: &str, addresses: &[String]) -> Result<Probe> {
     // result-count cap the provider enforces. The 320-block recommendation is therefore a floor,
     // not a ceiling: on endpoints where the result-count cap is above 320 (as measured at 81,920
     // for one archive RPC in docs/launch/port-queue-nest.md §8), the real window is much larger.
-    if addresses.is_empty() && max_window.is_some() {
+    if addresses.is_empty() && range.max_window.is_some() {
         notes.push(
             "window measured RANGE-ONLY - capped at 320 because a range-only probe cannot see the \
              result-count limit; your real window is very likely much larger. Re-probe with \
@@ -517,15 +671,29 @@ pub async fn probe(url: &str, addresses: &[String]) -> Result<Probe> {
         );
     }
 
-    Ok(Probe {
-        max_window,
-        max_batch,
-        archive,
-        archive_unknown,
+    let probe = Probe {
+        max_window: range.max_window,
+        max_batch: batch.max_batch,
+        archive: past.archive,
+        archive_unknown: past.archive_unknown,
         notes,
         range_only: addresses.is_empty(),
-        old_logs,
-    })
+        old_logs: past.old_logs,
+    };
+    Ok((probe, found.0))
+}
+
+/// Every endpoint's survey, probed concurrently and yielded in input order.
+fn surveys<'a>(
+    urls: &'a [String],
+    addresses: &'a [String],
+    discover: bool,
+) -> impl futures::Stream<Item = (&'a String, Result<(Probe, Option<Discovered>)>)> + Unpin + 'a {
+    futures::stream::iter(
+        urls.iter()
+            .map(move |url| Box::pin(async move { (url, survey(url, addresses, discover).await) })),
+    )
+    .buffered(ENDPOINT_FANOUT)
 }
 
 fn catalogue_object(check: &crate::seal::CatalogueCheck) -> serde_json::Value {
@@ -688,35 +856,17 @@ async fn run_checks(args: crate::cli::DoctorArgs) -> Result<()> {
 
     let mut worst_window: Option<u64> = None;
     let mut json_rows = Vec::new();
-    for url in &urls {
+    let discover = addresses.is_empty();
+    let addresses = &addresses;
+    let mut surveys = surveys(&urls, addresses, discover);
+    while let Some((url, surveyed)) = surveys.next().await {
         // Host only: providers put API keys in the path, and this output gets pasted into issues.
         let host = url
             .split("://")
             .nth(1)
             .and_then(|r| r.split('/').next())
             .unwrap_or(url);
-        let p = probe(url, &addresses).await?;
-        // Nothing given and nothing declared: the number above is the raw block-range limit, which
-        // #1323 measured understating a real endpoint by 250x. Find a contract on this chain and
-        // measure what a nest would actually see, rather than telling the operator to do it and
-        // watching the floor get written down anyway.
-        let discovered = if addresses.is_empty() {
-            match RpcClient::new(vec![url.to_string()]) {
-                Ok(rpc) => match rpc.block_number().await {
-                    Ok(tip) => match discover_probe_address(url, tip).await {
-                        Some((addr, seen)) => probe(url, std::slice::from_ref(&addr))
-                            .await
-                            .ok()
-                            .map(|fp| (addr, seen, fp)),
-                        None => None,
-                    },
-                    Err(_) => None,
-                },
-                Err(_) => None,
-            }
-        } else {
-            None
-        };
+        let (p, discovered) = surveyed?;
 
         if args.json {
             let mut row = p.to_json(host);
@@ -1018,6 +1168,175 @@ mod tests {
         );
     }
 
+    #[derive(Default)]
+    struct Fixture {
+        delay_ms: u64,
+        /// Spans over this are refused.
+        max_span: Option<u64>,
+        tip_fails: bool,
+        /// Answer 429 once to each of: the 80-block rung, the batch of 5, the archive read, the
+        /// discovery sample.
+        throttle_once: bool,
+        throttled: std::sync::Mutex<std::collections::HashSet<&'static str>>,
+        seen: std::sync::Mutex<Vec<String>>,
+        in_flight: std::sync::atomic::AtomicUsize,
+        peak: std::sync::atomic::AtomicUsize,
+    }
+
+    impl Fixture {
+        fn count(&self, needle: &str) -> usize {
+            let seen = self.seen.lock().unwrap();
+            seen.iter().filter(|r| r.contains(needle)).count()
+        }
+    }
+
+    async fn fixture(f: Fixture) -> (String, std::sync::Arc<Fixture>) {
+        use axum::{extract::State, http::StatusCode, routing::post, Json, Router};
+        use std::sync::{atomic::Ordering::SeqCst, Arc};
+
+        async fn handler(
+            State(f): State<Arc<Fixture>>,
+            Json(req): Json<Value>,
+        ) -> (StatusCode, Json<Value>) {
+            f.seen.lock().unwrap().push(req.to_string());
+            f.peak
+                .fetch_max(f.in_flight.fetch_add(1, SeqCst) + 1, SeqCst);
+            tokio::time::sleep(std::time::Duration::from_millis(f.delay_ms)).await;
+            f.in_flight.fetch_sub(1, SeqCst);
+            let ok = |v: Value| json!({"jsonrpc":"2.0","id":1,"result":v});
+            let filter = &req["params"][0];
+            let hex = |k: &str| {
+                let h = filter[k].as_str()?.trim_start_matches("0x");
+                u64::from_str_radix(h, 16).ok()
+            };
+            let span = match (hex("fromBlock"), hex("toBlock")) {
+                (Some(from), Some(to)) => to - from + 1,
+                _ => 0,
+            };
+            let unfiltered =
+                span > 0 && filter.get("address").is_none() && filter["topics"].is_null();
+            let throttle = match req.as_array() {
+                Some(b) if b.len() == 5 => Some("batch"),
+                _ if unfiltered => Some("sample"),
+                _ if req["method"] == "eth_getBalance" => Some("archive"),
+                _ if span == 80 => Some("rung"),
+                _ => None,
+            };
+            if let Some(what) = throttle.filter(|_| f.throttle_once) {
+                if f.throttled.lock().unwrap().insert(what) {
+                    return (StatusCode::TOO_MANY_REQUESTS, Json(json!({})));
+                }
+            }
+            if let Some(batch) = req.as_array() {
+                let out = batch
+                    .iter()
+                    .map(|i| json!({"jsonrpc":"2.0","id": i["id"], "result":"0x1"}))
+                    .collect();
+                return (StatusCode::OK, Json(Value::Array(out)));
+            }
+            let body = match req["method"].as_str().unwrap_or("") {
+                "eth_blockNumber" if f.tip_fails => {
+                    return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({})));
+                }
+                "eth_blockNumber" => ok(json!("0x100000")),
+                "eth_getLogs" if f.max_span.is_some_and(|m| span > m) => json!({
+                    "jsonrpc":"2.0","id":1,
+                    "error":{"code":-32005,"message":"block range too large"}
+                }),
+                "eth_getLogs" if unfiltered => ok(json!(vec![
+                    json!({"address": format!("0x{}", "11".repeat(20))});
+                    300
+                ])),
+                "eth_getLogs" => ok(json!([])),
+                _ => ok(json!("0x0")),
+            };
+            (StatusCode::OK, Json(body))
+        }
+
+        let f = Arc::new(f);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let app = Router::new()
+            .route("/", post(handler))
+            .with_state(f.clone());
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        (url, f)
+    }
+
+    type Findings = (Probe, Option<(String, usize, Probe)>);
+
+    async fn surveyed(
+        max_span: Option<u64>,
+        throttle_once: bool,
+    ) -> (Findings, std::sync::Arc<Fixture>) {
+        let (url, f) = fixture(Fixture {
+            delay_ms: 20,
+            max_span,
+            throttle_once,
+            ..Fixture::default()
+        })
+        .await;
+        (survey(&url, &[], true).await.unwrap(), f)
+    }
+
+    /// #3351: the sections overlap, nothing is asked twice for the discovered contract, and the
+    /// findings are the same from run to run.
+    #[tokio::test]
+    async fn a_survey_is_concurrent_asks_once_and_is_stable() {
+        for (max_span, window) in [(None, 163_840), (Some(160), 160)] {
+            let (first, f) = surveyed(max_span, false).await;
+            assert_eq!(first.0.max_window, Some(window));
+            assert_eq!(first.1.as_ref().unwrap().2.max_window, Some(window));
+            assert_eq!(f.count("\"method\":\"eth_getBalance\""), 1);
+            // One tip request, and eight batches that name the method.
+            assert_eq!(f.count("eth_blockNumber"), 9);
+            let peak = f.peak.load(std::sync::atomic::Ordering::SeqCst);
+            assert!((3..=4).contains(&peak), "peak in flight {peak}");
+            for _ in 0..3 {
+                assert_eq!(surveyed(max_span, false).await.0, first);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_throttled_section_is_asked_again_and_finds_the_same() {
+        let clean = surveyed(None, false).await.0;
+        let (throttled, f) = surveyed(None, true).await;
+        assert_eq!(f.throttled.lock().unwrap().len(), 4);
+        assert_eq!(throttled, clean);
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_tip_is_asked_for_once() {
+        let (url, f) = fixture(Fixture {
+            tip_fails: true,
+            ..Fixture::default()
+        })
+        .await;
+        let (p, found) = survey(&url, &[], true).await.unwrap();
+        assert_eq!(p.max_window, None);
+        assert!(p.archive_unknown && found.is_none());
+        assert_eq!(f.seen.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn endpoints_are_yielded_in_input_order_whichever_answers_first() {
+        let (slow, _) = fixture(Fixture {
+            delay_ms: 100,
+            ..Fixture::default()
+        })
+        .await;
+        let (fast, _) = fixture(Fixture::default()).await;
+        let urls = [slow, fast];
+        let order: Vec<_> = surveys(&urls, &[], false)
+            .map(|(u, _)| u.clone())
+            .collect()
+            .await;
+        assert_eq!(order, urls);
+    }
+
     /// Keeps state far back, refuses eth_getLogs below block 0x100000 the way eth.drpc.org did.
     fn pruned_old_logs_rpc(
         listener: tokio::net::TcpListener,
@@ -1262,7 +1581,7 @@ mod tests {
             spans.clone(),
         )
         .await;
-        let found = discover_probe_address(&url, 0x100000).await;
+        let found = discover_probe_address(&url, 0x100000).await.0;
         handle.abort();
 
         let asked = spans.lock().unwrap().clone();
@@ -1297,7 +1616,7 @@ mod tests {
             spans.clone(),
         )
         .await;
-        let found = discover_probe_address(&url, 0x100000).await;
+        let found = discover_probe_address(&url, 0x100000).await.0;
         handle.abort();
 
         let asked = spans.lock().unwrap().clone();
@@ -1325,7 +1644,7 @@ mod tests {
             spans.clone(),
         )
         .await;
-        let found = discover_probe_address(&url, 0x100000).await;
+        let found = discover_probe_address(&url, 0x100000).await.0;
         handle.abort();
 
         assert_eq!(found, None, "a refusal is not a discovery");
@@ -1348,7 +1667,7 @@ mod tests {
             "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
         ])
         .await;
-        let found = discover_probe_address(&url, 0x100000).await;
+        let found = discover_probe_address(&url, 0x100000).await.0;
         handle.abort();
         assert_eq!(
             found,
@@ -1368,7 +1687,7 @@ mod tests {
             "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
         ])
         .await;
-        let found = discover_probe_address(&url, 0x100000).await;
+        let found = discover_probe_address(&url, 0x100000).await.0;
         handle.abort();
         assert_eq!(
             found,
@@ -1389,7 +1708,7 @@ mod tests {
                 "0xcccccccccccccccccccccccccccccccccccccccc",
             ])
             .await;
-            chosen.insert(discover_probe_address(&url, 0x100000).await);
+            chosen.insert(discover_probe_address(&url, 0x100000).await.0);
             handle.abort();
         }
         assert_eq!(
@@ -1461,7 +1780,7 @@ mod tests {
     #[tokio::test]
     async fn an_empty_window_finds_nothing_rather_than_failing() {
         let (url, handle) = log_serving_rpc(&[]).await;
-        let found = discover_probe_address(&url, 0x100000).await;
+        let found = discover_probe_address(&url, 0x100000).await.0;
         handle.abort();
         assert_eq!(found, None);
     }

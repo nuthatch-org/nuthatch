@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `nuthatch doctor` probes endpoints, and each endpoint's independent checks, concurrently. It no
+  longer repeats batch and archive checks for the contract it discovers, or asks a dead endpoint for
+  its tip twice. Output is unchanged; a rate-limited check is asked again on its own (#3351).
 - Foreground single-nest `nuthatch dev` now checks for omitted logs against the newest eight
   blocks' `logsBloom`, with up to two re-asks. Use `--bloom-check 0` to disable the check or
   `--bloom-check [N]` to cover all windows. Detached `dev` still requires the flag (#3370).
