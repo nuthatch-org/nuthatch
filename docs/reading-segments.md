@@ -187,6 +187,10 @@ for zero itself (`"0"`). Signed values carry a leading minus (`"-100000"`). Addr
 are `0x` plus lowercase hex. Bools that arrived as JSON booleans stringify to `"true"` /
 `"false"`.
 
+A Solidity `string` is its own text. One that is not valid UTF-8 (or that starts with U+FDD0) is
+stored as U+FDD0 followed by `0x` and the bytes in hex, so `ff` and `fe` stay different values.
+Rows written before this hold U+FFFD for any invalid byte.
+
 That decimal text is lossless. It is also **not bytewise-sortable in numeric order**: `"9"` >
 `"10"` as UTF-8. Parquet min/max on a `value` column are lexicographic. An external reader who
 wants numeric order casts (checked; see below) or sorts after parsing.

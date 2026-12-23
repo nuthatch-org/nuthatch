@@ -7,3 +7,4 @@
 pub mod abi;
 pub mod registry;
 pub mod rpc;
+pub mod text;

@@ -399,11 +399,27 @@ impl CallContext {
     }
 }
 
+/// alloy's input decode, except that a `string` is not decoded lossily.
+fn decode_input(
+    function: &alloy_json_abi::Function,
+    args: &[u8],
+) -> Result<Vec<alloy_dyn_abi::DynSolValue>, alloy_dyn_abi::Error> {
+    use alloy_dyn_abi::Specifier;
+    let types = function
+        .inputs
+        .iter()
+        .map(|p| p.resolve())
+        .collect::<Result<Vec<_>, _>>()?;
+    if nuthatch_decode::text::holds_string(&types) {
+        nuthatch_decode::text::decode_sequence(&types, args)
+    } else {
+        function.abi_decode_input(args)
+    }
+}
+
 fn decode_params(dec: &CallDecoder, args: &[u8]) -> Result<Vec<(String, Value)>> {
-    let values = dec
-        .function
-        .abi_decode_input(args)
-        .map_err(|e| anyhow!("decode {}: {e}", dec.signature))?;
+    let values =
+        decode_input(&dec.function, args).map_err(|e| anyhow!("decode {}: {e}", dec.signature))?;
     if values.len() != dec.columns.len() {
         return Err(anyhow!("param count mismatch decoding {}", dec.signature));
     }
@@ -578,6 +594,30 @@ mod tests {
 
     /// #2159: an argument named after an implicit column would replace the chain's own value in the
     /// stored row, exactly as an event parameter would (#814). Only `tx_from` used to be refused.
+    #[test]
+    fn a_call_string_that_is_not_utf8_stays_distinct() {
+        use alloy_dyn_abi::DynSolValue;
+        let abi = r#"[{"type":"function","name":"name","inputs":[{"name":"s","type":"string"}],
+            "outputs":[],"stateMutability":"nonpayable"}]"#;
+        let calls = reg(abi, &Extract::default());
+        let selector = serde_json::from_str::<JsonAbi>(abi)
+            .unwrap()
+            .functions()
+            .next()
+            .unwrap()
+            .selector();
+        let decode = |raw: u8| {
+            let mut input = selector.to_vec();
+            input.extend(
+                DynSolValue::Tuple(vec![DynSolValue::Bytes(vec![raw])]).abi_encode_params(),
+            );
+            calls.decode_call(addr(1), &input, &ctx()).unwrap().params[0]
+                .1
+                .clone()
+        };
+        assert_ne!(decode(0xff), decode(0xfe));
+    }
+
     #[test]
     fn an_argument_named_like_an_implicit_column_is_refused() {
         let build = |inputs: &str| {

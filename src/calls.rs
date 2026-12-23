@@ -515,7 +515,10 @@ fn dynsol_from_value(
             DynSolValue::FixedBytes(w.into(), *n)
         }
         (V::Bytes(b), DynSolType::Bytes) => DynSolValue::Bytes(b.clone()),
-        (V::Str(t), DynSolType::String) => DynSolValue::String(t.clone()),
+        // `bytes` encodes as `string` does, and gives back the bytes the event carried.
+        (V::Str(t), DynSolType::String) => {
+            DynSolValue::Bytes(nuthatch_decode::text::string_bytes(t).into_owned())
+        }
         (V::Hash32(_), _) => bail!(
             "call `{call}`: column `{col}` is an *indexed* dynamic parameter, so the log holds \
              `keccak(value)` rather than the value. The original cannot be recovered, so it cannot be \
@@ -1082,6 +1085,21 @@ mod tests {
             2 + 8 + 64,
             "selector + one word: {calldata}"
         );
+    }
+
+    #[test]
+    fn a_string_argument_that_is_not_utf8_is_passed_on_byte_for_byte() {
+        let calldata = |raw: &[u8]| {
+            let name = nuthatch_decode::text::string_from_bytes(raw);
+            let row = row_with(vec![("name", crate::registry::Value::Str(name))]);
+            row_driven("o", "owner(string)", &["{name}"])
+                .resolve_for_row(&row)
+                .unwrap()
+                .1
+        };
+        let tail = |byte: &str| format!("{:064x}{byte:0<64}", 1);
+        assert!(calldata(&[0xff]).ends_with(&tail("ff")));
+        assert!(calldata(&[0xfe]).ends_with(&tail("fe")));
     }
 
     /// An indexed dynamic parameter holds `keccak(value)`, not the value, so it cannot be passed on.

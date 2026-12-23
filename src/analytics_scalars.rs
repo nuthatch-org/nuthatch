@@ -120,10 +120,7 @@ fn evaluate(kind: u8, values: &[&str]) -> Result<String> {
                     .strip_prefix("0x")
                     .context("ABI tuple requires 0x hex")?,
             )?;
-            let DynSolValue::Tuple(items) = DynSolType::Tuple(types).abi_decode_params(&bytes)?
-            else {
-                bail!("ABI value was not a tuple");
-            };
+            let items = nuthatch_decode::text::decode_sequence(&types, &bytes)?;
             let json = items
                 .into_iter()
                 .map(|item| match item {
@@ -256,5 +253,20 @@ mod tests {
             .unwrap();
         let rows = burrmill::df::encode::rows(&count[0]).unwrap();
         assert_eq!(rows[0]["n"].as_u64(), Some(5000));
+    }
+
+    #[test]
+    fn an_abi_string_that_is_not_utf8_stays_distinct() {
+        let engine = engine();
+        let decode = |byte: &str| {
+            let data = format!("0x{:064x}{:064x}{byte:0<64}", 32, 1);
+            one(
+                &engine,
+                &format!("SELECT nuthatch_abi_tuple('string', '{data}') AS v"),
+            )
+            .unwrap()
+            .unwrap()
+        };
+        assert_ne!(decode("ff"), decode("fe"));
     }
 }

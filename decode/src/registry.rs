@@ -5,7 +5,7 @@
 //! into a typed row keyed to a per-(alias, event) table. No LLM ever sits here - it is deterministic
 //! Rust, and the registry's content hash is recorded so re-execution is verifiable.
 
-use alloy_dyn_abi::{DynSolValue, EventExt};
+use alloy_dyn_abi::{DynSolEvent, DynSolValue, Specifier};
 use alloy_json_abi::{Event, JsonAbi};
 use alloy_primitives::{Address, B256, I256, U256};
 use anyhow::{anyhow, bail, Context, Result};
@@ -15,6 +15,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 
 use crate::rpc::Log;
+use crate::text;
 
 /// How a Solidity value is stored canonically (exact form; SQL convenience forms are derived).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1353,6 +1354,27 @@ impl DecodeRegistry {
     }
 }
 
+/// alloy's event decode, except that a `string` in the data is not decoded lossily (see [`text`]).
+fn decode_event(
+    event: &Event,
+    topics: &[B256],
+    data: &[u8],
+) -> Result<alloy_dyn_abi::DecodedEvent, alloy_dyn_abi::Error> {
+    let event = event.resolve()?;
+    if !text::holds_string(event.body()) {
+        return event.decode_log_parts(topics.iter().copied(), data);
+    }
+    // Topics go through alloy unchanged (an indexed `string` is only its hash); the data does not.
+    let topics_only = DynSolEvent::new_unchecked(
+        event.topic_0(),
+        event.indexed().to_vec(),
+        alloy_dyn_abi::DynSolType::Tuple(Vec::new()),
+    );
+    let mut decoded = topics_only.decode_log_parts(topics.iter().copied(), &[])?;
+    decoded.body = text::decode_sequence(event.body(), data)?;
+    Ok(decoded)
+}
+
 /// Decode a log's params against a matched decoder into a [`DecodedRow`]. Shared by contract and
 /// template decode; the emitter address is recorded so template rows are per-child distinguishable.
 fn build_row(
@@ -1368,9 +1390,7 @@ fn build_row(
         .map(|t| parse_b256(t))
         .collect::<Result<_>>()?;
     let data = parse_bytes(&log.data)?;
-    let decoded = dec
-        .event
-        .decode_log_parts(topics.iter().copied(), &data)
+    let decoded = decode_event(&dec.event, &topics, &data)
         .map_err(|e| anyhow!("decode {}: {e}", dec.signature))?;
 
     let mut indexed = decoded.indexed.iter();
@@ -2921,6 +2941,56 @@ mod tests {
 
     /// Golden: an indexed dynamic type (`string indexed`) - the topic holds keccak(value), not the
     /// value, so it's stored as a 32-byte hash under a `_hash`-suffixed column.
+    /// `ff` and `fe` are different bytes; alloy's lossy `string` decode made both U+FFFD.
+    #[test]
+    fn strings_that_are_not_utf8_stay_distinct() {
+        const ADDR: &str = "0x1111111111111111111111111111111111111111";
+        let abi = r#"[{"type":"event","name":"Named","anonymous":false,"inputs":[
+            {"name":"tag","type":"string","indexed":true},
+            {"name":"name","type":"string","indexed":false},
+            {"name":"list","type":"string[]","indexed":false},
+            {"name":"pair","type":"tuple","indexed":false,"components":[
+                {"name":"s","type":"string"},{"name":"b","type":"bytes"}]}]}]"#;
+        let reg = DecodeRegistry::build(vec![spec("a", ADDR, abi)]).unwrap();
+        let topic0 = format!("0x{}", hex::encode(reg.tables()[0].topic0));
+        let tag = format!("0x{}", "ab".repeat(32));
+        // `string` and `bytes` share a wire encoding, so `Bytes` carries any payload.
+        let decode = |raw: &[u8]| {
+            let s = || DynSolValue::Bytes(raw.to_vec());
+            let data = DynSolValue::Tuple(vec![
+                s(),
+                DynSolValue::Array(vec![s()]),
+                DynSolValue::Tuple(vec![s(), DynSolValue::Bytes(vec![0xff])]),
+            ])
+            .abi_encode_params();
+            let data = format!("0x{}", hex::encode(data));
+            let mut params = reg
+                .decode(&log(ADDR, &[&topic0, &tag], &data, 1, 0))
+                .unwrap()
+                .unwrap()
+                .params;
+            // The indexed `string` is still only its hash.
+            assert_eq!(params.remove(0).1, Value::Hash32([0xab; 32]));
+            params
+        };
+
+        let (ff, fe) = (decode(&[0xff]), decode(&[0xfe]));
+        for i in 0..3 {
+            assert_ne!(ff[i].1, fe[i].1, "column {} merged ff and fe", ff[i].0);
+        }
+        // A genuine U+FFFD is not either of them, and valid text is stored as it always was.
+        assert_ne!(decode("\u{FFFD}".as_bytes())[0].1, ff[0].1);
+        assert_eq!(
+            decode("h\u{e9}".as_bytes())[0].1,
+            Value::Str("h\u{e9}".into())
+        );
+        // Nor can a contract spell the escaped form and collide with the bytes it stands for.
+        let Value::Str(escaped) = &ff[0].1 else {
+            panic!("not a string: {:?}", ff[0].1)
+        };
+        assert_ne!(decode(escaped.as_bytes())[0].1, ff[0].1);
+    }
+
     #[test]
     fn decodes_indexed_string_as_hash() {
         const C: &str = "0x2222222222222222222222222222222222222222";
