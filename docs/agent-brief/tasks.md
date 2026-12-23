@@ -71,7 +71,7 @@ This project's build, test and lint commands are [yatr](https://github.com/cargo
 | `npm-launcher` | The npm launcher's tests, against a local stand-in release (needs node) |  | cached on its inputs |
 | `opfs-live` | OPFS and the live cursor in headless Chrome | `fixture-rpc` | always runs |
 | `parity-bin` | Build the parity comparison into target/parity-bin |  | always runs |
-| `perf-gate` | Instruction counts and output checksums against bench/receipts (Linux, valgrind) |  | always runs |
+| `perf-gate` | Instruction counts, allocations and output checksums against bench/receipts (Linux, valgrind) |  | always runs |
 | `pg-parity` | Every Postgres-backed suite, serially (needs NUTHATCH_TEST_PG) |  | always runs |
 | `plain` | fmt, clippy and test for the plain module and the wasmtime host, and the host's release build |  | cached on its inputs |
 | `plain-hosts` | The plain module in Node, wasmtime, Chrome and Firefox (needs CHROME, FIREFOX, GECKODRIVER) | `plain-module`, `fixture-rpc` | always runs |

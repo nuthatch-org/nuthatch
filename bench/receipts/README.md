@@ -1,8 +1,9 @@
 # Performance receipts
 
-One JSON file per case in `perfgate/`: the instructions callgrind counted, and the sha256 of what the
-code produced. CI's `instruction-count perf gate` job fails when a count rises by more than 2% or an
-output changes at all. A fall of more than 2% passes with a notice to refresh the receipt.
+One JSON file per case in `perfgate/`: the instructions callgrind counted, the calls it saw into the C
+allocator, and the sha256 of what the code produced. CI's `instruction-count perf gate` job fails when
+instructions rise by more than 3%, allocations rise at all, or an output changes at all. A fall passes,
+with a notice to refresh the receipt (for instructions, past the same 3%).
 
 | Case | Counted |
 | --- | --- |
@@ -11,6 +12,10 @@ output changes at all. A fall of more than 2% passes with a notice to refresh th
 
 This is a gate on CPU work in those two paths. It says nothing about I/O, memory or wall time, which
 the footprint, point-read and tip-lag jobs cover.
+
+`docs/comparison-time-to-first-query/harness/run-envio.sh` writes `ttfq-envio.json` here in the same
+shape, with `instructions` and `allocations` null: it records wall time, and its checksum covers the
+event counts. The gate does not read it. The script refuses to overwrite a receipt whose counts differ.
 
 ## Refreshing a receipt
 

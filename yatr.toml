@@ -210,7 +210,7 @@ run = [
 sources = ["perfgate/**", "bench/receipts/**", "decode/**", "seal/**", "rust-toolchain.toml"]
 
 [tasks.perf-gate]
-desc = "Instruction counts and output checksums against bench/receipts (Linux, valgrind)"
+desc = "Instruction counts, allocations and output checksums against bench/receipts (Linux, valgrind)"
 run = ["cargo run --release --locked --manifest-path perfgate/Cargo.toml -- check target/perf-receipts"]
 no_cache = true
 

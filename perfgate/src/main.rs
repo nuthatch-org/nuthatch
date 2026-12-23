@@ -41,9 +41,8 @@ fn measure(case: &str, scratch: &Path) -> Result<Receipt> {
     )?;
     // The first dump is `<out>.1`: what ran between the two markers.
     let part = PathBuf::from(format!("{}.1", out.display()));
-    let instructions = std::fs::read_to_string(&part)
-        .ok()
-        .and_then(|s| receipt::parse_callgrind(&s))
+    let dump = std::fs::read_to_string(&part).unwrap_or_default();
+    let instructions = receipt::parse_callgrind(&dump)
         .with_context(|| format!("no totals in {}", part.display()))?;
     let rustc = stdout(Command::new("rustc").arg("-vV"))?;
     let field = |name: &str| {
@@ -56,6 +55,7 @@ fn measure(case: &str, scratch: &Path) -> Result<Receipt> {
     Ok(Receipt {
         case: case.to_string(),
         instructions,
+        allocations: receipt::parse_allocations(&dump),
         output_sha256,
         target: field("host: "),
         rustc: field("release: "),
@@ -94,15 +94,18 @@ fn main() -> Result<()> {
                 write(&out, &measured)?;
                 if *mode == "record" {
                     write(&committed_dir(), &measured)?;
-                    println!("{case}: recorded {} instructions", measured.instructions);
+                    println!(
+                        "{case}: recorded {} instructions, {} allocations",
+                        measured.instructions, measured.allocations
+                    );
                     continue;
                 }
-                let n = measured.instructions;
+                let (n, a) = (measured.instructions, measured.allocations);
                 match read(&committed_dir(), case).map(|c| judge(&c, &measured)) {
-                    Ok(Verdict::Pass) => println!("{case}: ok, {n} instructions"),
-                    Ok(Verdict::Improved(pct)) => println!(
-                        "::notice::{case}: {pct:.2}% fewer instructions ({n}); refresh bench/receipts"
-                    ),
+                    Ok(Verdict::Pass) => println!("{case}: ok, {n} instructions, {a} allocations"),
+                    Ok(Verdict::Improved(how)) => {
+                        println!("::notice::{case}: {how}; refresh bench/receipts")
+                    }
                     Ok(Verdict::Fail(why)) => {
                         failed = true;
                         println!("::error::{case}: {why}");
