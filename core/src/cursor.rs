@@ -1043,6 +1043,8 @@ pub async fn process_window<E: WindowEntity>(
 
 #[cfg(test)]
 mod tests {
+    mod state_machine;
+
     use super::*;
     use crate::drive::Driver;
     use crate::entity_view::Batch;
