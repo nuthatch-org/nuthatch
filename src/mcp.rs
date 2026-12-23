@@ -1526,6 +1526,13 @@ fn format_sql_result(raw: &str, limit: u64) -> String {
     if !notice.is_empty() {
         out.push_str(&format!("\n… {}\n", notice.trim_start()));
     }
+    if let Some(i) = v.get("indexing") {
+        out.push_str(&format!(
+            "- indexing is still behind: this answer covers blocks through {}, {} behind the tip; \
+             rows and totals may be incomplete\n",
+            i["through_block"], i["lag_blocks"]
+        ));
+    }
     if let Some(p) = v.get("provenance") {
         let as_of = p
             .get("as_of")
@@ -2224,6 +2231,16 @@ mod tests {
         // The compliance tools (RFC-0008 C6).
         assert!(tools.iter().any(|t| t["name"] == "flags"));
         assert!(tools.iter().any(|t| t["name"] == "exposure"));
+    }
+
+    #[test]
+    fn a_sql_result_says_when_indexing_is_still_behind() {
+        let raw = r#"{"count":1,"truncated":false,"rows":[{"n":500}],"indexing":{"behind":true,"lag_blocks":10006,"through_block":500}}"#;
+        let text = format_sql_result(raw, 200);
+        assert!(
+            text.contains("still behind: this answer covers blocks through 500, 10006 behind"),
+            "{text}"
+        );
     }
 
     #[test]

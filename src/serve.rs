@@ -2365,6 +2365,53 @@ fn sealed_first_block(dir: &std::path::Path) -> Option<u64> {
     })
 }
 
+/// Before its first commit a cursor stands just below its start block, not at block 0: a nest
+/// waiting for finality to reach its start is not the whole chain behind.
+fn cursor_position(s: &AppState, last: u64) -> u64 {
+    if last != 0 {
+        return last;
+    }
+    s.store
+        .get_meta(crate::indexer::START_BLOCK_KEY)
+        .ok()
+        .flatten()
+        .and_then(|v| v.parse::<u64>().ok())
+        .map_or(0, |start| start.saturating_sub(1))
+}
+
+/// What a SQL answer says when the cursor had not reached the tip as the query began, so a short
+/// count is not read as the whole one. Read before the query: its rows cover at least this far.
+fn indexing_behind(s: &AppState) -> Option<Value> {
+    use crate::metrics::METRICS;
+    let (tip, last, ceiling) = match &s.runtime_health {
+        Some((name, _)) => {
+            let m = METRICS.nest(name);
+            (m.tip(), m.last_block(), m.ceiling())
+        }
+        None => (
+            METRICS.tip_height(),
+            METRICS.last_block(),
+            METRICS.ceiling(),
+        ),
+    };
+    // Seal-direct fills segments before `last_block` moves.
+    let position = cursor_position(s, last).max(s.store.sealed_through());
+    behind_note(tip, position, ceiling)
+}
+
+/// `lag_blocks` is `/ready`'s. Judged against the ceiling where there is one, since a
+/// `--finality-only` nest waiting at finality has nothing left to index.
+fn behind_note(tip: u64, position: u64, ceiling: u64) -> Option<Value> {
+    let target = if ceiling == 0 { tip } else { ceiling };
+    (target.saturating_sub(position) > crate::progress::NOT_CATCHING_UP_BLOCKS).then(|| {
+        json!({
+            "behind": true,
+            "lag_blocks": tip.saturating_sub(position),
+            "through_block": position,
+        })
+    })
+}
+
 /// Compute [`NestReadiness`] for one nest. See that type for why it is not inline in [`ready`].
 pub(crate) fn nest_readiness(s: &AppState) -> NestReadiness {
     use crate::metrics::{now_unix, METRICS};
@@ -2428,18 +2475,7 @@ pub(crate) fn nest_readiness(s: &AppState) -> NestReadiness {
     ) = seal_direct;
     let now = now_unix();
     let age = (last_poll != 0).then(|| now.saturating_sub(last_poll));
-    // Before its first commit a cursor stands just below its start block, not at block 0: a nest
-    // waiting for finality to reach its start is not the whole chain behind.
-    let position = if last == 0 {
-        s.store
-            .get_meta(crate::indexer::START_BLOCK_KEY)
-            .ok()
-            .flatten()
-            .and_then(|v| v.parse::<u64>().ok())
-            .map_or(0, |start| start.saturating_sub(1))
-    } else {
-        last
-    };
+    let position = cursor_position(s, last);
     let lag = tip.saturating_sub(position);
     // A wedge is judged against where the cursor may go: under `--finality-only` that is the finality
     // boundary, and one waiting there for the next finalized block is caught up (#1575).
@@ -5031,6 +5067,7 @@ async fn named_query_answer(
             }
         }
     }
+    let behind = indexing_behind(&s);
     // `Accept` alone asks for Arrow here: the query string carries the query's own parameters.
     let arrow = wants_arrow(&headers, None);
     let mut run = match named_scan(&s, sql.clone(), pin, true, arrow).await {
@@ -5077,7 +5114,7 @@ async fn named_query_answer(
             .observe_named_scan(bound.cold_bytes.saturating_add(bound.hot_bytes));
     }
     if let Some(ipc) = run.out.ipc.take() {
-        return arrow_response(&s, &run.out, ipc, &run.watermarks, run.provenance);
+        return arrow_response(&s, &run.out, ipc, &run.watermarks, run.provenance, behind);
     }
     sql_response(
         &s,
@@ -5086,6 +5123,7 @@ async fn named_query_answer(
         &run.watermarks,
         run.provenance,
         false,
+        behind,
     )
 }
 
@@ -5657,6 +5695,7 @@ fn remembered(
     s: &AppState,
     sql: &str,
     max_rows: usize,
+    behind: Option<Value>,
 ) -> std::result::Result<
     axum::response::Response,
     Option<(
@@ -5714,6 +5753,7 @@ fn remembered(
                     &hit.watermarks,
                     (as_of, sealed_through),
                     true,
+                    behind,
                 ));
             }
         }
@@ -5788,6 +5828,11 @@ async fn run_sql_query_at(
         .max_rows
         .unwrap_or(s.limits.max_rows)
         .clamp(1, s.limits.max_rows);
+    // A query at a past block is complete however far the cursor has to go.
+    let behind = match historical_block {
+        Some(_) => None,
+        None => indexing_behind(&s),
+    };
     // The deterministic memo (#1186): the identity of this answer is the statement plus every input
     // it reads - the served segments, the hot rows' generation, entity watermarks, authored files. A
     // remembered answer for that identity is the answer, and it is returned before the permit gate,
@@ -5813,10 +5858,13 @@ async fn run_sql_query_at(
         };
         let (st, sql) = (s.clone(), q.q.clone());
         let scope = crate::metrics::serving_scope();
+        let behind_hit = behind.clone();
         // `cost::`'s, so a remembered answer's rows reach the request's meter (#3095).
         match crate::cost::spawn_blocking(move || {
             let _slot = slot;
-            crate::metrics::within_serving_scope(scope, || remembered(&st, &sql, max_rows))
+            crate::metrics::within_serving_scope(scope, || {
+                remembered(&st, &sql, max_rows, behind_hit)
+            })
         })
         .await
         {
@@ -5998,7 +6046,7 @@ async fn run_sql_query_at(
         Ok(Ok((mut out, watermarks, after, as_of))) => {
             let provenance = (as_of, after.1);
             if let Some(ipc) = out.ipc.take() {
-                return arrow_response(&s, &out, ipc, &watermarks, provenance);
+                return arrow_response(&s, &out, ipc, &watermarks, provenance, behind);
             }
             if let Some((key, generation, sealed, before)) = memo {
                 if after.0 == Some(generation) && after.2 == Some(sealed) && watermarks == before {
@@ -6014,6 +6062,7 @@ async fn run_sql_query_at(
                 &watermarks,
                 provenance,
                 false,
+                behind,
             )
         }
         Ok(Err(e)) => sql_error_response(&s, e, &q.q),
@@ -6621,6 +6670,7 @@ fn sql_facts_envelope(
     watermarks: &crate::entity_view::Watermarks,
     (as_of, sealed_through): (Option<u64>, u64),
     cached: bool,
+    behind: Option<Value>,
     rows: Value,
 ) -> Value {
     crate::cost::result_rows(count as u64);
@@ -6641,7 +6691,7 @@ fn sql_facts_envelope(
                 .filter(|n| names.contains(&n.to_ascii_lowercase())),
         );
     }
-    answer::sql_envelope(
+    let mut envelope = answer::sql_envelope(
         &answer::SqlFacts {
             count,
             truncated: out.truncated,
@@ -6665,7 +6715,11 @@ fn sql_facts_envelope(
             segments: out.segments.as_deref(),
         },
         rows,
-    )
+    );
+    if let Some(behind) = behind {
+        envelope["indexing"] = behind;
+    }
+    envelope
 }
 
 /// The header an Arrow answer's envelope travels in: its facts, less the rows, which are the body.
@@ -6680,9 +6734,18 @@ fn arrow_response(
     ipc: crate::engine::Ipc,
     watermarks: &crate::entity_view::Watermarks,
     provenance: (Option<u64>, u64),
+    behind: Option<Value>,
 ) -> axum::response::Response {
-    let mut envelope =
-        sql_facts_envelope(s, out, ipc.rows, watermarks, provenance, false, Value::Null);
+    let mut envelope = sql_facts_envelope(
+        s,
+        out,
+        ipc.rows,
+        watermarks,
+        provenance,
+        false,
+        behind,
+        Value::Null,
+    );
     if let Some(o) = envelope.as_object_mut() {
         o.remove("rows");
     }
@@ -6725,6 +6788,7 @@ fn sql_response(
     watermarks: &crate::entity_view::Watermarks,
     (as_of, sealed_through): (Option<u64>, u64),
     cached: bool,
+    behind: Option<Value>,
 ) -> axum::response::Response {
     let response = sql_facts_envelope(
         s,
@@ -6733,6 +6797,7 @@ fn sql_response(
         watermarks,
         (as_of, sealed_through),
         cached,
+        behind,
         match rows {
             SqlRows::Values(v) => json!(v),
             // Written in place when the body is serialized, below.
@@ -7343,6 +7408,20 @@ fn hot_held_while_running() -> &'static HotHeld {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_answer_is_called_behind_only_past_ordinary_tip_lag() {
+        assert_eq!(behind_note(1000, 950, 0), None);
+        assert_eq!(
+            behind_note(1000, 949, 0),
+            Some(json!({"behind": true, "lag_blocks": 51, "through_block": 949}))
+        );
+        // `--finality-only`, waiting at finality: caught up.
+        assert_eq!(behind_note(1000, 900, 900), None);
+        assert_eq!(behind_note(1000, 800, 900).unwrap()["lag_blocks"], 200);
+        // No tip known.
+        assert_eq!(behind_note(0, 500, 0), None);
+    }
     use crate::store::Store;
 
     /// #2600, #2612: a delta's rows are projected whole whatever the route's row and byte caps, and

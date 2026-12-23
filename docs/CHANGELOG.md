@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A SQL answer given while indexing is more than 50 blocks behind says so: `/sql` and `/q/{name}` add
+  `indexing` (`lag_blocks`, `through_block`), and `nuthatch sql` and the MCP `sql` tool warn. Rows and
+  exit codes are unchanged.
 - Foreground single-nest `nuthatch dev` now checks for omitted logs against the newest eight
   blocks' `logsBloom`, with up to two re-asks. Use `--bloom-check 0` to disable the check or
   `--bloom-check [N]` to cover all windows. Detached `dev` still requires the flag (#3370).

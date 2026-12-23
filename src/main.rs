@@ -780,7 +780,7 @@ async fn run_sql(args: cli::SqlArgs) -> Result<()> {
     let backend = SqlBackend::open(&args.dir, &args.url).await?;
     match args.query.clone() {
         Some(query) => {
-            let out = backend.query(&query).await?;
+            let (out, behind) = backend.query_noting_lag(&query).await?;
             if args.json {
                 for row in &out.rows {
                     println!("{row}");
@@ -789,6 +789,9 @@ async fn run_sql(args: cli::SqlArgs) -> Result<()> {
                 print_table(&out);
             }
             report_caveats(&out);
+            if let Some(line) = behind {
+                eprintln!("{line}");
+            }
             Ok(())
         }
         None => repl(backend).await,
@@ -1291,6 +1294,15 @@ impl SqlBackend {
     /// `degraded_tables`) survive the local/HTTP split instead of being flattened away at the boundary
     /// - the HTTP branch reconstructs them from the JSON the node already sends.
     async fn query(&self, sql: &str) -> Result<analytics::QueryOutput> {
+        Ok(self.query_noting_lag(sql).await?.0)
+    }
+
+    /// [`Self::query`], with the line to print when the running node says it is still behind. A
+    /// local store has no tip to compare against, so it says nothing.
+    async fn query_noting_lag(
+        &self,
+        sql: &str,
+    ) -> Result<(analytics::QueryOutput, Option<String>)> {
         match self {
             SqlBackend::Local { dir, store } => {
                 // Live tip ∪ sealed history, disjoint by the sealed watermark (COR-1).
@@ -1352,7 +1364,7 @@ impl SqlBackend {
                 ) {
                     Ok(mut out) => {
                         out.tip_unavailable = tip_unavailable;
-                        Ok(out)
+                        Ok((out, None))
                     }
                     Err(e) => {
                         // Errors as prompts (RFC-0016 §3), same as the HTTP path: classify against the
@@ -1467,7 +1479,14 @@ impl SqlBackend {
                             .collect()
                     })
                     .unwrap_or_default();
-                Ok(analytics::QueryOutput {
+                let behind = body.get("indexing").map(|i| {
+                    format!(
+                        "warning: indexing is still behind. This answer covers blocks through {}, {} \
+                         behind the tip; rows and totals may be incomplete.",
+                        i["through_block"], i["lag_blocks"]
+                    )
+                });
+                let out = analytics::QueryOutput {
                     rows,
                     columns,
                     truncated,
@@ -1481,7 +1500,8 @@ impl SqlBackend {
                     segments: None,
                     scan_bound: None,
                     ipc: None,
-                })
+                };
+                Ok((out, behind))
             }
         }
     }
@@ -1508,10 +1528,13 @@ async fn repl(backend: SqlBackend) -> Result<()> {
                     continue;
                 }
                 // A query error is printed, never fatal - the session stays open.
-                match backend.query(line).await {
-                    Ok(out) => {
+                match backend.query_noting_lag(line).await {
+                    Ok((out, behind)) => {
                         print_table(&out);
                         report_caveats(&out);
+                        if let Some(line) = behind {
+                            eprintln!("{line}");
+                        }
                     }
                     Err(e) => eprintln!("error: {e:#}"),
                 }

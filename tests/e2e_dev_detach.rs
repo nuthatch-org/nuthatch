@@ -709,3 +709,87 @@ fn wait_rows_times_out_with_its_own_code_and_leaves_the_nest_running() {
     let (code, _, stderr) = nuthatch(state.path(), &["stop", "--dir", dir]);
     assert_eq!(code, 0, "the nest was left running: {stderr}");
 }
+
+/// A count taken while the backfill is still running says so, and says nothing once it has caught up.
+#[test]
+fn a_sql_answer_says_when_indexing_is_still_behind() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    let release = Arc::new(AtomicBool::new(false));
+    let released = release.clone();
+    // Logs past block 100 are refused until released, so the cursor stops short of the tip.
+    let rpc = serve_rpc_with_answer(move |req| {
+        if req["method"] == "eth_getLogs"
+            && parse(&req["params"][0]["toBlock"]) > 100
+            && !released.load(Ordering::Relaxed)
+        {
+            return json!({"jsonrpc": "2.0", "id": req["id"].clone(),
+                "error": {"code": -32000, "message": "try again"}});
+        }
+        answer(req, 42_161, true)
+    });
+    let nest = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    scaffold_nest(nest.path(), "usdc", USDC);
+    let dir = nest.path().to_str().unwrap();
+    let listen = format!("127.0.0.1:{}", free_port());
+    let url = format!("http://{listen}");
+
+    let (code, out, err) = nuthatch(
+        state.path(),
+        &[
+            "dev",
+            "--dir",
+            dir,
+            "--rpc",
+            &rpc,
+            "--listen",
+            &listen,
+            "--window",
+            "50",
+            "--concurrency",
+            "1",
+            "--no-admin",
+            "--detach",
+            "--wait-rows",
+            "--json",
+        ],
+    );
+    assert_eq!(code, 0, "{out}{err}");
+    let started: Value = serde_json::from_str(out.trim()).unwrap();
+    let _reap = Reap(started["pid"].as_u64().unwrap());
+
+    let count = "SELECT%20count(*)%20AS%20n%20FROM%20usdc__transfer";
+    let behind = get_json(&listen, &format!("/sql?q={count}"));
+    let note = &behind["indexing"];
+    assert_eq!(note["behind"], true, "{behind}");
+    let through = note["through_block"].as_u64().unwrap();
+    assert!(through <= 100, "{behind}");
+    assert_eq!(note["lag_blocks"], TIP - through, "{behind}");
+
+    let again = get_json(&listen, &format!("/sql?q={count}"));
+    assert_eq!(again["cached"], true, "{again}");
+    assert_eq!(again["indexing"]["behind"], true, "{again}");
+
+    let query = "SELECT count(*) AS n FROM usdc__transfer";
+    let sql = ["sql", "--dir", dir, "--url", &url, "--json", query];
+    let (code, out, err) = nuthatch(state.path(), &sql);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(out.lines().count(), 1, "{out}");
+    assert!(err.contains("indexing is still behind"), "{err}");
+
+    release.store(true, Ordering::Relaxed);
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while get_ready(&listen)["lag_blocks"] != 0 {
+        assert!(Instant::now() < deadline, "never caught up");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let whole = get_json(&listen, &format!("/sql?q={count}"));
+    assert_eq!(whole["rows"][0]["n"], TIP, "{whole}");
+    assert!(whole.get("indexing").is_none(), "{whole}");
+    let (code, _, err) = nuthatch(state.path(), &sql);
+    assert_eq!(code, 0, "{err}");
+    assert!(!err.contains("still behind"), "{err}");
+}

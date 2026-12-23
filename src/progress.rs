@@ -220,7 +220,7 @@ const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(60);
 
 /// Behind the tip by more than this many blocks, and not closing the gap between two heartbeats, the
 /// nest is not catching up. Under it, a few blocks of lag is ordinary tip-following.
-const NOT_CATCHING_UP_BLOCKS: u64 = 50;
+pub(crate) const NOT_CATCHING_UP_BLOCKS: u64 = 50;
 
 /// What to say when a nest is not catching up. The bundled public endpoints are shared and
 /// rate-limited, and on a busy contract or a fast chain (Base) they cannot keep pace with the tip.
