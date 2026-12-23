@@ -74,7 +74,7 @@ fn rig() -> Rig {
     std::fs::write(&parity, FAKE_PARITY).unwrap();
     make_executable(&parity);
     let env_file = root.path().join("parity.env");
-    std::fs::write(&env_file, "GRAPH_API_KEY=k3y\n").unwrap();
+    std::fs::write(&env_file, "GRAPH_API_KEY=not-a-real-key\n").unwrap();
     set_mode(&env_file, 0o600);
     let hook = root.path().join("hook");
     std::fs::write(&hook, "https://discord.example/api/webhooks/1/x\n").unwrap();
@@ -330,13 +330,13 @@ fn the_key_never_reaches_the_log_or_the_post() {
     let (code, text) = run(&r);
     assert_eq!(code, 1, "{text}");
     assert_eq!(posts(&r).len(), 1, "{text}");
-    assert!(!text.contains("k3y"), "{text}");
+    assert!(!text.contains("not-a-real-key"), "{text}");
     for p in posts(&r) {
-        assert!(!p.contains("k3y"), "{p}");
+        assert!(!p.contains("not-a-real-key"), "{p}");
     }
     for l in logs_matching(&r, ".log") {
         let body = std::fs::read_to_string(&l).unwrap();
-        assert!(!body.contains("k3y"), "{body}");
+        assert!(!body.contains("not-a-real-key"), "{body}");
     }
 }
 
