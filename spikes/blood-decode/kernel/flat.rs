@@ -72,7 +72,22 @@ fn nibble(c: u8) -> u8 {
     }
 }
 
-#[cfg(not(any(feature = "lut", feature = "autovec")))]
+// The Blood kernel's source transcribed: an `if` chain here, an indexed loop in `unhex`.
+#[cfg(feature = "literal")]
+#[inline]
+fn nibble(c: u8) -> u8 {
+    if c >= b'0' && c <= b'9' {
+        c - b'0'
+    } else if c >= b'a' && c <= b'f' {
+        c - b'a' + 10
+    } else if c >= b'A' && c <= b'F' {
+        c - b'A' + 10
+    } else {
+        0xff
+    }
+}
+
+#[cfg(not(any(feature = "lut", feature = "autovec", feature = "literal")))]
 #[inline]
 fn nibble(c: u8) -> u8 {
     match c {
@@ -104,7 +119,7 @@ fn unhex(s: &[u8], out: &mut [u8]) -> bool {
         return false;
     }
     let mut bad = 0u8;
-    #[cfg(feature = "autovec")]
+    #[cfg(any(feature = "autovec", feature = "literal"))]
     {
         let n = out.len();
         let s = &s[..n * 2];
@@ -115,7 +130,7 @@ fn unhex(s: &[u8], out: &mut [u8]) -> bool {
             out[i] = (h << 4) | (l & 0x0f);
         }
     }
-    #[cfg(not(feature = "autovec"))]
+    #[cfg(not(any(feature = "autovec", feature = "literal")))]
     for (o, p) in out.iter_mut().zip(s.chunks_exact(2)) {
         let h = nibble(p[0]);
         let l = nibble(p[1]);

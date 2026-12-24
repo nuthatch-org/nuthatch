@@ -17,6 +17,8 @@ count-allocs = []
 lut = []
 # Branch-free, auto-vectorizable hex in the flat kernel.
 autovec = []
+# The Blood source transcribed literally (`if` chain, indexed loop).
+literal = []
 
 [dependencies]
 nuthatch-decode = { path = "../../../decode" }

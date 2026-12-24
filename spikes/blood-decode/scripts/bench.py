@@ -22,6 +22,7 @@ IMPLS = {
     "rust-flat": rust("harness"),
     "rust-flat-v3": rust("harness-v3"),
     "rust-flat-lut-v3": rust("harness-lut-v3"),
+    "rust-literal-v3": rust("harness-literal-v3"),
     "rust-autovec": rust("harness-autovec"),
     "rust-autovec-v3": rust("harness-autovec-v3"),
     "rust-autovec-v3-oc": rust("harness-autovec-v3-oc"),
@@ -30,6 +31,7 @@ IMPLS = {
     "blood-ffi": rust("harness-ffi", "ffi"),
     "rattle": prog("dec-rattle"),
     "rattle-autovec": prog("dec-rattle-autovec"),
+    "rattle-literal": prog("dec-rattle-literal"),
 }
 
 def run(cmd):

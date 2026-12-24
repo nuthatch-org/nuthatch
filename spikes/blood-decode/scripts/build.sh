@@ -19,6 +19,7 @@ rust_build harness-lut-v3 lut "$v3"
 rust_build harness-autovec autovec ""
 rust_build harness-autovec-v3 autovec "$v3"
 rust_build harness-autovec-v3-oc autovec "$v3 -C overflow-checks=yes"
+rust_build harness-literal-v3 literal "$v3"
 rust_build harness-ffi blood-decode ""
 rust_build harness-alloc count-allocs ""
 
@@ -42,3 +43,4 @@ rattle_build() {
 }
 rattle_build "$OUT/dec-rattle"
 rattle_build "$OUT/dec-rattle-autovec" --feature dec/autovec
+rattle_build "$OUT/dec-rattle-literal" --feature dec/literal
