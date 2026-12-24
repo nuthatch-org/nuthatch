@@ -65,7 +65,8 @@ Fees earned by the liquidity providers of the Uniswap v3 WETH/USDC 0.05% pool ov
 ```sh
 mkdir base-lp && cd base-lp
 npx -y nuthatch-indexer init 0xd0b53D9277642d899DF5C87A3966A349A798F224 --chain base --alias pool
-npx -y nuthatch-indexer dev --detach --wait-rows --backfill 1800
+npx -y nuthatch-indexer dev --detach --wait-rows --backfill 1800 --poll-interval 5s --rpc https://base.gateway.tenderly.co --rpc https://base-rpc.publicnode.com
+for i in $(seq 60); do curl -s 127.0.0.1:8288/ready | grep -Eq '"lag_blocks":[0-9]{1,2},' && break; sleep 2; done
 npx -y nuthatch-indexer sql 'SELECT count(*) AS swaps, sum(CASE WHEN amount0_dec > 0 THEN CAST(amount0_dec AS DOUBLE) ELSE 0 END) / 1e18 * 0.0005 * 0.75 AS lp_fee_weth, sum(CASE WHEN amount1_dec > 0 THEN CAST(amount1_dec AS DOUBLE) ELSE 0 END) / 1e6 * 0.0005 * 0.75 AS lp_fee_usdc, min(block_number) AS first_block, max(block_number) AS last_block FROM pool__swap'
 npx -y nuthatch-indexer stop
 cd ..
@@ -75,6 +76,9 @@ It is an estimate for the whole pool, not for one position: each swap's input, t
 the three quarters left to LPs (the pool's `slot0` had the protocol taking one quarter on 24 December
 2026; `pool__set_fee_protocol` records changes). For another v3 pool, change the address, the decimals
 and the fee.
+
+`--rpc` names the two endpoints to use, because one of the bundled Base ones was serving a stale head on
+24 December 2026. The `for` line waits until the whole hour is indexed: `--wait-rows` returns at the first row.
 
 ### c. Wallet history to CSV, for tax
 
@@ -95,26 +99,22 @@ rpc_urls = ["https://rpc.gnosischain.com", "https://rpc.gnosis.gateway.fm"]
 addresses = ["0x99e2af1564039f80dbc61fbb6a3c4627aea8f690"]
 start_block = 49700000
 EOF
-npx -y nuthatch-indexer dev --detach --poll-interval 30s
-curl -s 127.0.0.1:8288/ready
-```
-
-When `served_through.transactions` in that last answer has reached your `endblock` (run the `curl` again
-to check), export:
-
-```sh
-curl -s 'http://127.0.0.1:8288/api?chainid=100&module=account&action=tokentx&address=0x99e2af1564039f80dbc61fbb6a3c4627aea8f690&startblock=49700000&endblock=49950000' > tokentx.json
+npx -y nuthatch-indexer dev --detach --poll-interval 5s
+for i in $(seq 150); do curl -s 127.0.0.1:8288/ready | jq -e '.served_through.transactions >= 49716000' >/dev/null && break; sleep 2; done
+curl -s 'http://127.0.0.1:8288/api?chainid=100&module=account&action=tokentx&address=0x99e2af1564039f80dbc61fbb6a3c4627aea8f690&startblock=49700000&endblock=49716000' > tokentx.json
 jq -r 'if .status != "1" then error(.result) else (["block","time","hash","from","to","token","value","decimals"], (.result[] | [.blockNumber,.timeStamp,.hash,.from,.to,.tokenSymbol,.value,.tokenDecimal])) | @csv end' tokentx.json > tokentx.csv
-curl -s 'http://127.0.0.1:8288/api?chainid=100&module=account&action=txlist&address=0x99e2af1564039f80dbc61fbb6a3c4627aea8f690&startblock=49700000&endblock=49950000' > txlist.json
+curl -s 'http://127.0.0.1:8288/api?chainid=100&module=account&action=txlist&address=0x99e2af1564039f80dbc61fbb6a3c4627aea8f690&startblock=49700000&endblock=49716000' > txlist.json
 jq -r 'if .status != "1" then error(.result) else (["block","time","hash","from","to","value_wei","gas_used","gas_price","failed"], (.result[] | [.blockNumber,.timeStamp,.hash,.from,.to,.value,.gasUsed,.gasPrice,.isError])) | @csv end' txlist.json > txlist.csv
 npx -y nuthatch-indexer stop
 cd ..
 ```
 
-A range that is not fully covered answers `NUTHATCH_INCOMPLETE` and `jq` fails, so ignore the empty CSV
-and try again. For a tax year, set `start_block`, `startblock` and `endblock` to span it (a longer range
-takes longer to backfill). These are raw records with no prices or fiat values, and an incoming
-transaction that moves no value is not listed. Base and BNB Chain need your own archive RPC with tracing
+That is about a day of history. The `for` line waits up to five minutes or so for it; a range that is
+still not covered answers `NUTHATCH_INCOMPLETE` and `jq` fails. For a tax year, set `start_block`,
+`startblock` and `endblock` to span it, and the same end block in the `for` line. A year is millions of
+blocks, more than these public endpoints will serve quickly, so bring your own RPC. These are raw records
+with no prices or fiat values, and an incoming transaction that moves no value is not listed. Base and BNB
+Chain need your own archive RPC with tracing
 ([examples/paywalled-chains](examples/paywalled-chains/)); Ethereum needs one with `trace_filter`
 ([recipe](docs/rotki-wallets-with-claude.md)).
 
