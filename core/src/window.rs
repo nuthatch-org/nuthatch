@@ -6,6 +6,7 @@ use crate::metrics::CursorMetrics;
 use crate::source::{Log, LogFilter, Source};
 use anyhow::{Context, Result};
 use nuthatch_decode::registry::{DecodeRegistry, DecodedRow};
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// A warning that can repeat every poll fires on the first and then every this many (#1666, #1667).
@@ -326,21 +327,27 @@ pub fn decode_window(
                 let decoded = match registry.decode(log) {
                     Ok(Some(r)) => Some(r),
                     Ok(None) => factory.and_then(|_| {
-                        let addr = log.address.to_ascii_lowercase();
+                        // Borrowed unless the source sent mixed case: most logs that reach
+                        // here are nobody's, and must cost nothing.
+                        let addr = if log.address.bytes().any(|b| b.is_ascii_uppercase()) {
+                            Cow::Owned(log.address.to_ascii_lowercase())
+                        } else {
+                            Cow::Borrowed(log.address.as_str())
+                        };
                         let template = children
                             .get(&addr)
                             .filter(|c| c.discovered_block <= log.block_number)
                             .or_else(|| found.get(&addr))
                             .or_else(|| in_block.get(&addr))
-                            .map(|c| c.template.clone());
-                        if template.is_none() {
+                            .map(|c| c.template.as_str());
+                        let Some(t) = template else {
                             missed.insert(addr);
-                        }
-                        let t = template?;
-                        match registry.decode_child(log, &t) {
+                            return None;
+                        };
+                        match registry.decode_child(log, t) {
                             Ok(r) => r,
                             Err(e) => {
-                                block_undecoded.push(Undecoded::new(log, Some(&t), &e));
+                                block_undecoded.push(Undecoded::new(log, Some(t), &e));
                                 None
                             }
                         }
@@ -359,7 +366,7 @@ pub fn decode_window(
                         for child in fs.discover(&r) {
                             let known =
                                 children.contains(&child.address) || found.contains(&child.address);
-                            grew |= !known && missed.contains(&child.address);
+                            grew |= !known && missed.contains(child.address.as_str());
                             if !known {
                                 in_block.insert(child);
                             }

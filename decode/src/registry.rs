@@ -5,13 +5,14 @@
 //! into a typed row keyed to a per-(alias, event) table. No LLM ever sits here - it is deterministic
 //! Rust, and the registry's content hash is recorded so re-execution is verifiable.
 
-use alloy_dyn_abi::{DynSolValue, EventExt};
+use alloy_dyn_abi::{DynSolEvent, DynSolValue, Specifier};
 use alloy_json_abi::{Event, JsonAbi};
 use alloy_primitives::{Address, B256, I256, U256};
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
 use sha2::{Digest, Sha256};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use crate::rpc::Log;
@@ -409,6 +410,9 @@ pub struct EventDecoder {
     pub topic0: B256,
     pub signature: String,
     event: Event,
+    /// `event`'s types, resolved once: `Event::decode_log_parts` re-parses them on every call.
+    /// `None` when they do not resolve, which decode then reports.
+    resolved: Option<DynSolEvent>,
 }
 
 /// A tuple's named components, in ABI order, or empty when the ABI names none of them.
@@ -473,6 +477,7 @@ impl EventDecoder {
             columns,
             topic0: event.selector(),
             signature: event.signature(),
+            resolved: event.resolve().ok(),
             event,
         }
     }
@@ -538,10 +543,9 @@ pub fn block_row(number: u64, header: &Json, timestamps: bool, null: bool) -> Op
     let addr = |k: &str| -> Value {
         let raw = header.get(k).and_then(Json::as_str).unwrap_or_default();
         let mut out = [0u8; 20];
-        if let Ok(bytes) = hex::decode(raw.trim_start_matches("0x")) {
-            if bytes.len() == 20 {
-                out.copy_from_slice(&bytes);
-            }
+        // A failed decode can leave `out` part-written.
+        if hex::decode_to_slice(raw.trim_start_matches("0x"), &mut out).is_err() {
+            out = [0u8; 20];
         }
         Value::Address(out)
     };
@@ -549,7 +553,7 @@ pub fn block_row(number: u64, header: &Json, timestamps: bool, null: bool) -> Op
     // ordinary bytes32 event param produces, so `parent_hash` is not a special case downstream.
     let fixed_bytes = |k: &str| -> Value {
         let raw = header.get(k).and_then(Json::as_str).unwrap_or_default();
-        Value::Bytes(hex::decode(raw.trim_start_matches("0x")).unwrap_or_default())
+        Value::Bytes(hex_vec(raw.trim_start_matches("0x")).unwrap_or_default())
     };
     let hash = header.get("hash").and_then(Json::as_str)?.to_string();
     let tx_count = header
@@ -1362,15 +1366,51 @@ fn build_row(
     timestamps: bool,
     null: bool,
 ) -> Result<DecodedRow> {
-    let topics: Vec<B256> = log
-        .topics
-        .iter()
-        .map(|t| parse_b256(t))
-        .collect::<Result<_>>()?;
-    let data = parse_bytes(&log.data)?;
-    let decoded = dec
-        .event
-        .decode_log_parts(topics.iter().copied(), &data)
+    // Stack buffers for what a log normally is. An RPC can send more, which takes the heap.
+    let mut four = [B256::ZERO; 4];
+    let many: Vec<B256>;
+    let topics: &[B256] = match four.get_mut(..log.topics.len()) {
+        Some(slots) => {
+            for (slot, topic) in slots.iter_mut().zip(&log.topics) {
+                *slot = parse_b256(topic)?;
+            }
+            slots
+        }
+        None => {
+            many = log
+                .topics
+                .iter()
+                .map(|t| parse_b256(t))
+                .collect::<Result<_>>()?;
+            &many
+        }
+    };
+    let mut small = [0u8; 256];
+    let large: Vec<u8>;
+    let hex_data = log.data.trim_start_matches("0x");
+    let len = hex_data.len() / 2;
+    let fits = small
+        .get_mut(..len)
+        .is_some_and(|out| hex::decode_to_slice(hex_data, out).is_ok());
+    let data: &[u8] = if fits {
+        &small[..len]
+    } else {
+        large = parse_bytes(&log.data)?;
+        &large
+    };
+    let unresolved: DynSolEvent;
+    let event = match &dec.resolved {
+        Some(event) => event,
+        None => {
+            unresolved = dec
+                .event
+                .resolve()
+                .map_err(|e| anyhow!("decode {}: {e}", dec.signature))?;
+            &unresolved
+        }
+    };
+    let decoded = event
+        .decode_log_parts(topics.iter().copied(), data)
         .map_err(|e| anyhow!("decode {}: {e}", dec.signature))?;
 
     let mut indexed = decoded.indexed.iter();
@@ -1398,7 +1438,7 @@ fn build_row(
         log_index: log.log_index,
         tx_index: log.tx_index,
         tx_hash: log.tx_hash.clone(),
-        address: format!("0x{}", hex::encode(emitter)),
+        address: alloy_primitives::hex::encode_prefixed(emitter),
     })
 }
 
@@ -1608,24 +1648,38 @@ pub fn snake_case(name: &str) -> String {
     out
 }
 
+/// `hex::decode` in one exact allocation: collecting a `Result` cannot size its `Vec` up front.
+fn hex_vec(s: &str) -> std::result::Result<Vec<u8>, hex::FromHexError> {
+    let mut out = vec![0; s.len() / 2];
+    hex::decode_to_slice(s, &mut out)?;
+    Ok(out)
+}
+
+/// `N` bytes of hex on the stack. `None` for anything else, so the caller can say what was wrong.
+fn hex_array<const N: usize>(s: &str) -> Option<[u8; N]> {
+    let mut out = [0; N];
+    hex::decode_to_slice(s.trim_start_matches("0x"), &mut out).ok()?;
+    Some(out)
+}
+
 fn parse_b256(s: &str) -> Result<B256> {
-    let bytes = hex::decode(s.trim_start_matches("0x")).context("bad topic hex")?;
-    if bytes.len() != 32 {
-        return Err(anyhow!("topic is not 32 bytes"));
+    if let Some(bytes) = hex_array::<32>(s) {
+        return Ok(B256::new(bytes));
     }
-    Ok(B256::from_slice(&bytes))
+    hex_vec(s.trim_start_matches("0x")).context("bad topic hex")?;
+    Err(anyhow!("topic is not 32 bytes"))
 }
 
 fn parse_address(s: &str) -> Result<Address> {
-    let bytes = hex::decode(s.trim_start_matches("0x")).context("bad address hex")?;
-    if bytes.len() != 20 {
-        return Err(anyhow!("address is not 20 bytes"));
+    if let Some(bytes) = hex_array::<20>(s) {
+        return Ok(Address::new(bytes));
     }
-    Ok(Address::from_slice(&bytes))
+    hex_vec(s.trim_start_matches("0x")).context("bad address hex")?;
+    Err(anyhow!("address is not 20 bytes"))
 }
 
 fn parse_bytes(s: &str) -> Result<Vec<u8>> {
-    hex::decode(s.trim_start_matches("0x")).context("bad data hex")
+    hex_vec(s.trim_start_matches("0x")).context("bad data hex")
 }
 
 #[cfg(test)]
@@ -1633,6 +1687,23 @@ mod stored_roundtrip {
     use super::*;
 
     /// #3065: a null-mode nest's `l1_blocks` row is null too, whatever its header carried.
+    #[test]
+    fn a_refused_topic_or_address_still_says_why() {
+        let why = |e: anyhow::Error| format!("{e:#}");
+        assert_eq!(
+            why(parse_b256("0x12").unwrap_err()),
+            "topic is not 32 bytes"
+        );
+        assert_eq!(
+            why(parse_address("0x12").unwrap_err()),
+            "address is not 20 bytes"
+        );
+        let odd = why(parse_b256("0x1").unwrap_err());
+        assert_eq!(odd, "bad topic hex: Odd number of digits");
+        let bad = why(parse_address(&"g".repeat(40)).unwrap_err());
+        assert_eq!(bad, "bad address hex: Invalid character 'g' at position 0");
+    }
+
     #[test]
     fn an_l1_block_row_is_null_for_a_null_nest_and_stamped_otherwise() {
         let header = serde_json::json!({
@@ -3499,7 +3570,7 @@ pub fn value_from_stored(v: &Json, col: &ColumnSchema) -> Result<Value> {
     };
     let bytes = |want: Option<usize>| -> Result<Vec<u8>> {
         let s = text()?;
-        let raw = hex::decode(s.trim_start_matches("0x"))
+        let raw = hex_vec(s.trim_start_matches("0x"))
             .with_context(|| format!("column {} is not hex: {s}", col.name))?;
         if let Some(n) = want {
             if raw.len() != n {
@@ -3514,32 +3585,36 @@ pub fn value_from_stored(v: &Json, col: &ColumnSchema) -> Result<Value> {
     // The four cases are spelled out rather than funnelled through one integer type on purpose: a
     // signed 256-bit value does not fit `i128`, and parsing it through one is the kind of narrowing
     // that works on every test amount and fails on the one that matters.
-    let word = |wide: bool| -> Result<Vec<u8>> {
+    // Right-aligned in 32 bytes, so a 128-bit value is the back half.
+    let word = |wide: bool| -> Result<[u8; 32]> {
         let s = match v {
-            Json::Number(n) => n.to_string(),
-            _ => text()?.to_string(),
+            Json::Number(n) => Cow::Owned(n.to_string()),
+            _ => Cow::Borrowed(text()?),
+        };
+        let half = |b: [u8; 16]| {
+            let mut out = [0u8; 32];
+            out[16..].copy_from_slice(&b);
+            out
         };
         let bad = |what: &str| anyhow!("column {} is not {what}: {s}", col.name);
         Ok(match (signed, wide) {
-            (false, false) => s
-                .parse::<u128>()
-                .map_err(|_| bad("a 128-bit unsigned integer"))?
-                .to_be_bytes()
-                .to_vec(),
-            (true, false) => s
-                .parse::<i128>()
-                .map_err(|_| bad("a 128-bit signed integer"))?
-                .to_be_bytes()
-                .to_vec(),
+            (false, false) => half(
+                s.parse::<u128>()
+                    .map_err(|_| bad("a 128-bit unsigned integer"))?
+                    .to_be_bytes(),
+            ),
+            (true, false) => half(
+                s.parse::<i128>()
+                    .map_err(|_| bad("a 128-bit signed integer"))?
+                    .to_be_bytes(),
+            ),
             (false, true) => U256::from_str_radix(&s, 10)
                 .map_err(|_| bad("a 256-bit unsigned integer"))?
-                .to_be_bytes::<32>()
-                .to_vec(),
+                .to_be_bytes::<32>(),
             (true, true) => s
                 .parse::<I256>()
                 .map_err(|_| bad("a 256-bit signed integer"))?
-                .to_be_bytes::<32>()
-                .to_vec(),
+                .to_be_bytes::<32>(),
         })
     };
 
@@ -3552,14 +3627,15 @@ pub fn value_from_stored(v: &Json, col: &ColumnSchema) -> Result<Value> {
         col.storage.as_str()
     };
     Ok(match storage {
-        "address" => {
-            let raw = bytes(Some(20))?;
-            Value::Address(raw.try_into().expect("checked to be 20 bytes"))
-        }
-        "hash32" => {
-            let raw = bytes(Some(32))?;
-            Value::Hash32(raw.try_into().expect("checked to be 32 bytes"))
-        }
+        // The `bytes` fallback is only ever there to word the refusal.
+        "address" => Value::Address(match hex_array(text()?) {
+            Some(raw) => raw,
+            None => bytes(Some(20))?.try_into().expect("checked to be 20 bytes"),
+        }),
+        "hash32" => Value::Hash32(match hex_array(text()?) {
+            Some(raw) => raw,
+            None => bytes(Some(32))?.try_into().expect("checked to be 32 bytes"),
+        }),
         "bytes" | "fixed_bytes" => Value::Bytes(bytes(None)?),
         "bool" => Value::Bool(match v {
             Json::Bool(b) => *b,
@@ -3584,7 +3660,7 @@ pub fn value_from_stored(v: &Json, col: &ColumnSchema) -> Result<Value> {
                 .with_context(|| format!("column {} is not an i64", col.name))?,
         }),
         "word16" => {
-            let w: [u8; 16] = word(false)?.try_into().expect("16 bytes");
+            let w: [u8; 16] = word(false)?[16..].try_into().expect("16 bytes");
             if signed {
                 Value::IWord16(w)
             } else {
@@ -3592,7 +3668,7 @@ pub fn value_from_stored(v: &Json, col: &ColumnSchema) -> Result<Value> {
             }
         }
         "word32" => {
-            let w: [u8; 32] = word(true)?.try_into().expect("32 bytes");
+            let w = word(true)?;
             if signed {
                 Value::IWord32(w)
             } else {

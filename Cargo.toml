@@ -25,6 +25,11 @@ path = "src/main.rs"
 
 # One integration binary avoids linking Burrmill, DBSP and the complete crate into 81 separate
 # executables. These four remain isolated because they change process-global environment variables.
+# #3423: its own binary, so its counting `#[global_allocator]` reaches no other test.
+[[test]]
+name = "allocs"
+path = "tests/allocs.rs"
+
 [[test]]
 name = "it"
 path = "tests/it.rs"
@@ -257,6 +262,8 @@ tokio = { version = "1", features = ["test-util"] }
 # these is on the default binary - `src/x402.rs` is `#[cfg(test)]`.
 alloy-primitives = { version = "1.6", features = ["k256"] }
 alloy-sol-types = "1.6"
+# #3423: the counting allocator `tests/allocs.rs` installs. No other target links it.
+stats_alloc = "0.1"
 
 # Line tables keep backtrace file:line; full variable info cost ~2.7 GB per `cargo test` target.
 [profile.dev]
