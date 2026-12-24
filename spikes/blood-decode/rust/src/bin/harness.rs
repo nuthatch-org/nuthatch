@@ -77,13 +77,25 @@ fn diff(corpus: &str, registry: &str, dumps: &[String]) {
         println!(
             "{d}: {} bytes, {}",
             other.len(),
-            if same { "byte-identical to rust-flat".to_string() } else {
-                format!("DIFFERS (first at record {:?})", first.map(|p| p / flat::REC))
+            if same {
+                "byte-identical to rust-flat".to_string()
+            } else {
+                format!(
+                    "DIFFERS (first at record {:?})",
+                    first.map(|p| p / flat::REC)
+                )
             }
         );
         failed |= !same;
     }
-    println!("{}", if failed { "DIFFERENTIAL FAILED" } else { "DIFFERENTIAL PASSED (100% match)" });
+    println!(
+        "{}",
+        if failed {
+            "DIFFERENTIAL FAILED"
+        } else {
+            "DIFFERENTIAL PASSED (100% match)"
+        }
+    );
     std::process::exit(failed as i32);
 }
 
@@ -142,7 +154,10 @@ fn bench(which: &str, corpus: &str, registry: &str, passes: usize) {
     } else {
         String::new()
     };
-    println!("passes={passes} logs={} accepted={accepted} ns={ns}{heap}", n * passes);
+    println!(
+        "passes={passes} logs={} accepted={accepted} ns={ns}{heap}",
+        n * passes
+    );
 }
 
 /// Hand-built edge cases, written as a corpus plus its registry.
@@ -175,9 +190,21 @@ fn edges(out_corpus: &str, registry: &str) {
         (oa.clone(), ot(&mx), odata(&max)),
         (sa.clone(), st(&z0), sd.clone()),
         (sa.clone(), st(&mx), sdata([&max; 5])),
-        (sa.clone(), st(&z0), sdata([&min_i, &max_i, &max, &max, &tick_neg])),
-        (sa.clone(), st(&z0), sdata([&neg1, &neg1, &zero, &zero, &tick_dirty])),
-        (sa.clone(), st(&z0), sdata([&zero, &zero, &zero, &zero, &min_i])),
+        (
+            sa.clone(),
+            st(&z0),
+            sdata([&min_i, &max_i, &max, &max, &tick_neg]),
+        ),
+        (
+            sa.clone(),
+            st(&z0),
+            sdata([&neg1, &neg1, &zero, &zero, &tick_dirty]),
+        ),
+        (
+            sa.clone(),
+            st(&z0),
+            sdata([&zero, &zero, &zero, &zero, &min_i]),
+        ),
         (oa.clone(), ot(&z0), format!("{od}00ff")),
         (oa.clone(), ot(&z0), format!("{od}zz")),
         (oa.clone(), ot(&z0), format!("{od}0")),
@@ -191,16 +218,31 @@ fn edges(out_corpus: &str, registry: &str) {
         (oa.clone(), format!("{ot0},{z0},{z0}"), od.clone()),
         (oa.clone(), format!("{ot0},{z0},{z0},{z0},{z0}"), od.clone()),
         (oa.clone(), format!("{ot0},{z0},{z0},0x00"), od.clone()),
-        (oa.clone(), format!("{ot0},{z0},{z0},0x{}", "zz".repeat(32)), od.clone()),
+        (
+            oa.clone(),
+            format!("{ot0},{z0},{z0},0x{}", "zz".repeat(32)),
+            od.clone(),
+        ),
         (oa.clone(), "0x12".into(), od.clone()),
         (oa.clone(), z0.clone(), od.clone()),
         (oa.clone(), String::new(), od.clone()),
-        ("0x1111111111111111111111111111111111111111".into(), ot(&z0), od.clone()),
+        (
+            "0x1111111111111111111111111111111111111111".into(),
+            ot(&z0),
+            od.clone(),
+        ),
         ("0x11".into(), ot(&z0), od.clone()),
         (sa.clone(), ot(&z0), od.clone()),
-        (format!("0x{}", hex::encode_upper(order.addr)), ot(&z0), od.clone()),
+        (
+            format!("0x{}", hex::encode_upper(order.addr)),
+            ot(&z0),
+            od.clone(),
+        ),
     ];
-    let text: String = cases.iter().map(|(a, t, d)| format!("{a}|{t}|{d}\n")).collect();
+    let text: String = cases
+        .iter()
+        .map(|(a, t, d)| format!("{a}|{t}|{d}\n"))
+        .collect();
     std::fs::write(out_corpus, text).unwrap();
     println!("wrote {} edge cases", cases.len());
 }

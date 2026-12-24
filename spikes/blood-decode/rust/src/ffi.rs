@@ -37,7 +37,11 @@ impl Batch {
             l.extend(x.topics.iter().flat_map(|t| [t.0, t.1]));
             l.extend([x.ntopics, x.data.0, x.data.1]);
         }
-        Batch { reg: r, logs: l, n: logs.len() }
+        Batch {
+            reg: r,
+            logs: l,
+            n: logs.len(),
+        }
     }
 
     /// Decode into `out` (`n * REC` bytes). `text` must be the corpus the spans index.

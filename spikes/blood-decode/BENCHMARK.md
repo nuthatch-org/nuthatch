@@ -20,7 +20,26 @@ Each run decodes the 120,000 log corpus 10 times (1,200,000 decodes). Time is th
 only, timed inside each program. Peak RSS is the whole process, including the corpus (86 MB) and
 the output buffer. Raw receipts: `results/raw.json`, `results/summary.json`.
 
-<!-- TABLE -->
+| decoder | median s | min | max | p95 | logs/s | input MB/s | peak RSS MiB | allocs/log |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| rust-nuthatch | 5.096 | 4.279 | 7.381 | 7.012 | 235,488 | 168 | 244 | 48.75 |
+| rust-flat | 0.773 | 0.747 | 1.449 | 1.268 | 1,551,395 | 1,107 | 123 | 0.00 |
+| rust-flat-v3 | 0.683 | 0.648 | 1.033 | 0.986 | 1,756,871 | 1,253 | 123 | n/m |
+| rust-flat-lut-v3 | 0.269 | 0.249 | 0.459 | 0.412 | 4,461,897 | 3,182 | 123 | n/m |
+| rust-literal-v3 | 0.133 | 0.115 | 0.224 | 0.210 | 9,014,250 | 6,429 | 123 | n/m |
+| rust-autovec | 0.297 | 0.289 | 0.440 | 0.439 | 4,042,519 | 2,883 | 123 | n/m |
+| rust-autovec-v3 | 0.103 | 0.101 | 0.179 | 0.170 | 11,660,685 | 8,317 | 123 | n/m |
+| rust-autovec-v3-oc | 0.108 | 0.099 | 0.155 | 0.152 | 11,162,075 | 7,961 | 123 | n/m |
+| blood | 0.162 | 0.157 | 0.287 | 0.253 | 7,393,346 | 5,273 | 125 | 0.00 |
+| blood-branchfree | 0.178 | 0.156 | 0.315 | 0.269 | 6,757,413 | 4,820 | 125 | n/m |
+| blood-ffi | 0.176 | 0.162 | 0.263 | 0.258 | 6,829,780 | 4,871 | 129 | n/m |
+| rattle | 0.540 | 0.517 | 0.908 | 0.850 | 2,221,959 | 1,585 | 123 | n/m |
+| rattle-autovec | 0.197 | 0.186 | 0.320 | 0.315 | 6,101,730 | 4,352 | 123 | n/m |
+| rattle-literal | 0.689 | 0.620 | 1.074 | 1.031 | 1,741,733 | 1,242 | 123 | n/m |
+
+The one-minute load during this run was 9 to 16 on 32 threads, so compare medians; the max and
+p95 columns show other jobs on the host. Earlier runs of the same binaries gave medians within
+about 15% of these.
 
 "input MB/s" is corpus bytes (hex text, including addresses and topics) divided by the time.
 `n/m` means not measured. Allocations are counted inside the timed loop.
@@ -54,7 +73,10 @@ Three separate effects, each measured by changing one thing:
    default (inferred from AVX2 instructions in its binary), while rustc defaults to baseline
    x86-64. Nuthatch could not require AVX2 without a runtime dispatch or a second release artifact.
 
-What is left for language and compiler is the comparison of `blood` with `rust-literal-v3`.
+What is left for language and compiler is `blood` against `rust-literal-v3`: the same source
+logic, the same CPU level, and Rust is faster (about 1.2x in the table above). Rattle does not
+vectorize the literal form (`rattle-literal` is no faster than `rattle`), but does reach about
+3x with the branch-free form.
 
 ## Differential test
 

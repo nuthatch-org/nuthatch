@@ -1,7 +1,15 @@
 //! Harness around the flat kernel and Nuthatch's release decoder.
 
+// The kernel is written for two compilers, so it keeps the plain spellings both accept.
+#[allow(
+    clippy::needless_lifetimes,
+    clippy::manual_is_multiple_of,
+    clippy::needless_range_loop,
+    clippy::manual_range_contains
+)]
 #[path = "../../kernel/flat.rs"]
 pub mod flat;
+#[allow(clippy::needless_range_loop)]
 #[path = "../../kernel/io.rs"]
 pub mod io;
 pub use io::{index_corpus, parse_registry};
@@ -67,7 +75,11 @@ pub fn to_logs(text: &[u8], refs: &[LogRef]) -> Vec<Log> {
         .enumerate()
         .map(|(i, l)| {
             let line = &text[l.addr.0 as usize..(l.data.0 + l.data.1) as usize];
-            let topics = std::str::from_utf8(line).unwrap().split('|').nth(1).unwrap();
+            let topics = std::str::from_utf8(line)
+                .unwrap()
+                .split('|')
+                .nth(1)
+                .unwrap();
             Log {
                 address: s(l.addr),
                 topics: if topics.is_empty() {
@@ -96,7 +108,10 @@ pub fn record_params(r: &[u8]) -> Vec<(&'static str, Value)> {
             ("orderHash", b32(21)),
             ("maker", a(53)),
             ("taker", a(73)),
-            ("side", Value::U64(u64::from_be_bytes(r[93..101].try_into().unwrap()))),
+            (
+                "side",
+                Value::U64(u64::from_be_bytes(r[93..101].try_into().unwrap())),
+            ),
             ("tokenId", Value::Word32(w32(101))),
             ("makerAmountFilled", Value::Word32(w32(133))),
             ("takerAmountFilled", Value::Word32(w32(165))),
@@ -111,7 +126,10 @@ pub fn record_params(r: &[u8]) -> Vec<(&'static str, Value)> {
             ("amount1", Value::IWord32(w32(93))),
             ("sqrtPriceX96", Value::Word32(w32(125))),
             ("liquidity", Value::Word16(r[157..173].try_into().unwrap())),
-            ("tick", Value::I64(i64::from_be_bytes(r[173..181].try_into().unwrap()))),
+            (
+                "tick",
+                Value::I64(i64::from_be_bytes(r[173..181].try_into().unwrap())),
+            ),
         ],
         _ => vec![],
     }
