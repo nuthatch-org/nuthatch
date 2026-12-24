@@ -302,7 +302,10 @@ fn read_answer<T: DeserializeOwned>(body: &[u8]) -> serde_json::Result<Result<An
         })
     };
     let no_result = || anyhow!("rpc response had no result");
-    if let Ok(MapOnly(envelope)) = serde_json::from_slice::<MapOnly<Envelope>>(body) {
+    // wasm32 keeps the tree: the typed readers put the plain module past its brotli budget.
+    let typed = cfg!(not(target_arch = "wasm32"))
+        .then(|| serde_json::from_slice::<MapOnly<Envelope>>(body));
+    if let Some(Ok(MapOnly(envelope))) = typed {
         if let Some(err) = &envelope.error {
             return Ok(Err(rejected(err)));
         }
@@ -314,7 +317,7 @@ fn read_answer<T: DeserializeOwned>(body: &[u8]) -> serde_json::Result<Result<An
             Err(_) => Answer::Irregular(serde_json::from_str(raw.get())?),
         }));
     }
-    // Not an object, a repeated key, or not JSON at all: the whole tree answers.
+    // Not an object, a repeated key, not JSON at all, or wasm32: the whole tree answers.
     let mut resp: Value = serde_json::from_slice(body)?;
     if let Some(err) = error_of(&resp) {
         return Ok(Err(rejected(err)));
