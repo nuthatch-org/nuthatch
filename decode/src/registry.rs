@@ -1618,23 +1618,31 @@ pub fn snake_case(name: &str) -> String {
     out
 }
 
-// Parsed onto the stack: these run for every fetched log, matched or not.
+// Parsed onto the stack: these run for every fetched log, matched or not. One shared body, because
+// the tab module has a byte budget.
 fn parse_b256(s: &str) -> Result<B256> {
     let mut out = B256::ZERO;
-    match hex::decode_to_slice(s.trim_start_matches("0x"), out.as_mut_slice()) {
-        Ok(()) => Ok(out),
-        Err(hex::FromHexError::InvalidStringLength) => Err(anyhow!("topic is not 32 bytes")),
-        Err(e) => Err(e).context("bad topic hex"),
-    }
+    parse_fixed(s, out.as_mut_slice(), "topic is not 32 bytes", "bad topic hex")?;
+    Ok(out)
 }
 
 fn parse_address(s: &str) -> Result<Address> {
     let mut out = Address::ZERO;
-    match hex::decode_to_slice(s.trim_start_matches("0x"), out.as_mut_slice()) {
-        Ok(()) => Ok(out),
-        Err(hex::FromHexError::InvalidStringLength) => Err(anyhow!("address is not 20 bytes")),
-        Err(e) => Err(e).context("bad address hex"),
-    }
+    parse_fixed(
+        s,
+        out.as_mut_slice(),
+        "address is not 20 bytes",
+        "bad address hex",
+    )?;
+    Ok(out)
+}
+
+#[inline(never)]
+fn parse_fixed(s: &str, out: &mut [u8], length: &'static str, bad: &'static str) -> Result<()> {
+    hex::decode_to_slice(s.trim_start_matches("0x"), out).map_err(|e| match e {
+        hex::FromHexError::InvalidStringLength => anyhow!(length),
+        e => anyhow::Error::new(e).context(bad),
+    })
 }
 
 fn parse_bytes(s: &str) -> Result<Vec<u8>> {

@@ -319,7 +319,7 @@ pub fn decode_window(
         // it already passed over is run again, and only the last pass's failures are kept.
         let mut in_block = ChildRegistry::new();
         let (block_rows, block_undecoded) = loop {
-            let mut missed: HashSet<Cow<str>> = HashSet::new();
+            let mut missed: HashSet<String> = HashSet::new();
             let mut grew = false;
             let mut block_rows = Vec::new();
             let mut block_undecoded = Vec::new();
@@ -338,7 +338,7 @@ pub fn decode_window(
                             .map(|c| c.template.as_str());
                         match template {
                             None => {
-                                missed.insert(addr);
+                                missed.insert(addr.into_owned());
                                 None
                             }
                             Some(t) => registry.decode_child(log, t).unwrap_or_else(|e| {
@@ -361,7 +361,7 @@ pub fn decode_window(
                         for child in fs.discover(&r) {
                             let known =
                                 children.contains(&child.address) || found.contains(&child.address);
-                            grew |= !known && missed.contains(child.address.as_str());
+                            grew |= !known && missed.contains(&child.address);
                             if !known {
                                 in_block.insert(child);
                             }
