@@ -1,5 +1,7 @@
 # nuthatch-indexer
 
+> **Any onchain data you need, ultrafast local indexing and ready to query by you and your agents 🧡**
+
 Runs [nuthatch](https://github.com/nuthatch-org/nuthatch), the self-hosted EVM indexer, from npm:
 
 ```sh
