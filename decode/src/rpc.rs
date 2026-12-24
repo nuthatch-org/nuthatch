@@ -1,9 +1,14 @@
 use anyhow::{anyhow, bail, Context, Result};
+#[cfg(not(target_arch = "wasm32"))]
 use serde::de::value::MapAccessDeserializer;
+#[cfg(not(target_arch = "wasm32"))]
 use serde::de::{Deserializer, Error, MapAccess, Visitor};
+#[cfg(not(target_arch = "wasm32"))]
 use serde::Deserialize;
 use serde_json::Value;
+#[cfg(not(target_arch = "wasm32"))]
 use std::fmt;
+#[cfg(not(target_arch = "wasm32"))]
 use std::marker::PhantomData;
 
 /// A single log entry as returned by `eth_getLogs`.
@@ -80,9 +85,11 @@ impl Log {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// A `T` read from a JSON object only: serde's derived structs also accept an array of their fields.
 pub struct MapOnly<T>(pub T);
 
+#[cfg(not(target_arch = "wasm32"))]
 impl<'de, T: Deserialize<'de>> Deserialize<'de> for MapOnly<T> {
     fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
         struct Object<T>(PhantomData<T>);
@@ -102,6 +109,7 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for MapOnly<T> {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// One `eth_getLogs` entry read straight from the response bytes, for the shape the spec gives.
 ///
 /// Stricter than [`Log::from_rpc`] on purpose: whatever it refuses, the caller reads again through
@@ -112,6 +120,7 @@ pub struct RpcLog {
     pub block_timestamp: Option<u64>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl<'de> Deserialize<'de> for RpcLog {
     fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
         #[derive(Deserialize)]
@@ -149,9 +158,11 @@ impl<'de> Deserialize<'de> for RpcLog {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// A hex quantity, parsed without keeping its text.
 struct Quantity(u64);
 
+#[cfg(not(target_arch = "wasm32"))]
 impl<'de> Deserialize<'de> for Quantity {
     fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
         struct Hex;

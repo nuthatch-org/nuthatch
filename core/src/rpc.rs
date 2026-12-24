@@ -6,8 +6,10 @@ use nuthatch_decode::rpc::parse_hex_u64;
 pub use nuthatch_decode::rpc::Log;
 
 use anyhow::{anyhow, bail, Context, Result};
+#[cfg(not(target_arch = "wasm32"))]
 use nuthatch_decode::rpc::{MapOnly, RpcLog};
 use serde::de::DeserializeOwned;
+#[cfg(not(target_arch = "wasm32"))]
 use serde_json::value::RawValue;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -268,6 +270,8 @@ pub enum FailureClass {
 /// the caller to judge as it always has.
 #[derive(Debug)]
 enum Answer<T> {
+    // wasm32 has no typed reader, so nothing builds this there.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     Typed(T),
     Irregular(Value),
 }
@@ -281,6 +285,7 @@ impl Answer<Value> {
 }
 
 /// The single-call envelope, borrowing `result` so it is parsed once, into what the caller wants.
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(serde::Deserialize)]
 struct Envelope<'a> {
     error: Option<Value>,
@@ -289,6 +294,7 @@ struct Envelope<'a> {
     result: Option<&'a RawValue>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<&'de RawValue>, D::Error> {
     <&RawValue as serde::Deserialize>::deserialize(d).map(Some)
 }
@@ -302,20 +308,21 @@ fn read_answer<T: DeserializeOwned>(body: &[u8]) -> serde_json::Result<Result<An
         })
     };
     let no_result = || anyhow!("rpc response had no result");
-    // wasm32 keeps the tree: the typed readers put the plain module past its brotli budget.
-    let typed = cfg!(not(target_arch = "wasm32"))
-        .then(|| serde_json::from_slice::<MapOnly<Envelope>>(body));
-    if let Some(Ok(MapOnly(envelope))) = typed {
-        if let Some(err) = &envelope.error {
-            return Ok(Err(rejected(err)));
+    // Compiled out of wasm32: the typed readers put the plain module past its brotli budget.
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        if let Ok(MapOnly(envelope)) = serde_json::from_slice::<MapOnly<Envelope>>(body) {
+            if let Some(err) = &envelope.error {
+                return Ok(Err(rejected(err)));
+            }
+            let Some(raw) = envelope.result else {
+                return Ok(Err(no_result()));
+            };
+            return Ok(Ok(match serde_json::from_str(raw.get()) {
+                Ok(typed) => Answer::Typed(typed),
+                Err(_) => Answer::Irregular(serde_json::from_str(raw.get())?),
+            }));
         }
-        let Some(raw) = envelope.result else {
-            return Ok(Err(no_result()));
-        };
-        return Ok(Ok(match serde_json::from_str(raw.get()) {
-            Ok(typed) => Answer::Typed(typed),
-            Err(_) => Answer::Irregular(serde_json::from_str(raw.get())?),
-        }));
     }
     // Not an object, a repeated key, not JSON at all, or wasm32: the whole tree answers.
     let mut resp: Value = serde_json::from_slice(body)?;
@@ -329,25 +336,43 @@ fn read_answer<T: DeserializeOwned>(body: &[u8]) -> serde_json::Result<Result<An
 }
 
 /// The fields a single header read wants, so the rest of the block is never built.
-#[derive(serde::Deserialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(serde::Deserialize))]
 struct HeaderFields {
     hash: Option<String>,
     number: Option<String>,
     timestamp: Option<String>,
 }
 
-impl From<Answer<MapOnly<HeaderFields>>> for HeaderFields {
-    fn from(answer: Answer<MapOnly<HeaderFields>>) -> Self {
+/// What a header read and `eth_getLogs` ask `result` to be: typed natively, the tree on wasm32.
+#[cfg(not(target_arch = "wasm32"))]
+type HeaderWire = MapOnly<HeaderFields>;
+#[cfg(target_arch = "wasm32")]
+type HeaderWire = Value;
+#[cfg(not(target_arch = "wasm32"))]
+type LogsWire = Vec<RpcLog>;
+#[cfg(target_arch = "wasm32")]
+type LogsWire = Value;
+
+impl HeaderFields {
+    fn from_tree(v: &Value) -> Self {
+        let text = |k| v.get(k).and_then(Value::as_str).map(String::from);
+        HeaderFields {
+            hash: text("hash"),
+            number: text("number"),
+            timestamp: text("timestamp"),
+        }
+    }
+}
+
+impl From<Answer<HeaderWire>> for HeaderFields {
+    fn from(answer: Answer<HeaderWire>) -> Self {
         match answer {
+            #[cfg(not(target_arch = "wasm32"))]
             Answer::Typed(MapOnly(fields)) => fields,
-            Answer::Irregular(v) => {
-                let text = |k| v.get(k).and_then(Value::as_str).map(String::from);
-                HeaderFields {
-                    hash: text("hash"),
-                    number: text("number"),
-                    timestamp: text("timestamp"),
-                }
-            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Answer::Irregular(v) => Self::from_tree(&v),
+            #[cfg(target_arch = "wasm32")]
+            tree => Self::from_tree(&tree.into_value()),
         }
     }
 }
@@ -2782,7 +2807,7 @@ impl<T: Transport> RpcClient<T> {
 
     async fn header_fields(&self, params: Value) -> Result<HeaderFields> {
         let (answer, _) = self
-            .call_avoiding::<MapOnly<HeaderFields>>("eth_getBlockByNumber", params, None, None, &[])
+            .call_avoiding::<HeaderWire>("eth_getBlockByNumber", params, None, None, &[])
             .await?;
         Ok(answer.into())
     }
@@ -3189,7 +3214,7 @@ impl<T: Transport> RpcClient<T> {
         filter.insert("fromBlock".into(), json!(format!("0x{from:x}")));
         filter.insert("toBlock".into(), json!(format!("0x{to:x}")));
         let (result, answered_by) = self
-            .call_avoiding::<Vec<RpcLog>>(
+            .call_avoiding::<LogsWire>(
                 "eth_getLogs",
                 json!([Value::Object(filter)]),
                 Some(to),
@@ -3259,9 +3284,10 @@ impl<T: Transport> RpcClient<T> {
     }
 
     /// The logs of an `eth_getLogs` result that are on the chain, noting the timestamps they carry.
-    fn accept_logs(&self, result: Answer<Vec<RpcLog>>) -> Result<Vec<Log>> {
+    fn accept_logs(&self, result: Answer<LogsWire>) -> Result<Vec<Log>> {
         // A log a reorg took back is not on the chain, whichever call a provider marks it on (#2222).
         let arr = match result {
+            #[cfg(not(target_arch = "wasm32"))]
             Answer::Typed(wire) => {
                 self.remember_log_timestamps(
                     wire.iter()
@@ -3274,7 +3300,10 @@ impl<T: Transport> RpcClient<T> {
                     .map(|l| l.log)
                     .collect());
             }
+            #[cfg(not(target_arch = "wasm32"))]
             Answer::Irregular(v) => v,
+            #[cfg(target_arch = "wasm32")]
+            tree => tree.into_value(),
         };
         let arr = arr
             .as_array()
