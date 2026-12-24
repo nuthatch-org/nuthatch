@@ -1,16 +1,23 @@
 # nuthatch
 
-> **Turn an EVM contract's history into a local SQL database.** One Rust binary, no Postgres, no
-> subgraph to write, and an MCP server built in.
+> **Any onchain data you need, ultrafast local indexing and ready to query by you and your agents 🧡**
 
 [![ci](https://github.com/nuthatch-org/nuthatch/actions/workflows/ci.yml/badge.svg)](https://github.com/nuthatch-org/nuthatch/actions/workflows/ci.yml)
 [![nuthatch-org/nuthatch MCP server](https://glama.ai/mcp/servers/nuthatch-org/nuthatch/badges/score.svg)](https://glama.ai/mcp/servers/nuthatch-org/nuthatch)
 · Website: [nuthatch-indexer.com](https://nuthatch-indexer.com)
 
-## From a contract address to SQL rows
+One Rust binary turns EVM contract events and account history into data on your own machine: query it with
+SQL, HTTP or MCP, no Postgres, no subgraph to write.
 
-Paste this into a terminal on macOS or Linux with Node 18 or newer. There is no API key, no database and
-nothing to configure. It indexes live trades on the current Polymarket exchange from Polygon's public RPCs:
+## Three recipes to copy and paste
+
+For macOS or Linux with Node 18 or newer (`git` too for the whale query, `jq` for the CSV). No API key:
+all three use public RPCs, which are rate-limited and fine for a try-out
+([bring your own](#bring-your-own-rpc-for-real-backfills) for real work). Start in an empty directory.
+
+### a. Polymarket `OrderFilled`: whales and cash flow
+
+Live trades on the current Polymarket exchange on Polygon:
 
 ```sh
 mkdir market-nest && cd market-nest
@@ -35,6 +42,110 @@ The first row is a buy (`side` 0) of 5 shares for 2.85 pUSD, both amounts with s
 From an empty cache, download included, six runs of that block took 16 to 60 seconds, 35 at the median (one
 busy Linux machine, 22 December 2026, nuthatch 5.25.6).
 
+Then the whales. The ready-made [Polymarket nest](https://github.com/nuthatch-org/polymarket-nest) joins
+the V2 and V3 exchanges into one `fills` view with `price`, `BUY`/`SELL` and amounts in pUSD:
+
+```sh
+npx -y nuthatch-indexer stop
+cd ..
+npx -y nuthatch-indexer init --from https://github.com/nuthatch-org/polymarket-nest
+npx -y nuthatch-indexer dev --dir polymarket-nest --detach --wait-rows --backfill 300
+npx -y nuthatch-indexer sql --dir polymarket-nest "SELECT maker AS wallet, count(*) AS fills, round(sum(usdc)) AS volume_pusd, round(coalesce(sum(usdc) FILTER (WHERE side = 'SELL'), 0) - coalesce(sum(usdc) FILTER (WHERE side = 'BUY'), 0)) AS net_cash_pusd FROM fills GROUP BY maker ORDER BY sum(usdc) DESC LIMIT 10"
+npx -y nuthatch-indexer stop --dir polymarket-nest
+```
+
+`net_cash_pusd` is sales minus purchases inside the indexed window, **not PnL**: it leaves out open
+positions, splits, merges, redemptions and fees. Sample Parquet files to download first:
+[subgraphs.nuthatch-indexer.com/pm/](https://subgraphs.nuthatch-indexer.com/pm/).
+
+### b. Uniswap on Base: LP fees
+
+Fees earned by the liquidity providers of the Uniswap v3 WETH/USDC 0.05% pool over about the last hour:
+
+```sh
+mkdir base-lp && cd base-lp
+npx -y nuthatch-indexer init 0xd0b53D9277642d899DF5C87A3966A349A798F224 --chain base --alias pool
+npx -y nuthatch-indexer dev --detach --wait-rows --backfill 1800
+npx -y nuthatch-indexer sql 'SELECT count(*) AS swaps, sum(CASE WHEN amount0_dec > 0 THEN CAST(amount0_dec AS DOUBLE) ELSE 0 END) / 1e18 * 0.0005 * 0.75 AS lp_fee_weth, sum(CASE WHEN amount1_dec > 0 THEN CAST(amount1_dec AS DOUBLE) ELSE 0 END) / 1e6 * 0.0005 * 0.75 AS lp_fee_usdc, min(block_number) AS first_block, max(block_number) AS last_block FROM pool__swap'
+npx -y nuthatch-indexer stop
+cd ..
+```
+
+It is an estimate for the whole pool, not for one position: each swap's input, times the 0.05% fee, times
+the three quarters left to LPs (the pool's `slot0` had the protocol taking one quarter on 24 December
+2026; `pool__set_fee_protocol` records changes). For another v3 pool, change the address, the decimals
+and the fee.
+
+### c. Wallet history to CSV, for tax
+
+An account's token transfers and transactions, served Etherscan-shaped from your machine. Gnosis works
+keyless. Put your address in `addresses` and in the two URLs below:
+
+```sh
+mkdir wallet-tax && cd wallet-tax
+cat > nuthatch.toml <<'EOF'
+[nest]
+name = "wallet"
+chain = "gnosis"
+chain_id = 100
+schema_version = 2
+rpc_urls = ["https://rpc.gnosischain.com", "https://rpc.gnosis.gateway.fm"]
+
+[address_history]
+addresses = ["0x99e2af1564039f80dbc61fbb6a3c4627aea8f690"]
+start_block = 49700000
+EOF
+npx -y nuthatch-indexer dev --detach --poll-interval 30s
+curl -s 127.0.0.1:8288/ready
+```
+
+When `served_through.transactions` in that last answer has reached your `endblock` (run the `curl` again
+to check), export:
+
+```sh
+curl -s 'http://127.0.0.1:8288/api?chainid=100&module=account&action=tokentx&address=0x99e2af1564039f80dbc61fbb6a3c4627aea8f690&startblock=49700000&endblock=49950000' > tokentx.json
+jq -r 'if .status != "1" then error(.result) else (["block","time","hash","from","to","token","value","decimals"], (.result[] | [.blockNumber,.timeStamp,.hash,.from,.to,.tokenSymbol,.value,.tokenDecimal])) | @csv end' tokentx.json > tokentx.csv
+curl -s 'http://127.0.0.1:8288/api?chainid=100&module=account&action=txlist&address=0x99e2af1564039f80dbc61fbb6a3c4627aea8f690&startblock=49700000&endblock=49950000' > txlist.json
+jq -r 'if .status != "1" then error(.result) else (["block","time","hash","from","to","value_wei","gas_used","gas_price","failed"], (.result[] | [.blockNumber,.timeStamp,.hash,.from,.to,.value,.gasUsed,.gasPrice,.isError])) | @csv end' txlist.json > txlist.csv
+npx -y nuthatch-indexer stop
+cd ..
+```
+
+A range that is not fully covered answers `NUTHATCH_INCOMPLETE` and `jq` fails, so ignore the empty CSV
+and try again. For a tax year, set `start_block`, `startblock` and `endblock` to span it (a longer range
+takes longer to backfill). These are raw records with no prices or fiat values, and an incoming
+transaction that moves no value is not listed. Base and BNB Chain need your own archive RPC with tracing
+([examples/paywalled-chains](examples/paywalled-chains/)); Ethereum needs one with `trace_filter`
+([recipe](docs/rotki-wallets-with-claude.md)).
+
+## Let your agent do it
+
+Install the [skills](skills/), then give Claude Code tools that create a nest, index it and query it:
+
+```sh
+npx skills add nuthatch-org/nuthatch
+claude mcp add nuthatch -- npx -y nuthatch-indexer mcp --authoring --dir "$HOME/agent-nest"
+```
+
+Then ask: *"index the Uniswap v3 WETH/USDC pool on Base and tell me the fees in the last hour"*. Every
+`init` also writes a `.claude/skills/nuthatch/` skill into the nest, naming its own tables. Other MCP
+clients are in [AGENTS.md](AGENTS.md#mcp), and more under [Point an AI at it](#point-an-ai-at-it).
+
+## Live public nests
+
+Proof you can poke before installing anything: [the public nests](https://nuthatch-indexer.com/nests) and
+the [showcase](https://nuthatch-indexer.com/showcase), read-only, no key and no sign-up, rate-limited per
+address. For example [Sablier on XDC](https://nuthatch-indexer.com/nests/sablier-xdc):
+
+```sh
+curl -sG https://nuthatch-indexer.com/nests/sablier-xdc/sql --data-urlencode 'q=SELECT count(*) FROM lockup_v2_0__create_lockup_linear_stream'
+claude mcp add --transport http sablier-xdc https://nuthatch-indexer.com/nests/sablier-xdc/mcp
+```
+
+How they run: [docs/public-nests.md](docs/public-nests.md).
+
+## Where next
+
 **Your own contract:** stop this nest with `npx -y nuthatch-indexer stop` (every nest uses port 8288 unless
 told otherwise), then repeat the block in a new directory with your address and your own `--alias`, the
 table prefix. Leave out `--chain` and `init` finds the chain.
@@ -49,18 +160,6 @@ The longer version, with the RPC choice in plain words, is
 
 **No Node?** `curl -fsSL https://nuthatch-indexer.com/install.sh | sh` installs the binary. Then type
 `nuthatch` wherever these commands say `npx -y nuthatch-indexer` ([install to first query](#quickstart-install-to-first-query)).
-
-## Where next
-
-**Polymarket with a price:** the ready-made [nest](https://github.com/nuthatch-org/polymarket-nest), whose `fills` view has `price` and a `BUY`/`SELL` side:
-
-```sh
-npx -y nuthatch-indexer init --from https://github.com/nuthatch-org/polymarket-nest
-npx -y nuthatch-indexer dev --dir polymarket-nest --detach --wait-rows --backfill 300
-npx -y nuthatch-indexer sql --dir polymarket-nest "select * from fills limit 5"
-```
-
-Sample Parquet files to download first: [subgraphs.nuthatch-indexer.com/pm/](https://subgraphs.nuthatch-indexer.com/pm/).
 
 **Measured** on one contract and range, each tool from an empty directory along its own quickstart
 (WETH, 1,000 blocks, 49,354 logs, one keyless RPC; method and caveats in the
@@ -84,12 +183,6 @@ Etherscan's [`Free API access is not supported for this chain`](https://nuthatch
 
 **For AI coding agents:** [AGENTS.md](AGENTS.md) is install, init, a headless `dev`, query and MCP
 setup for every common client, as commands to paste.
-
-**Try it without installing anything:** a live read-only nest, no key and no sign-up, rate-limited per
-address: [Sablier on XDC](https://nuthatch-indexer.com/nests/sablier-xdc)
-(`curl -sG https://nuthatch-indexer.com/nests/sablier-xdc/sql --data-urlencode 'q=SELECT count(*) FROM lockup_v2_0__create_lockup_linear_stream'`). For an
-agent: `claude mcp add --transport http sablier-xdc https://nuthatch-indexer.com/nests/sablier-xdc/mcp`.
-How it runs: [docs/public-nests.md](docs/public-nests.md).
 
 **Also:** self-hosted Etherscan-compatible history for the chains that lost their free tier.
 Base and BNB Chain, plus Gnosis, on your own RPC (Base and BNB Chain need an archive node with tracing): [examples/paywalled-chains](examples/paywalled-chains/).
