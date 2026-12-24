@@ -81,7 +81,8 @@ trap is reported to Rust as an error.
 
 ## Corpus provenance
 
-Real `eth_getLogs` results from public RPC endpoints, fetched 2026-12-24 by
+Real `eth_getLogs` results from public RPC endpoints (listed in `fixtures/provenance.json`),
+fetched 2026-12-24 by
 `scripts/fetch_corpus.py` (block ranges pinned in the script, details in
 `fixtures/provenance.json`).
 
@@ -119,6 +120,9 @@ distinct (the line holds no block or log index). The full file is not committed.
 - Blood is pre-alpha. One version, one machine, one CPU family. No explicit SIMD was tried in any
   language, so this is not the ceiling for any of them.
 - Why rustc did not vectorize the `match` form was not investigated beyond the measurements.
+- A re-fetch to confirm the corpus SHA-256 from scratch did not complete: the public endpoints
+  refused requests with HTTP errors after the first fetch. The script pins block ranges, but
+  its reproducibility is not verified.
 - The host was shared and on the `powersave` governor. Compare medians within one run of
   `bench.py`, not across runs.
 
@@ -128,6 +132,7 @@ Needs rustc, Blood 0.0.22 and a bootstrapped Rattle checkout (`RATTLE_DIR`).
 
 ```sh
 cd spikes/blood-decode
+# needs POLYGON_RPC_URL and ETH_RPC_URL
 python3 -I scripts/fetch_corpus.py /path/to/corpus
 export OUT=$PWD/out
 scripts/build.sh
