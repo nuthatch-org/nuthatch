@@ -33,7 +33,8 @@ fn measured<T>(work: impl FnOnce() -> T) -> T {
     perfgate_start();
     let out = work();
     perfgate_stop();
-    out
+    // Keeps the line above a call: as a tail jump, callgrind never sees it and dumps nothing.
+    std::hint::black_box(out)
 }
 
 fn logs() -> Vec<Log> {
