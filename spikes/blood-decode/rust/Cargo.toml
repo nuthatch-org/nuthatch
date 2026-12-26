@@ -1,0 +1,31 @@
+[package]
+name = "blood-decode-spike"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "MIT OR Apache-2.0"
+
+# Standalone on purpose: not part of nuthatch's build.
+[workspace]
+
+[features]
+# Links the Blood kernel as a static library over the C ABI. Needs blood 0.0.22 on PATH or in ~/.blood.
+blood-decode = []
+# Counts heap allocations in the timed loop. A separate binary: the counter costs time.
+count-allocs = []
+# Table-driven hex in the flat kernel (the "algorithm, not language" variant).
+lut = []
+# Branch-free, auto-vectorizable hex in the flat kernel.
+autovec = []
+# The Blood source transcribed literally (`if` chain, indexed loop).
+literal = []
+
+[dependencies]
+nuthatch-decode = { path = "../../../decode" }
+alloy-primitives = "1.6"
+alloy-json-abi = "1.6"
+serde_json = "1"
+hex = "0.4"
+
+[profile.release]
+lto = "fat"

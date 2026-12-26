@@ -1,0 +1,67 @@
+wrote 28 edge cases
+== edges.txt: 28 logs, sha256 dbc9b5a6adcb40104ac43f940657514acd2ae195962c8eaab600e1bf94e57c17
+-- harness: Nuthatch decoder vs this Rust kernel build, plus every dump
+nuthatch vs rust-flat: 28 logs, OrderFilled=7 Swap=5 none=4 rejected=12 mismatches=0
+dec-blood.bin: 8204 bytes, byte-identical to rust-flat
+dec-blood-bf.bin: 8204 bytes, byte-identical to rust-flat
+dec-rattle.bin: 8204 bytes, byte-identical to rust-flat
+dec-rattle-autovec.bin: 8204 bytes, byte-identical to rust-flat
+dec-rattle-literal.bin: 8204 bytes, byte-identical to rust-flat
+DIFFERENTIAL PASSED (100% match)
+-- harness-autovec-v3: Nuthatch decoder vs this Rust kernel build, plus every dump
+nuthatch vs rust-flat: 28 logs, OrderFilled=7 Swap=5 none=4 rejected=12 mismatches=0
+dec-blood.bin: 8204 bytes, byte-identical to rust-flat
+dec-blood-bf.bin: 8204 bytes, byte-identical to rust-flat
+dec-rattle.bin: 8204 bytes, byte-identical to rust-flat
+dec-rattle-autovec.bin: 8204 bytes, byte-identical to rust-flat
+dec-rattle-literal.bin: 8204 bytes, byte-identical to rust-flat
+DIFFERENTIAL PASSED (100% match)
+-- harness-lut-v3: Nuthatch decoder vs this Rust kernel build, plus every dump
+nuthatch vs rust-flat: 28 logs, OrderFilled=7 Swap=5 none=4 rejected=12 mismatches=0
+dec-blood.bin: 8204 bytes, byte-identical to rust-flat
+dec-blood-bf.bin: 8204 bytes, byte-identical to rust-flat
+dec-rattle.bin: 8204 bytes, byte-identical to rust-flat
+dec-rattle-autovec.bin: 8204 bytes, byte-identical to rust-flat
+dec-rattle-literal.bin: 8204 bytes, byte-identical to rust-flat
+DIFFERENTIAL PASSED (100% match)
+-- harness-literal-v3: Nuthatch decoder vs this Rust kernel build, plus every dump
+nuthatch vs rust-flat: 28 logs, OrderFilled=7 Swap=5 none=4 rejected=12 mismatches=0
+dec-blood.bin: 8204 bytes, byte-identical to rust-flat
+dec-blood-bf.bin: 8204 bytes, byte-identical to rust-flat
+dec-rattle.bin: 8204 bytes, byte-identical to rust-flat
+dec-rattle-autovec.bin: 8204 bytes, byte-identical to rust-flat
+dec-rattle-literal.bin: 8204 bytes, byte-identical to rust-flat
+DIFFERENTIAL PASSED (100% match)
+== corpus.txt: 120000 logs, sha256 4e5608b023ef355b1bd12a29e46230d5919a748696eb03531049b0c8726044c4
+-- harness: Nuthatch decoder vs this Rust kernel build, plus every dump
+nuthatch vs rust-flat: 120000 logs, OrderFilled=90000 Swap=30000 none=0 rejected=0 mismatches=0
+dec-blood.bin: 35160000 bytes, byte-identical to rust-flat
+dec-blood-bf.bin: 35160000 bytes, byte-identical to rust-flat
+dec-rattle.bin: 35160000 bytes, byte-identical to rust-flat
+dec-rattle-autovec.bin: 35160000 bytes, byte-identical to rust-flat
+dec-rattle-literal.bin: 35160000 bytes, byte-identical to rust-flat
+DIFFERENTIAL PASSED (100% match)
+-- harness-autovec-v3: Nuthatch decoder vs this Rust kernel build, plus every dump
+nuthatch vs rust-flat: 120000 logs, OrderFilled=90000 Swap=30000 none=0 rejected=0 mismatches=0
+dec-blood.bin: 35160000 bytes, byte-identical to rust-flat
+dec-blood-bf.bin: 35160000 bytes, byte-identical to rust-flat
+dec-rattle.bin: 35160000 bytes, byte-identical to rust-flat
+dec-rattle-autovec.bin: 35160000 bytes, byte-identical to rust-flat
+dec-rattle-literal.bin: 35160000 bytes, byte-identical to rust-flat
+DIFFERENTIAL PASSED (100% match)
+-- harness-lut-v3: Nuthatch decoder vs this Rust kernel build, plus every dump
+nuthatch vs rust-flat: 120000 logs, OrderFilled=90000 Swap=30000 none=0 rejected=0 mismatches=0
+dec-blood.bin: 35160000 bytes, byte-identical to rust-flat
+dec-blood-bf.bin: 35160000 bytes, byte-identical to rust-flat
+dec-rattle.bin: 35160000 bytes, byte-identical to rust-flat
+dec-rattle-autovec.bin: 35160000 bytes, byte-identical to rust-flat
+dec-rattle-literal.bin: 35160000 bytes, byte-identical to rust-flat
+DIFFERENTIAL PASSED (100% match)
+-- harness-literal-v3: Nuthatch decoder vs this Rust kernel build, plus every dump
+nuthatch vs rust-flat: 120000 logs, OrderFilled=90000 Swap=30000 none=0 rejected=0 mismatches=0
+dec-blood.bin: 35160000 bytes, byte-identical to rust-flat
+dec-blood-bf.bin: 35160000 bytes, byte-identical to rust-flat
+dec-rattle.bin: 35160000 bytes, byte-identical to rust-flat
+dec-rattle-autovec.bin: 35160000 bytes, byte-identical to rust-flat
+dec-rattle-literal.bin: 35160000 bytes, byte-identical to rust-flat
+DIFFERENTIAL PASSED (100% match)

@@ -1,0 +1,224 @@
+namespace decode.kernel;
+
+// Port of ../../kernel/flat.rs: same algorithm, same record layout (REC = 293 bytes).
+// Arguments are flat arrays so the same function serves the CLI and the C ABI:
+//   reg:  53 bytes per entry (topic0 32, address 20, kind 1)
+//   logs: 13 u32 per log (addr off/len, 4 topic off/len, ntopics, data off/len)
+
+pub const REC: u64 = 293
+pub const ENTRY: u64 = 53
+pub const STRIDE: u64 = 13
+
+const KIND_NONE: u8 = 0
+const KIND_ORDER: u8 = 1
+const KIND_SWAP: u8 = 2
+const KIND_ERR: u8 = 255
+
+@inline
+fn nibble(c: u8) -> u8 {
+    if c >= 48u8 && c <= 57u8 {
+        c - 48u8
+    } else if c >= 97u8 && c <= 102u8 {
+        c - 97u8 + 10u8
+    } else if c >= 65u8 && c <= 70u8 {
+        c - 65u8 + 10u8
+    } else {
+        255u8
+    }
+}
+
+@inline
+fn strip_at(s: [u8]) -> u64 {
+    let at: u64 = 0u64
+    while s.len() - at >= 2u64 && s[at] == 48u8 && s[at + 1u64] == 120u8 {
+        at = at + 2u64
+    }
+    at
+}
+
+// Decode hex into out; s must be exactly twice as long as out.
+@inline
+fn unhex(s: [u8], mut out: [u8]) -> bool {
+    let n: u64 = out.len()
+    if s.len() != n * 2u64 {
+        return false
+    }
+    let bad: u8 = 0u8
+    for i in 0u64..n {
+        let h = nibble(s[i * 2u64])
+        let l = nibble(s[i * 2u64 + 1u64])
+        bad = bad | h | l
+        out[i] = (h << 4u8) | (l & 15u8)
+    }
+    (bad & 240u8) == 0u8
+}
+
+@inline
+fn put_be(mut out: [u8], at: u64, v: u64) {
+    for i in 0u64..8u64 {
+        out[at + i] = (v >> (56u64 - i * 8u64)).to_u8()
+    }
+}
+
+fn saturate_u64(w: [u8]) -> u64 {
+    let hi: u8 = 0u8
+    for i in 0u64..24u64 {
+        hi = hi | w[i]
+    }
+    if hi != 0u8 {
+        return 18446744073709551615u64
+    }
+    let v: u64 = 0u64
+    for i in 24u64..32u64 {
+        v = (v << 8u64) | w[i].to_u64()
+    }
+    v
+}
+
+// Returns the i64 as raw bits.
+fn saturate_i64(w: [u8]) -> u64 {
+    let neg: bool = (w[0u64] & 128u8) != 0u8
+    let fill: u8 = if neg { 255u8 } else { 0u8 }
+    let v: u64 = 0u64
+    for i in 24u64..32u64 {
+        v = (v << 8u64) | w[i].to_u64()
+    }
+    let diff: u8 = 0u8
+    for i in 0u64..24u64 {
+        diff = diff | (w[i] ^ fill)
+    }
+    let top: bool = (v >> 63u64) == 1u64
+    if diff != 0u8 || top != neg {
+        return if neg { 9223372036854775808u64 } else { 9223372036854775807u64 }
+    }
+    v
+}
+
+fn reject(mut out: [u8], kind: u8) -> u8 {
+    for i in 0u64..REC {
+        out[i] = 0u8
+    }
+    out[0u64] = kind
+    kind
+}
+
+@inline
+fn copy_into(mut out: [u8], at: u64, src: [u8]) {
+    for i in 0u64..src.len() {
+        out[at + i] = src[i]
+    }
+}
+
+@inline
+fn hex_at(text: [u8], logs: [u32], i: u64) -> [u8] {
+    let off: u64 = logs[i].to_u64()
+    let len: u64 = logs[i + 1u64].to_u64()
+    text[off..off + len]
+}
+
+// Decode the log at logs[base..base+13] into out (exactly REC bytes); returns its kind.
+pub fn decode_one(text: [u8], reg: [u8], logs: [u32], base: u64, mut out: [u8]) -> u8 {
+    let ntopics: u64 = logs[base + 10u64].to_u64()
+    if ntopics == 0u64 {
+        return reject(mut out, KIND_NONE)
+    }
+    let t0: [u8; 32] = [0u8; 32]
+    let addr: [u8; 20] = [0u8; 20]
+    let s0 = hex_at(text, logs, base + 2u64)
+    let sa = hex_at(text, logs, base)
+    if !unhex(s0[strip_at(s0)..], mut t0) || !unhex(sa[strip_at(sa)..], mut addr) {
+        return reject(mut out, KIND_ERR)
+    }
+    let kind: u8 = KIND_NONE
+    let n_entries: u64 = reg.len() / ENTRY
+    for e in 0u64..n_entries {
+        let at: u64 = e * ENTRY
+        let same: bool = true
+        for i in 0u64..32u64 {
+            if reg[at + i] != t0[i] {
+                same = false
+                break
+            }
+        }
+        if same {
+            for i in 0u64..20u64 {
+                if reg[at + 32u64 + i] != addr[i] {
+                    same = false
+                    break
+                }
+            }
+        }
+        if same {
+            kind = reg[at + 52u64]
+            break
+        }
+    }
+    if kind == KIND_NONE {
+        return reject(mut out, KIND_NONE)
+    }
+    let want: u64 = if kind == KIND_ORDER { 4u64 } else { 3u64 }
+    if ntopics != want {
+        return reject(mut out, KIND_ERR)
+    }
+    let t: [u8; 96] = [0u8; 96]
+    for i in 1u64..want {
+        let s = hex_at(text, logs, base + 2u64 + i * 2u64)
+        if !unhex(s[strip_at(s)..], mut t[(i - 1u64) * 32u64..i * 32u64]) {
+            return reject(mut out, KIND_ERR)
+        }
+    }
+    let raw = hex_at(text, logs, base + 11u64)
+    let data = raw[strip_at(raw)..]
+    let words: u64 = if kind == KIND_ORDER { 7u64 } else { 5u64 }
+    if data.len() % 2u64 != 0u64 || data.len() < words * 64u64 {
+        return reject(mut out, KIND_ERR)
+    }
+    let w: [u8; 224] = [0u8; 224]
+    for i in 0u64..words {
+        if !unhex(data[i * 64u64..(i + 1u64) * 64u64], mut w[i * 32u64..(i + 1u64) * 32u64]) {
+            return reject(mut out, KIND_ERR)
+        }
+    }
+    for i in words * 64u64..data.len() {
+        if nibble(data[i]) == 255u8 {
+            return reject(mut out, KIND_ERR)
+        }
+    }
+    for i in 0u64..REC {
+        out[i] = 0u8
+    }
+    out[0u64] = kind
+    copy_into(mut out, 1u64, addr)
+    if kind == KIND_ORDER {
+        copy_into(mut out, 21u64, t[0u64..32u64])
+        copy_into(mut out, 53u64, t[44u64..64u64])
+        copy_into(mut out, 73u64, t[76u64..96u64])
+        put_be(mut out, 93u64, saturate_u64(w[0u64..32u64]))
+        copy_into(mut out, 101u64, w[32u64..224u64])
+    } else {
+        copy_into(mut out, 21u64, t[12u64..32u64])
+        copy_into(mut out, 41u64, t[44u64..64u64])
+        copy_into(mut out, 61u64, w[0u64..96u64])
+        copy_into(mut out, 157u64, w[112u64..128u64])
+        put_be(mut out, 173u64, saturate_i64(w[128u64..160u64]))
+    }
+    kind
+}
+
+pub fn decode_batch(text: [u8], reg: [u8], logs: [u32], mut out: [u8]) -> u64 {
+    let n: u64 = logs.len() / STRIDE
+    let ok: u64 = 0u64
+    for i in 0u64..n {
+        let k = decode_one(text, reg, logs, i * STRIDE, mut out[i * REC..(i + 1u64) * REC])
+        if k == KIND_ORDER || k == KIND_SWAP {
+            ok = ok + 1u64
+        }
+    }
+    ok
+}
+
+// C ABI entry point for the Rust harness (--features blood-decode). A trap returns 0.
+@export("nut_blood_decode_batch")
+pub fn export_decode_batch(text: [u8], reg: [u8], logs: [u32], mut out: [u8]) -> u64 {
+    decode_batch(text, reg, logs, mut out)
+}
