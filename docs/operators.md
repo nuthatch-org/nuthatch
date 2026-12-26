@@ -1729,6 +1729,9 @@ nothing is added to the request path. With it, every call to `/sql`, `/explain`,
   `aws s3 sync`). nuthatch makes no network call for it.
 - **Not covered yet:** the Arrow Flight SQL listener (`--flight`), the scaled-mode control plane
   (`nuthatch control`) and GraphQL routes.
+- **Stdio MCP (`nuthatch mcp`)** is a bridge to the HTTP API, so its calls are recorded as the routes
+  they reach, not as `mcp`. A `/sql`, `/q`, `/explain` or `/diff` call gets a record with no tool name;
+  a tool that only reads other routes (entity, table, balance, schema and the like) gets none.
 
 ---
 
