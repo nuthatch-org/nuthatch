@@ -14,6 +14,7 @@ use serde_json::{json, Value as Json};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 
+use crate::fast_hex;
 use crate::rpc::Log;
 
 /// How a Solidity value is stored canonically (exact form; SQL convenience forms are derived).
@@ -1609,23 +1610,31 @@ pub fn snake_case(name: &str) -> String {
 }
 
 fn parse_b256(s: &str) -> Result<B256> {
-    let bytes = hex::decode(s.trim_start_matches("0x")).context("bad topic hex")?;
-    if bytes.len() != 32 {
-        return Err(anyhow!("topic is not 32 bytes"));
+    let d = fast_hex::digits(s);
+    if d.len() % 2 != 0 {
+        return Err(anyhow!("bad topic hex"));
     }
-    Ok(B256::from_slice(&bytes))
+    match fast_hex::decode_fixed::<32>(s) {
+        Ok(b) => Ok(B256::from(b)),
+        Err(_) if d.len() != 64 => Err(anyhow!("topic is not 32 bytes")),
+        Err(e) => Err(e.context("bad topic hex")),
+    }
 }
 
 fn parse_address(s: &str) -> Result<Address> {
-    let bytes = hex::decode(s.trim_start_matches("0x")).context("bad address hex")?;
-    if bytes.len() != 20 {
-        return Err(anyhow!("address is not 20 bytes"));
+    let d = fast_hex::digits(s);
+    if d.len() % 2 != 0 {
+        return Err(anyhow!("bad address hex"));
     }
-    Ok(Address::from_slice(&bytes))
+    match fast_hex::decode_fixed::<20>(s) {
+        Ok(b) => Ok(Address::from(b)),
+        Err(_) if d.len() != 40 => Err(anyhow!("address is not 20 bytes")),
+        Err(e) => Err(e.context("bad address hex")),
+    }
 }
 
 fn parse_bytes(s: &str) -> Result<Vec<u8>> {
-    hex::decode(s.trim_start_matches("0x")).context("bad data hex")
+    fast_hex::decode_vec(s).context("bad data hex")
 }
 
 #[cfg(test)]

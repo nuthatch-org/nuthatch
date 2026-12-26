@@ -1,0 +1,46 @@
+{
+  "label": "bloodrust pass: allocation-free fixed-width hex on decode hot path",
+  "commit_before": "307437d94f9a334fa9baf71d81be91b44708dc12",
+  "hardware": "x86_64-unknown-linux-gnu (cloud agent VM, 2026-12-26)",
+  "rustc": "1.95.0",
+  "valgrind": "valgrind-3.22.0",
+  "decode_hot": {
+    "workload": "5_000 ERC-20 Transfer logs through DecodeRegistry::decode (matches perfgate)",
+    "runs": 7,
+    "statistic": "median",
+    "before": {
+      "median_wall_s": 0.013081,
+      "logs_per_sec": 382227,
+      "ns_per_log": 2616.2
+    },
+    "after": {
+      "median_wall_s": 0.00694,
+      "logs_per_sec": 720474,
+      "ns_per_log": 1388.0
+    },
+    "speedup_ratio": {
+      "throughput": 1.885,
+      "ns_per_log": 1.884
+    }
+  },
+  "perfgate_decode": {
+    "before_instructions": 163023218,
+    "after_instructions": 89905003,
+    "output_sha256": "fe60119694858654a7302e5dc20613d8468876b38f705215916dfd6204a7b367",
+    "instruction_delta_pct": -44.85,
+    "instruction_speedup_ratio": 1.813
+  },
+  "perfgate_decode_aarch64": {
+    "before_instructions": 149507239,
+    "after_instructions": 87313447,
+    "instruction_delta_pct": -41.6,
+    "instruction_speedup_ratio": 1.712,
+    "target": "aarch64-unknown-linux-gnu",
+    "source": "ci instruction-count perf gate run 52007413390"
+  },
+  "perfgate_seal": {
+    "note": "seal case is dominated by Parquet write; decode happens outside the measured region",
+    "before_instructions": 119526090,
+    "after_instructions": 117664365
+  }
+}
