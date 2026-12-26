@@ -332,8 +332,9 @@ gating against the copies taken on 2026-10-12, and each copy's `PROVENANCE` is k
 `PROVENANCE.helsinki-20261012`, so the baseline is the latest full release that is not the candidate
 rather than the 5.0.1 production last ran. A poll skips a release that already has a status, `error`
 included, so a release that errored is gated by naming it: `GATE_NESTS=~/release-gate/nests.conf
-scripts/release-gate-run.sh v<x.y.z>`. With no production nest left, the roll's gate check has
-nothing to vouch for; the gate is what a release is measured against.
+scripts/release-gate-run.sh v<x.y.z>`. With no production nest left on Helsinki to refresh the
+copies from, the roll's gate check has nothing to vouch for; the gate is what a release is measured
+against.
 
 The runner reads the whole file first, so a bad line gates nothing, then runs itself once per nest
 with that nest's copy, set, environment and refresh. Each nest is gated exactly as the allocations
