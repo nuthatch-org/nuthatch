@@ -321,8 +321,8 @@ chain, no telemetry unless you opt in, no account. The built-in MCP server lets 
 ## Who runs it
 
 - **[Lodestar](https://www.lodestar-dashboard.com)**, an analytics dashboard for The Graph Protocol on
-  Arbitrum One, served its panels from self-hosted nests instead of The Graph gateway until the
-  deployment was withdrawn on 2026-10-13 ([record](docs/release-gate.md)).
+  Arbitrum One. Its API, [kittiwake](https://github.com/nuthatch-org/kittiwake), reads indexer and
+  network data from self-hosted nests instead of The Graph gateway.
 - **[GraphOps](https://graphops.xyz)**, an indexer and core developer on The Graph, is a design
   partner. Its feedback is what led to maintained entities ([RFC-0041](docs/rfcs/0041-authored-incremental-entities.md)).
 
