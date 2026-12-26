@@ -50,8 +50,8 @@ struct Fixture {
 }
 
 /// A nest holding blocks 1..=[`TIP`] of `Transfer`s, sealed to [`SEALED`] and hot above it.
-/// `garbled` adds a `Transfer` log that cannot decode.
-async fn fixture(garbled: bool) -> Fixture {
+/// `garbled` adds a `Transfer` log that cannot decode to that block.
+async fn fixture(garbled: Option<u64>) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let cfg = scaffold_nest(dir.path(), "usdc", USDC);
     let tape = Arc::new(TapeSource::new());
@@ -69,7 +69,7 @@ async fn fixture(garbled: bool) -> Fixture {
         let mut block = transfers_block(b, 0, 1_700_000_000 + b, &address, &transfers);
         // One source knows the transaction position of the first log only.
         block.logs[0].tx_index = Some(7);
-        if garbled && b == 3 {
+        if garbled == Some(b) {
             let mut bad = block.logs[1].clone();
             bad.log_index = 2;
             bad.topics.truncate(2);
@@ -160,7 +160,7 @@ fn get_logs(address: &str, topics: Value, from: u64, to: u64) -> Value {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_covered_filter_is_answered_from_the_nest_as_the_chain_would() {
-    let f = fixture(false).await;
+    let f = fixture(None).await;
     let answer = f
         .post(&get_logs(USDC, json!([TRANSFER_TOPIC0]), 1, TIP))
         .await;
@@ -191,7 +191,7 @@ async fn a_covered_filter_is_answered_from_the_nest_as_the_chain_would() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn anything_the_nest_cannot_prove_is_forwarded() {
-    let f = fixture(false).await;
+    let f = fixture(None).await;
     let topic = json!([TRANSFER_TOPIC0]);
     for (why, request) in [
         ("past the head", get_logs(USDC, topic.clone(), 1, TIP + 1)),
@@ -249,9 +249,12 @@ async fn anything_the_nest_cannot_prove_is_forwarded() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_log_that_did_not_decode_stops_local_answers() {
-    let f = fixture(true).await;
-    let answer = f
-        .post(&get_logs(USDC, json!([TRANSFER_TOPIC0]), 1, TIP))
-        .await;
-    assert_eq!(answer["error"]["message"], "no logs here", "{answer}");
+    // One in the sealed backfill, one in the blocks the tip path commits.
+    for block in [3, SEALED + 5] {
+        let f = fixture(Some(block)).await;
+        let answer = f
+            .post(&get_logs(USDC, json!([TRANSFER_TOPIC0]), 1, TIP))
+            .await;
+        assert_eq!(answer["error"]["message"], "no logs here", "{answer}");
+    }
 }
