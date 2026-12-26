@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `POST /rpc`, off unless `NUTHATCH_NODE_RPC=1`: a JSON-RPC endpoint a wallet app can add as its node.
+  `eth_getLogs` is answered from the nest when the nest can prove the answer complete; everything else
+  is forwarded to the nest's RPC (#3277).
 - Run through `npx -y nuthatch-indexer`, the commands quoted in errors, `--json`'s `next`, and the
   `init` and `dev` notes are now spelt that way too, not as a bare `nuthatch` that is not on `PATH`
   (#3392).

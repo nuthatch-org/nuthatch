@@ -998,6 +998,9 @@ pub async fn process_window<E: WindowEntity>(
     metrics.add_rows_decoded(stored as u64);
     // Counted once committed, so a refused window asked for again is not counted twice.
     note_undecoded(Some(metrics), &undecoded, fold_floor, to);
+    if !undecoded.is_empty() {
+        store.set_meta(crate::redb_store::UNDECODED_KEY, "1")?;
+    }
     if stored > 0 {
         // Per-window detail is debug: the live progress line (RFC-0015 slice 3) is the
         // user-facing narrative during catch-up, and this fires once per window - pure spam at

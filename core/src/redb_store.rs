@@ -414,6 +414,8 @@ pub const IDENTITY_FORMULA: &str = "3";
 /// What the store's data covers beyond its decode, as JSON: chain, contracts and their start blocks,
 /// factories, extraction (#1420).
 pub const COVERAGE_KEY: &str = "indexed_coverage";
+/// Set once a log matched a declared event and did not decode, so was never stored (#3277).
+pub const UNDECODED_KEY: &str = "undecoded_logs";
 /// Which parameter positions of each event table were indexed when the data was written (#2157).
 /// The registry hash cannot see a swap of indexed positions at the same arity.
 pub const INDEXED_LAYOUT_KEY: &str = "indexed_layout";

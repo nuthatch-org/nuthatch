@@ -192,6 +192,8 @@ fn ensure_listen_free(listen: &str) -> Result<()> {
 fn apply_dev_args(config: &mut Config, args: &DevArgs) {
     // RFC-0023 tier 3's archive endpoints.
     config.state_rpc_urls = args.state_rpc.clone();
+    config.node_rpc_urls = crate::rpc::select_rpcs(&args.rpc, config.nest.rpc_urls.clone());
+    config.node_rpc_urls.extend(args.rpc_fallback.clone());
     config.ipfs_gateways = args.ipfs.clone();
     // The freshness dial (RFC-0040): an operator's cadence is not the nest's identity.
     config.freshness =
@@ -3975,6 +3977,7 @@ async fn build_nest(
         // Set by `spawn_runtime` for a co-tenanted nest; a solo `dev` nest has no mounts health surface.
         runtime_health: None,
         address_history: None,
+        node: crate::node_rpc::Node::from_env(config, registry.clone()).map(Arc::new),
         snapshots: Some(nest.publisher.snapshots.clone()),
         isolation: None,
         sync: None,
@@ -6449,6 +6452,9 @@ pub async fn backfill_direct_pipelined_with(
             .collect();
         if let Some(store) = extras.store {
             record_tx_indexes(store, fetch_from, w_to, &rows)?;
+            if !undecoded.is_empty() {
+                store.set_meta(crate::store::UNDECODED_KEY, "1")?;
+            }
         }
         if !final_pass {
             note_undecoded(
@@ -7014,6 +7020,9 @@ pub async fn backfill_direct_factory_with(
         let (mut rows, found, undecoded) = decoded;
         if let Some(store) = extras.store {
             record_tx_indexes(store, fetch_from, chunk_to, &rows)?;
+            if !undecoded.is_empty() {
+                store.set_meta(crate::store::UNDECODED_KEY, "1")?;
+            }
         }
         if !final_pass {
             note_undecoded(
