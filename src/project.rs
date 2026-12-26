@@ -427,7 +427,10 @@ async fn scaffold(args: InitArgs) -> Result<Scaffolded> {
         say!("       {query}");
         done.next.push(query);
     }
-    say!("       nuthatch mcp   (expose this index to a coding agent over MCP)");
+    say!(
+        "       {}   (expose this index to a coding agent over MCP)",
+        crate::launcher::command("mcp")
+    );
     print_undetected_start_blocks(&undetected);
     if let Some(note) = chains::keyless_caveat(
         &chain.name,
@@ -798,8 +801,9 @@ async fn init_from_subgraph(source: &str, args: &InitArgs) -> Result<()> {
                 format!(
                     "the manifest indexes '{network}', which nuthatch has no built-in chain for \
                      (built-in: {known}). Re-run with --chain <name> --rpc <url> to point at it \
-                     yourself, exactly: nuthatch init --from-subgraph {source} --chain {network} \
-                     --rpc <url>"
+                     yourself, exactly: {} init --from-subgraph {source} --chain {network} \
+                     --rpc <url>",
+                    crate::launcher::program()
                 )
             })?
             .into(),
@@ -2343,9 +2347,13 @@ fn report_abi_fit(fit: AbiFit, alias: &str, address: &str) {
                 "    the standard proxy slots automatically, so this one uses a bespoke pattern."
             );
             eprintln!("    Fix: get the implementation's ABI and re-run with");
-            eprintln!("      nuthatch init {address} --abi path/to/implementation.json");
             eprintln!(
-                "    or overwrite abis/{alias}.json and run `nuthatch schema` to regenerate."
+                "      {} init {address} --abi path/to/implementation.json",
+                crate::launcher::program()
+            );
+            eprintln!(
+                "    or overwrite abis/{alias}.json and run `{}` to regenerate.",
+                crate::launcher::command("schema")
             );
             eprintln!();
         }
@@ -2461,7 +2469,8 @@ fn print_undetected_start_blocks(undetected: &[String]) {
     }
     say!("  this nest will backfill a recent window, not those contracts' history.");
     say!(
-        "  re-run with --start-block <n,...> in the same order as the addresses, then `nuthatch dev`."
+        "  re-run with --start-block <n,...> in the same order as the addresses, then `{}`.",
+        crate::launcher::command("dev")
     );
 }
 
@@ -2909,7 +2918,10 @@ fn persistable_rpcs_with(
     let (from_env, from_flag): (Vec<&String>, Vec<&String>) =
         supplied.iter().partition(|u| env == Some(u.as_str()));
     if !from_env.is_empty() {
-        say!("note:  the NUTHATCH_RPC URL was left in the environment, not written to nuthatch.toml; set NUTHATCH_RPC again for `nuthatch dev`");
+        say!(
+            "note:  the NUTHATCH_RPC URL was left in the environment, not written to nuthatch.toml; set NUTHATCH_RPC again for `{}`",
+            crate::launcher::command("dev")
+        );
     }
     for u in &from_flag {
         if crate::blob::url_carries_credential(u) {

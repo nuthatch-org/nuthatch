@@ -214,6 +214,8 @@ mod partner_runbook_refs;
 mod payment_absent;
 #[path = "pg_parity.rs"]
 mod pg_parity;
+#[path = "pgo_build_script.rs"]
+mod pgo_build_script;
 #[path = "port_emit.rs"]
 mod port_emit;
 #[path = "port_report.rs"]

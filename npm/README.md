@@ -1,5 +1,7 @@
 # nuthatch-indexer
 
+> **Any onchain data you need, ultrafast local indexing and ready to query by you and your agents 🧡**
+
 Runs [nuthatch](https://github.com/nuthatch-org/nuthatch), the self-hosted EVM indexer, from npm:
 
 ```sh
@@ -12,6 +14,7 @@ npx -y nuthatch-indexer sql 'SELECT block_number, side, makerAmountFilled, taker
 That is live trades on the current Polymarket exchange, as SQL rows, with no API key. For your own contract,
 change the address, `--chain` and `--alias`. To query it from Claude:
 `claude mcp add nuthatch -- npx -y nuthatch-indexer mcp --url http://127.0.0.1:8288`.
+Also listed on [Glama](https://glama.ai/mcp/servers/nuthatch-org/nuthatch).
 
 The package holds no binary and runs nothing when it is installed. On first run it downloads the
 release tarball for this package's version and platform from the project's GitHub release, checks
