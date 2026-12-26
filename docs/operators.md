@@ -1260,7 +1260,7 @@ forwarded, never answered in part:
 - the answer fits the limits `/sql` runs under.
 
 Every other method goes to the nest's RPC unchanged (`dev`'s `--rpc` and `--rpc-fallback` included),
-single or batched, up to 100 per batch. Each request logs `node rpc: local` or `node rpc: forwarded`
+single or batched, up to 100 per batch (in a batch that is partly answered here, the rest are forwarded one at a time). Each request logs `node rpc: local` or `node rpc: forwarded`
 with its method and range, and counts in `nuthatch_node_rpc_requests_total{route=...}`.
 
 A local answer has two limits:
