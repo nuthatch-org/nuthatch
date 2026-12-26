@@ -5,6 +5,11 @@
 - `nuthatch doctor` probes endpoints, and each endpoint's independent checks, concurrently. It no
   longer repeats batch and archive checks for the contract it discovers, or asks a dead endpoint for
   its tip twice. Output is unchanged; a rate-limited check is asked again on its own (#3351).
+- `scripts/pgo-build.sh` makes an opt-in profile-guided `dist` build, trained offline. Release binaries
+  are unchanged; figures are in `docs/bench/pgo.md` (#3427).
+- Run through `npx -y nuthatch-indexer`, the commands quoted in errors, `--json`'s `next`, and the
+  `init` and `dev` notes are now spelt that way too, not as a bare `nuthatch` that is not on `PATH`
+  (#3392).
 - Foreground single-nest `nuthatch dev` now checks for omitted logs against the newest eight
   blocks' `logsBloom`, with up to two re-asks. Use `--bloom-check 0` to disable the check or
   `--bloom-check [N]` to cover all windows. Detached `dev` still requires the flag (#3370).

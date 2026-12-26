@@ -1,5 +1,15 @@
 use anyhow::{anyhow, bail, Context, Result};
+#[cfg(not(target_arch = "wasm32"))]
+use serde::de::value::MapAccessDeserializer;
+#[cfg(not(target_arch = "wasm32"))]
+use serde::de::{Deserializer, Error, MapAccess, Visitor};
+#[cfg(not(target_arch = "wasm32"))]
+use serde::Deserialize;
 use serde_json::Value;
+#[cfg(not(target_arch = "wasm32"))]
+use std::fmt;
+#[cfg(not(target_arch = "wasm32"))]
+use std::marker::PhantomData;
 
 /// A single log entry as returned by `eth_getLogs`.
 ///
@@ -72,6 +82,100 @@ impl Log {
                 Some(other) => bail!("log field 'transactionIndex' is not a quantity: {other}"),
             },
         })
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+/// A `T` read from a JSON object only: serde's derived structs also accept an array of their fields.
+pub struct MapOnly<T>(pub T);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for MapOnly<T> {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        struct Object<T>(PhantomData<T>);
+        impl<'de, T: Deserialize<'de>> Visitor<'de> for Object<T> {
+            type Value = MapOnly<T>;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("an object")
+            }
+            fn visit_map<A: MapAccess<'de>>(
+                self,
+                map: A,
+            ) -> std::result::Result<Self::Value, A::Error> {
+                T::deserialize(MapAccessDeserializer::new(map)).map(MapOnly)
+            }
+        }
+        d.deserialize_map(Object(PhantomData))
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+/// One `eth_getLogs` entry read straight from the response bytes, for the shape the spec gives.
+///
+/// Stricter than [`Log::from_rpc`] on purpose: whatever it refuses, the caller reads again through
+/// `from_rpc`, which alone decides what is tolerated and how an error reads.
+pub struct RpcLog {
+    pub log: Log,
+    pub removed: bool,
+    pub block_timestamp: Option<u64>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl<'de> Deserialize<'de> for RpcLog {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Fields {
+            address: String,
+            topics: Vec<String>,
+            data: String,
+            block_number: Quantity,
+            block_hash: String,
+            transaction_hash: String,
+            log_index: Quantity,
+            transaction_index: Option<Quantity>,
+            removed: Option<bool>,
+            block_timestamp: Option<Quantity>,
+        }
+        let MapOnly(f) = MapOnly::<Fields>::deserialize(d)?;
+        if f.log_index.0 >= 1 << 20 {
+            return Err(D::Error::custom("log index does not fit _seq"));
+        }
+        Ok(RpcLog {
+            log: Log {
+                address: f.address,
+                topics: f.topics,
+                data: f.data,
+                block_number: f.block_number.0,
+                block_hash: f.block_hash,
+                tx_hash: f.transaction_hash,
+                log_index: f.log_index.0,
+                tx_index: f.transaction_index.map(|q| q.0),
+            },
+            removed: f.removed == Some(true),
+            block_timestamp: f.block_timestamp.map(|q| q.0),
+        })
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+/// A hex quantity, parsed without keeping its text.
+struct Quantity(u64);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl<'de> Deserialize<'de> for Quantity {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        struct Hex;
+        impl Visitor<'_> for Hex {
+            type Value = Quantity;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("a hex quantity")
+            }
+            fn visit_str<E: Error>(self, s: &str) -> std::result::Result<Quantity, E> {
+                parse_hex_u64(s).map(Quantity).map_err(E::custom)
+            }
+        }
+        d.deserialize_str(Hex)
     }
 }
 

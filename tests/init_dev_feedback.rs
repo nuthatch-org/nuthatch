@@ -402,3 +402,52 @@ fn init_refuses_the_npm_cache_in_the_working_directory() {
     let (code, _, err) = run(cwd.path(), state.path(), &args, None);
     assert_eq!(code, 0, "{err}");
 }
+
+/// #3392: `init` and `dev` hints are pasteable both from the binary and from the npm wrapper.
+#[test]
+fn init_and_dev_next_steps_name_the_launcher() {
+    let rpc = serve_rpc(42_161);
+    let state = tempfile::tempdir().unwrap();
+    let abi_dir = tempfile::tempdir().unwrap();
+    let abi = abi_dir.path().join("erc20.json");
+    std::fs::write(&abi, ERC20).unwrap();
+    for (via, program) in [("", "nuthatch"), ("npx", "npx -y nuthatch-indexer")] {
+        let cwd = tempfile::tempdir().unwrap();
+        let hints = |args: &[&str]| {
+            let out = Command::new(env!("CARGO_BIN_EXE_nuthatch"))
+                .args(args)
+                .current_dir(cwd.path())
+                .env("XDG_STATE_HOME", state.path())
+                .env("NUTHATCH_INVOKED_VIA", via)
+                .stdin(Stdio::null())
+                .output()
+                .expect("run nuthatch");
+            let text = String::from_utf8_lossy(&out.stdout).into_owned()
+                + &String::from_utf8_lossy(&out.stderr);
+            assert!(out.status.success(), "{args:?}: {text}");
+            text
+        };
+
+        let text = hints(&init_args(abi.to_str().unwrap(), "w", &[]));
+        for wanted in ["next:  ", "       "] {
+            let command = if wanted == "next:  " { "dev" } else { "mcp" };
+            let line = format!("{wanted}{program} {command}");
+            assert!(text.contains(&line), "{line}: {text}");
+        }
+
+        let nest = tempfile::tempdir().unwrap();
+        scaffold_nest(nest.path(), "usdc", USDC);
+        let dir = nest.path().to_str().unwrap();
+        let listen = format!("127.0.0.1:{}", free_port());
+        let text = hints(&detach_args(dir, &rpc, &listen, &["--wait-rows"]));
+        let pid = text
+            .split("(pid ")
+            .nth(1)
+            .and_then(|s| s.split(')').next())
+            .and_then(|s| s.parse().ok());
+        let _reap = pid.map(Reap);
+        assert!(text.contains(&format!("{program} sql ")), "{text}");
+        assert!(text.contains(&format!("{program} stop ")), "{text}");
+        hints(&["stop", "--dir", dir]);
+    }
+}
