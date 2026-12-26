@@ -73,6 +73,7 @@ This project's build, test and lint commands are [yatr](https://github.com/cargo
 | `parity-bin` | Build the parity comparison into target/parity-bin |  | always runs |
 | `perf-gate` | Instruction counts and output checksums against bench/receipts (Linux, valgrind) |  | always runs |
 | `pg-parity` | Every Postgres-backed suite, serially (needs NUTHATCH_TEST_PG) |  | always runs |
+| `pgo-build` | A profile-guided dist build (needs rustup's llvm-tools-preview) |  | always runs |
 | `plain` | fmt, clippy and test for the plain module and the wasmtime host, and the host's release build |  | cached on its inputs |
 | `plain-hosts` | The plain module in Node, wasmtime, Chrome and Firefox (needs CHROME, FIREFOX, GECKODRIVER) | `plain-module`, `fixture-rpc` | always runs |
 | `plain-module` | The plain module, checked for its imports, size and abi (needs wasm-opt and the wasm32 C toolchain) | `plain` | cached on its inputs |

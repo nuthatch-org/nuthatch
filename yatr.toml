@@ -122,6 +122,12 @@ shell = true
 run = ['cargo nextest archive --locked --features graph,counter,crash-points,flight,sync-server --archive-file "${RUNNER_TEMP:-target}/nextest-features.tar.zst"']
 no_cache = true
 
+# Opt-in (#3427, docs/bench/pgo.md): two full dist builds and a training run, so it is in no gate.
+[tasks.pgo-build]
+desc = "A profile-guided dist build (needs rustup's llvm-tools-preview)"
+run = ["scripts/pgo-build.sh"]
+no_cache = true
+
 [tasks.skill-refs]
 desc = "Regenerate the skill's CLI reference from the binary"
 run = ["cargo run --locked -- skill-refs"]
