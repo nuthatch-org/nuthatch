@@ -1269,7 +1269,7 @@ A local answer has two limits:
   form, so a contract that hand-writes a non-canonical log gets the canonical one back.
 - `transactionIndex` is present only where the source that was indexed gave one, and omitted otherwise.
 
-A store indexed before 5.26 did not record decode failures. If `/nest` has ever shown an `undecoded`
+A store indexed by an earlier version did not record decode failures. If `/nest` has ever shown an `undecoded`
 count for it, re-index it before relying on local answers.
 
 Only loopback peers are served; `NUTHATCH_NODE_RPC=all` serves anyone who can reach the port, **which
