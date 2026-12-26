@@ -565,6 +565,15 @@ impl CallDecl {
 
         let contract = match self.contract_column.as_deref() {
             None => self.contract.to_ascii_lowercase(),
+            // `address` is the emitting contract, a column of every log-derived table: how a call
+            // reaches a factory child whose events do not carry its own address. A decoded
+            // parameter of that name still wins, as it always has.
+            Some(c)
+                if column_ref(c).unwrap_or(c) == "address"
+                    && !row.params.iter().any(|(k, _)| k == "address") =>
+            {
+                row.address.to_ascii_lowercase()
+            }
             Some(c) => match col(column_ref(c).unwrap_or(c))? {
                 crate::registry::Value::Address(a) => format!("0x{}", hex::encode(a)),
                 other => bail!(
@@ -987,6 +996,22 @@ mod tests {
             signature: Some(sig.into()),
             args: args.iter().map(|a| a.to_string()).collect(),
         }
+    }
+
+    #[test]
+    fn contract_column_address_is_the_emitting_contract_unless_a_parameter_takes_the_name() {
+        use crate::registry::Value;
+        let mut d = row_driven("batch", "getBatch(uint256)", &["7"]);
+        d.contract = String::new();
+        d.contract_column = Some("address".into());
+
+        let (contract, _) = d.resolve_for_row(&row_with(vec![])).unwrap();
+        assert_eq!(contract, "0x1111111111111111111111111111111111111111");
+
+        d.contract_column = Some("{address}".into());
+        let shadowed = row_with(vec![("address", Value::Address([0x22; 20]))]);
+        let (contract, _) = d.resolve_for_row(&shadowed).unwrap();
+        assert_eq!(contract, "0x2222222222222222222222222222222222222222");
     }
 
     #[test]
