@@ -16,3 +16,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10"
 hex = "0.4"
+
+[[bench]]
+name = "decode_hot"
+harness = false
