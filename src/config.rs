@@ -77,6 +77,9 @@ pub struct Config {
     /// string.
     #[serde(skip)]
     pub state_rpc_urls: Vec<String>,
+    /// `dev`'s whole RPC pool, `--rpc` and `--rpc-fallback` included, for `/rpc` to forward to.
+    #[serde(skip)]
+    pub node_rpc_urls: Vec<String>,
     /// The `serve` role: reads a store and sealed segments something else wrote, samples no calls and
     /// seals nothing, so it has no use for an archive endpoint and must not be refused for lacking
     /// one (#1167: `serve` over a `[[calls]]` nest exited telling the operator to pass a flag it does
@@ -500,6 +503,7 @@ impl Config {
         let v1: V1 = toml::from_str(raw)?;
         Ok(Config {
             state_rpc_urls: Vec::new(),
+            node_rpc_urls: Vec::new(),
             read_only_role: false,
             freshness: Default::default(),
             ipfs_window_deadline: crate::ipfs_resolve::WINDOW_DEADLINE,
@@ -830,6 +834,7 @@ mod tests {
     fn roundtrips_a_v2_file() {
         let cfg = Config {
             state_rpc_urls: Vec::new(),
+            node_rpc_urls: Vec::new(),
             read_only_role: false,
             freshness: Default::default(),
             ipfs_window_deadline: crate::ipfs_resolve::WINDOW_DEADLINE,

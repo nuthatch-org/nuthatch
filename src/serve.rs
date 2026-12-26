@@ -274,6 +274,8 @@ const SQL_MAX_QUERY_LEN: usize = 16 * 1024;
 
 #[derive(Clone)]
 pub struct AppState {
+    /// `POST /rpc` (#3277), `None` unless `NUTHATCH_NODE_RPC` turned it on.
+    pub node: Option<Arc<crate::node_rpc::Node>>,
     /// The hot store behind [`crate::store::HotStore`] (RFC-0022 slice 1). `Arc<dyn _>` rather than a
     /// concrete `Store` because serving must not care which backend answers - that is the whole point
     /// of the seam, and an FE node under RFC-0022 §1 will be handed a Postgres-backed one.
@@ -586,7 +588,12 @@ pub fn mount_router(backing: SharedNest, label: &str) -> Router {
             .route("/_admin/storage", get(admin_storage))
             .route("/_admin/requests", get(admin_requests))
     };
-    let routes = admin(sync_server(graph_facade(
+    // #3277: `/rpc` exists only where the operator turned it on.
+    let node_rpc = |r: Router<SharedNest>| match backing.current().node {
+        Some(_) => r.route("/rpc", axum::routing::post(crate::node_rpc::handle)),
+        None => r,
+    };
+    let routes = node_rpc(admin(sync_server(graph_facade(
         Router::new()
             .route("/", get(summary))
             .route("/health", get(|| async { "ok" }))
@@ -619,7 +626,7 @@ pub fn mount_router(backing: SharedNest, label: &str) -> Router {
             .route("/nest", get(nest))
             .route("/shape", get(shape))
             .route("/api", get(etherscan_api)),
-    )))
+    ))))
     .route_layer(axum::middleware::from_fn(crate::cost::layer))
     // Count every served request for `/metrics` (the operator's billing signal), and keep the last
     // few for `/_admin/requests` (RFC-0069 G1). The ring belongs to the route set, so a hot swap of
@@ -1429,12 +1436,17 @@ async fn serve_until(
             Some(_) = conns.join_next(), if !conns.is_empty() => continue,
             _ = &mut shutdown => break,
         };
-        let (io, _) = tokio::select! {
+        let (io, peer) = tokio::select! {
             conn = axum::serve::Listener::accept(&mut listener) => conn,
             _ = &mut shutdown => break,
         };
+        let service = tower::util::MapRequestLayer::new(move |mut req: axum::http::Request<_>| {
+            req.extensions_mut().insert(Peer(peer));
+            req
+        })
+        .layer(app.clone());
         let service = hyper_util::service::TowerToHyperService::new(
-            tower_http::timeout::RequestBodyTimeoutLayer::new(body_timeout).layer(app.clone()),
+            tower_http::timeout::RequestBodyTimeoutLayer::new(body_timeout).layer(service),
         );
         let conn = graceful.watch(http.serve_connection(hyper_util::rt::TokioIo::new(io), service));
         conns.spawn(async move {
@@ -1454,6 +1466,10 @@ async fn serve_until(
     }
     conns.shutdown().await;
 }
+
+/// The address a request came from, set on every request by [`serve_until`].
+#[derive(Clone, Copy)]
+pub(crate) struct Peer(pub(crate) std::net::SocketAddr);
 
 /// Set on every request by [`serve_until`]; resolves once the server has started stopping, which is
 /// what ends a response that would otherwise never finish.
@@ -1583,6 +1599,42 @@ async fn etherscan_api(
         serde_json::json!({ "status": "0", "message": "NOTOK", "result": format!("Error! {e}") })
     });
     Json(answer)
+}
+
+/// Each of `queries` over one hot snapshot and the sealed segments, or `None` if any answer might be
+/// short of rows: a refusal, a truncated or degraded result, or a hot tip that could not be read
+/// (#3277). The same admission and guards as `/sql`.
+pub(crate) async fn complete_rows(s: &AppState, queries: Vec<String>) -> Option<Vec<Vec<Value>>> {
+    let permit = admit(s).await.ok()?;
+    let guard = s.query_guard(s.limits.timeout, s.limits.max_rows);
+    let hot_bounds = (s.limits.max_hot_rows, s.limits.max_hot_bytes);
+    let hot_charge = s.hot_charge();
+    let (dir, store, tables) = (s.dir.clone(), s.store.clone(), s.tables.clone());
+    let tenant = s.isolation.clone();
+    crate::cost::spawn_blocking(move || {
+        let _permit = permit;
+        let (snapshot, _held) = charged_hot_rows(store.as_ref(), &hot_charge, hot_bounds).ok()?;
+        let sealed_through = store.sealed_through();
+        queries
+            .iter()
+            .map(|sql| {
+                let out = analytics::isolated(tenant.as_ref(), || {
+                    analytics::query_hot_cold(
+                        &dir,
+                        sql,
+                        guard,
+                        &snapshot.rows,
+                        sealed_through,
+                        &tables,
+                    )
+                })
+                .ok()?;
+                (!out.truncated && out.degraded_tables.is_empty()).then_some(out.rows)
+            })
+            .collect()
+    })
+    .await
+    .ok()?
 }
 
 /// Which capability-gated surfaces this nest has: a transfer-shaped decoder (the balance view's own
@@ -1793,6 +1845,9 @@ async fn metrics_handler(State(s): State<AppState>, own: Arc<str>) -> impl IntoR
     body.push_str(&entity_metrics(&s, strict.then_some(&*own)));
     body.push_str(&snapshot_metrics(&s, strict.then_some(&*own)));
     body.push_str(&integrity_metrics(&s, strict.then_some(&*own)));
+    if let Some(node) = &s.node {
+        body.push_str(&node.metrics());
+    }
     (
         [(
             axum::http::header::CONTENT_TYPE,
@@ -8257,6 +8312,7 @@ mod tests {
             nest_info: Arc::new(json!({ "name": "t" })),
             runtime_health: None,
             address_history: None,
+            node: None,
             snapshots: None,
             isolation: None,
             sync: None,

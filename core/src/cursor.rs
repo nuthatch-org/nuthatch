@@ -491,6 +491,10 @@ pub async fn process_window<E: WindowEntity>(
             logs,
             &empty_ts,
         );
+        // Before the window commits, so no reader sees the blocks without the marker (#3277).
+        if !undecoded.is_empty() {
+            store.set_meta(crate::redb_store::UNDECODED_KEY, "1")?;
+        }
         // Rows below the cursor are the refetched tail (#1144). Any the store already holds have
         // already been folded into every view and entity; folding them again would double-count, so
         // they are dropped here, before the fold, and only the rows the first answer missed go on.

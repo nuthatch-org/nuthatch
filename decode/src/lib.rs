@@ -5,5 +5,6 @@
 //! (nuthatch#581). This crate has no dbsp dependency.
 
 pub mod abi;
+pub mod reencode;
 pub mod registry;
 pub mod rpc;
