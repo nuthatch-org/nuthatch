@@ -1610,17 +1610,25 @@ pub fn snake_case(name: &str) -> String {
 }
 
 fn parse_b256(s: &str) -> Result<B256> {
+    let d = fast_hex::digits(s);
+    if d.len() % 2 != 0 {
+        return Err(anyhow!("bad topic hex"));
+    }
     match fast_hex::decode_fixed::<32>(s) {
         Ok(b) => Ok(B256::from(b)),
-        Err(_) if fast_hex::digits(s).len() != 64 => Err(anyhow!("topic is not 32 bytes")),
+        Err(_) if d.len() != 64 => Err(anyhow!("topic is not 32 bytes")),
         Err(e) => Err(e.context("bad topic hex")),
     }
 }
 
 fn parse_address(s: &str) -> Result<Address> {
+    let d = fast_hex::digits(s);
+    if d.len() % 2 != 0 {
+        return Err(anyhow!("bad address hex"));
+    }
     match fast_hex::decode_fixed::<20>(s) {
         Ok(b) => Ok(Address::from(b)),
-        Err(_) if fast_hex::digits(s).len() != 40 => Err(anyhow!("address is not 20 bytes")),
+        Err(_) if d.len() != 40 => Err(anyhow!("address is not 20 bytes")),
         Err(e) => Err(e.context("bad address hex")),
     }
 }
