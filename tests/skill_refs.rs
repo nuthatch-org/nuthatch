@@ -604,6 +604,7 @@ const NOT_OPERATOR_CONFIG: &[(&str, &str)] = &[
     ("src/tape.rs", "RFC-0039 tape bytes, not nest config"),
     ("src/alerts.rs", "an outbox entry's URL, not nest config"),
     ("core/src/answer.rs", "the /sql and /explain request body, not nest config"),
+    ("core/src/rpc.rs", "JSON-RPC responses, not nest config"),
     ("src/feed.rs", "the hot-state feed's wire format (RFC-0073 FR1), not nest config"),
     ("src/lease.rs", "the writer lease the mirror holds (RFC-0078), not nest config"),
     ("src/flight.rs", "a Flight SQL ticket (RFC-0079), not nest config"),
@@ -727,6 +728,7 @@ const KNOWN_UNDOCUMENTED: &[(&str, &str)] = &[
     // `Config.calls` was excused here as "parses but is never executed (#268)". It executes now, so
     // the excuse expired and `[[calls]]` is documented in the reference instead.
     ("Config.state_rpc_urls", "`#[serde(skip)]` - the tier-3 archive endpoint comes from `--state-rpc` and is deliberately never a config key, because it carries an API key and this file is pinned into the nest's content address"),
+    ("Config.node_rpc_urls", "`#[serde(skip)]` - `dev`'s `--rpc` / `--rpc-fallback` pool, carried to `/rpc` to forward to (#3277). The reference documents it as `rpc_urls`; a nest never writes this."),
     ("Config.ipfs_gateways", "`#[serde(skip)]` - IPFS gateways come from `--ipfs`. A gateway is an *access path*: two operators resolving one CID through different gateways must get the same bytes, so it must not enter the nest's content address"),
     ("Config.freshness", "`#[serde(skip)]` - the poll interval and finality-only mode come from `--poll-interval` / `--finality-only` (RFC-0040, #1173). How often an operator asks is not what the nest is: two nests differing only in cadence hold identical rows and must share one content address."),
     ("Config.ipfs_window_deadline", "`#[serde(skip)]` - how long a seal-direct window waits for one IPFS document comes from `--ipfs-window-deadline` (#1399). Waiting longer or giving up sooner changes which documents seal, not what the nest is, and the reference names the flag beside `[[ipfs]]`."),

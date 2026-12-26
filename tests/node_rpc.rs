@@ -245,6 +245,15 @@ async fn anything_the_nest_cannot_prove_is_forwarded() {
         .await
         .unwrap();
     assert_eq!(foreign.status(), 403);
+    let proxied = f
+        .http
+        .post(format!("{}/rpc", f.url))
+        .header("x-forwarded-for", "203.0.113.9")
+        .json(&call)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(proxied.status(), 403);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

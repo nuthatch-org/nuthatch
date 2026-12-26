@@ -1272,7 +1272,8 @@ A local answer has two limits:
 A store indexed by an earlier version did not record decode failures. If `/nest` has ever shown an `undecoded`
 count for it, re-index it before relying on local answers.
 
-Only loopback peers are served; `NUTHATCH_NODE_RPC=all` serves anyone who can reach the port, **which
+Only loopback peers are served, and a request carrying `Forwarded` or `X-Forwarded-For` is refused
+(a proxy that adds neither is not detected). `NUTHATCH_NODE_RPC=all` serves anyone who can reach the port, **which
 lets them spend your RPC allowance**, so put your own authentication in front. A request whose `Origin`
 is a web page on another host is refused, and a mount whose `sql` mode is not `open` serves no `/rpc`.
 

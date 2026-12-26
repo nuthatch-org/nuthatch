@@ -381,7 +381,12 @@ pub(crate) async fn handle(
     let Some(node) = s.node.clone() else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    if !node.any_peer && !peer.is_some_and(|p| p.0 .0.ip().to_canonical().is_loopback()) {
+    // A proxy on this host connects from loopback on behalf of anyone.
+    let proxied = ["forwarded", "x-forwarded-for"]
+        .iter()
+        .any(|h| headers.contains_key(*h));
+    let loopback = peer.is_some_and(|p| p.0 .0.ip().to_canonical().is_loopback());
+    if !node.any_peer && (proxied || !loopback) {
         return refuse(
             StatusCode::FORBIDDEN,
             "/rpc serves loopback peers only; NUTHATCH_NODE_RPC=all opens it",
