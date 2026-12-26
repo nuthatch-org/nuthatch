@@ -1,0 +1,24 @@
+[package]
+name = "nuthatch-perfgate"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+description = "Instruction-counted performance gate over the decode and seal paths (#3424)."
+license = "MIT OR Apache-2.0"
+publish = false
+
+# Its own workspace: a CI tool, outside the binary and its lockfile.
+[workspace]
+
+[dependencies]
+anyhow = "1"
+nuthatch-decode = { path = "../decode" }
+nuthatch-seal = { path = "../seal" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+
+# One codegen unit for a steady count; symbols kept so callgrind can find the toggle.
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = false

@@ -6,6 +6,11 @@
   foreground `dev` too. The printed commands are quoted for a shell and say
   `npx -y nuthatch-indexer` when run that way, and `stop --dir` still works after the nest's directory
   has been removed (#3391).
+- `scripts/pgo-build.sh` makes an opt-in profile-guided `dist` build, trained offline. Release binaries
+  are unchanged; figures are in `docs/bench/pgo.md` (#3427).
+- Run through `npx -y nuthatch-indexer`, the commands quoted in errors, `--json`'s `next`, and the
+  `init` and `dev` notes are now spelt that way too, not as a bare `nuthatch` that is not on `PATH`
+  (#3392).
 - Foreground single-nest `nuthatch dev` now checks for omitted logs against the newest eight
   blocks' `logsBloom`, with up to two re-asks. Use `--bloom-check 0` to disable the check or
   `--bloom-check [N]` to cover all windows. Detached `dev` still requires the flag (#3370).
