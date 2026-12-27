@@ -9799,6 +9799,9 @@ fn take_after_commit_failure() -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    mod additive_tests {
+        include!("indexer/additive_tests.rs");
+    }
     use super::*;
 
     /// A short body map used to fall through as "this block had no calls" (#2754).
