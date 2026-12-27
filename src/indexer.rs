@@ -1,6 +1,8 @@
 //! `nuthatch dev` - the loop that makes it alive. Poll logs → decode → store, and serve the API
 //! concurrently. One process, one cursor, one failure boundary (per the standing brief).
 
+mod additive;
+
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -3489,6 +3491,15 @@ async fn build_nest(
     }
     let owner = !config.read_only_role;
     guard_timestamp_policy(store.as_ref(), config.nest.block_timestamps, owner)?;
+    additive::prepare(
+        store.as_ref(),
+        source.as_ref(),
+        &dir,
+        config,
+        &registry,
+        &identity,
+    )
+    .await?;
     guard_registry_identity(
         store.as_ref(),
         &identity,
@@ -3499,6 +3510,9 @@ async fn build_nest(
     )?;
     guard_indexed_layout(store.as_ref(), &registry, owner)?;
     guard_coverage(store.as_ref(), config, owner)?;
+    if owner {
+        additive::record(store.as_ref(), &dir, config, &registry, &identity)?;
+    }
 
     // Startup integrity pass (0.5.x hardening): quarantine any sealed segment whose bytes no longer
     // hash to their content address (disk corruption / tampering) before the view rebuild below scans
@@ -4737,7 +4751,8 @@ pub(crate) fn stamp_fresh_store(
         true,
     )?;
     guard_indexed_layout(store, &registry, true)?;
-    guard_coverage(store, config, true)
+    guard_coverage(store, config, true)?;
+    additive::record(store, dir, config, &registry, &identity)
 }
 
 fn guard_timestamp_policy(

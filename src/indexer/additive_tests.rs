@@ -136,11 +136,45 @@ async fn replay_case(interrupt: bool) -> Result<()> {
         assert_eq!(store.entities_in_range(1, 2001)?, old);
         assert_eq!(store.get_meta(REGISTRY_KEY)?, id);
     }
+    let path = dir.path().join("abis/tok.json");
+    for changed in [
+        abi.replacen("value", "amount", 1),
+        abi.replacen("true", "false", 1),
+    ] {
+        std::fs::write(&path, changed)?;
+        let mut bad = Config::load(dir.path())?;
+        bad.contracts[0].events.clear();
+        let err = restart(history(false), bad).await.unwrap_err();
+        assert!(
+            format!("{err:#}").contains("different decode registry"),
+            "{err:#}"
+        );
+        assert_eq!(store.entities_in_range(1, 2001)?, old);
+        assert_eq!(store.get_meta(REGISTRY_KEY)?, id);
+    }
+    std::fs::write(path, abi)?;
+    let segment = || -> Result<Vec<u8>> {
+        let m = seal::load_manifest(dir.path())?;
+        let seg = &m.tables["tok__transfer"][0];
+        Ok(std::fs::read(seal::segment_path(
+            dir.path(),
+            &seg.file,
+            &seg.hash,
+        ))?)
+    };
+    let mut before = vec![];
     if interrupt {
+        for (root, db) in [(dir.path(), &store), (full.path(), &both.store)] {
+            seal::seal_range(root, &db.entities_in_range(1, 1000)?, 1, 1000)?;
+            db.prune_and_set_meta(1, 1000, SEALED_THROUGH_KEY, "1000")?;
+        }
+        before = segment()?;
         let err = restart(history(true), cfg).await.unwrap_err();
         assert!(format!("{err:#}").contains("interrupted replay"), "{err:#}");
         assert_eq!(store.get_meta(REGISTRY_KEY)?, id);
-        assert!(store.entities_in_range(1, 2001)?.len() > 3);
+        assert!(seal::load_manifest(dir.path())?
+            .tables
+            .contains_key("tok__approval"));
         cfg = Config::load(dir.path())?;
         cfg.contracts[0].events.clear();
     }
@@ -148,8 +182,22 @@ async fn replay_case(interrupt: bool) -> Result<()> {
     restart(tape.clone(), cfg).await?;
     assert_ne!(store.get_meta(REGISTRY_KEY)?, id);
     let rows = store.entities_in_range(1, 2001)?;
-    assert_eq!(rows.len(), 6);
-    assert!(old.iter().all(|r| rows.contains(r)));
+    if interrupt {
+        assert_eq!(segment()?, before);
+        for schema in both.registry.schema() {
+            let cold = |root: &Path| -> Result<Vec<_>> {
+                Ok(seal::read_table_rows(root, &schema)?
+                    .iter()
+                    .map(|r| r.to_json())
+                    .collect())
+            };
+            assert_eq!(cold(dir.path())?, cold(full.path())?);
+        }
+        assert_eq!(rows.len(), 4);
+    } else {
+        assert_eq!(rows.len(), 6);
+        assert!(old.iter().all(|r| rows.contains(r)));
+    }
     assert_eq!(rows, both.store.entities_in_range(1, 2001)?);
     let requests = tape.requests.lock().unwrap();
     assert_eq!(requests[0].0, if interrupt { 1001 } else { 1 });
