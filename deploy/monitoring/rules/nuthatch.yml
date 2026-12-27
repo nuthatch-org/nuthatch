@@ -126,6 +126,14 @@ groups:
         annotations:
           summary: "{{ $labels.unit }}: {{ $value | humanizePercentage }} of /sql refused by the node over 10m"
 
+      # A failed exporter scrape is covered separately by TargetDown.
+      - alert: PublicNestDown
+        expr: probe_success{job="nuthatch-public"} == 0
+        for: 2m
+        labels: {severity: page}
+        annotations:
+          summary: "{{ $labels.unit }}: {{ $labels.instance }} failed public readiness for 2 minutes"
+
       - alert: NestNotReady
         expr: probe_success{job="nuthatch-ready", role="cursor"} == 0
         for: 10m

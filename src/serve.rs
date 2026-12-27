@@ -11495,21 +11495,29 @@ mod tests {
     #[tokio::test]
     async fn ready_and_sql_provenance_state_the_lower_bound() {
         let tmp = tempfile::tempdir().unwrap();
-        let state = table_fixture(tmp.path(), 1..=3, 4..=5);
+        let state = table_fixture(tmp.path(), 12..=14, 15..=16);
         let sql = "/sql?q=SELECT%20count(*)%20AS%20n%20FROM%20t";
         // No record: null, never a guess.
         for (uri, at) in [("/ready", None), (sql, Some("provenance"))] {
-            let (_, body) = get_json(state.clone(), uri).await;
+            let (status, body) = get_json(state.clone(), uri).await;
+            assert_eq!(status, StatusCode::OK, "{uri}: {body}");
+            if at.is_none() {
+                assert_eq!(body["ready"], true, "{body}");
+            }
             let body = at.map_or(&body, |k| &body[k]);
-            assert_eq!(body["first_indexed"], Value::Null, "{uri}: {body}");
             assert_eq!(
-                body["history_from_deployment"],
-                Value::Null,
+                body.get("first_indexed"),
+                Some(&Value::Null),
+                "{uri}: {body}"
+            );
+            assert_eq!(
+                body.get("history_from_deployment"),
+                Some(&Value::Null),
                 "{uri}: {body}"
             );
         }
-        // A `--backfill 300` nest and one begun at deployment.
-        for (start, flag, want) in [("26397146", "false", false), ("1000", "true", true)] {
+        // Both the recent window and deployment history begin before the first event at 12.
+        for (start, flag, want) in [("10", "false", false), ("1", "true", true)] {
             state
                 .store
                 .set_meta(crate::indexer::START_BLOCK_KEY, start)
@@ -11521,6 +11529,9 @@ mod tests {
             for (uri, at) in [("/ready", None), (sql, Some("provenance"))] {
                 let (status, body) = get_json(state.clone(), uri).await;
                 assert_eq!(status, StatusCode::OK, "{uri}: {body}");
+                if at.is_none() {
+                    assert_eq!(body["ready"], true, "{body}");
+                }
                 let body = at.map_or(&body, |k| &body[k]);
                 assert_eq!(
                     body["first_indexed"],

@@ -1,6 +1,6 @@
 [package]
 name = "nuthatch"
-version = "5.25.6"
+version = "5.25.7"
 edition = "2021"
 autotests = false
 # **Measured, not asserted.** `cargo +1.85.0 check` fails outright - `cranelift-assembler-x64` needs
@@ -8,7 +8,7 @@ autotests = false
 # `rust-toolchain.toml`, CI, and the release build all use, so it is the only version we can honestly
 # claim. Raising it needs a reason; lowering it needs a green build on the lower toolchain.
 rust-version = "1.95"
-description = "Be your own indexer. One Rust binary, one command, live in under two minutes."
+description = "Be your own indexer. One Rust binary, one command, live in under a minute."
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/nuthatch-org/nuthatch"
 homepage = "https://www.nuthatch-indexer.com"
@@ -100,6 +100,7 @@ Inflector = { version = "0.11.3", optional = true }
 nuthatch-decode = { path = "decode" }
 nuthatch-seal = { path = "seal" }
 nuthatch-core = { path = "core" }
+nuthatch-window = { path = "window" }
 nuthatch-identity = { path = "identity" }
 nuthatch-scaffold = { path = "scaffold" }
 clap = { version = "4", features = ["derive", "env"] }

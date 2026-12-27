@@ -2,8 +2,8 @@
 
 Etherscan's free tier stopped covering BNB Smart Chain, Base, OP Mainnet and Avalanche C-Chain in
 November 2025. This directory is a nuthatch runtime that serves an account's history on **Base, BNB
-Chain and Gnosis** at one Etherscan-shaped `/api`, from your own RPC, on your own machine. rotki and
-anything else that speaks Etherscan's `module=account` interface can read it.
+Chain and Gnosis** at one Etherscan-shaped `/api`, from your own RPC, on your own machine.
+Clients that use Etherscan's `module=account` interface can query it.
 
 Each subdirectory is an address-history nest (RFC-0063): one chain, one cursor, its own store.
 

@@ -71,8 +71,10 @@ pub(crate) fn collect_files(root: &Path, skip: Option<&Path>) -> Result<Vec<Path
                 bail!(
                     "{} is a symbolic link: a nest's files must be regular files, because its \
                      identity is taken from what is in the directory. Replace the link with a copy \
-                     of what it points to",
-                    path.display()
+                     of what it points to. If your working directory (cwd: {}) includes the npx \
+                     cache (~/.npm/_npx), run init and dev in a separate nest directory instead.",
+                    path.display(),
+                    std::env::current_dir().unwrap_or_default().display()
                 );
             }
             if is_excluded(&name) {
@@ -2421,6 +2423,10 @@ cid_column = "cid"
         assert!(Config::load(a.path()).is_ok());
         let err = format!("{:#}", build_manifest(a.path(), None).unwrap_err());
         assert!(err.contains("nuthatch.toml is a symbolic link"), "{err}");
+        assert!(
+            err.contains("working directory") && err.contains("npx cache"),
+            "{err}"
+        );
 
         // A linked `segments/` is refused too: a nest's files must be regular files, derived-state
         // names included.

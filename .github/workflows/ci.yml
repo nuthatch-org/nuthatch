@@ -1327,6 +1327,38 @@ jobs:
           manifest-path: tools/gateway/Cargo.toml
           command: check advisories licenses bans sources
 
+  # #3424. Counted instructions, not seconds, so a shared runner's noise does not move the verdict.
+  # arm64 because that is where bench/receipts was counted: counts do not compare across targets.
+  perf-gate:
+    name: instruction-count perf gate
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.full != 'false' }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@a5f673d0ba8626c3977bb416a1612774bc82181b # 1.95.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: perfgate
+          save-if: ${{ github.ref == 'refs/heads/main' }} # #1396, see check-default
+      - uses: ./.github/actions/install-yatr
+        with:
+          version: ${{ env.YATR_VERSION }}
+      - name: install valgrind
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq valgrind
+      - name: fmt · clippy · test (perfgate)
+        run: yatr crate-perfgate
+      - name: count instructions against bench/receipts
+        run: yatr perf-gate
+      - name: upload this run's receipts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: perf-receipts
+          path: target/perf-receipts/*.json
+          if-no-files-found: ignore
+
   build-release:
     name: build release
     needs: changes

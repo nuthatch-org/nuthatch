@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Review one pull request's diff with Kimi K3.1 Pro (Moonshot) and print a Markdown comment.
+# Review one pull request's diff with DeepSeek, falling back to Haiku, and print a Markdown comment.
 #
 # Bash+jq port of the retired scripts/pr-review.py (#1372) - same interface, same prompt, same
 # JSON-schema contract with the model. jq's strings are Unicode codepoints, like Python's, so the
@@ -10,9 +10,11 @@
 # green only for a `ship` verdict. A finding, a failed review, or malformed model output is red until
 # the author addresses it and asks for `/re-review`.
 #
-# Model: `kimi-k3.1-pro` on Moonshot's Anthropic-compatible Messages API, since 2026-11-24
-# ($2/$10 per MTok input/output, $0.20 cached input, per the Kimi pricing page). Before that it was
-# `claude-haiku-5-5` from 2026-11-03 until the Anthropic quota ran out (gpt-5.6-luna until 2026-10-30).
+# Model: `deepseek-flash` on DeepSeek's OpenAI-compatible chat API when DEEPSEEK_API_KEY is set
+# (`deepseek-chat` was retired on 2026-07-24). Otherwise, or when DeepSeek errors, times out, is rate
+# limited or returns something that is not a complete review, `claude-haiku-5-5` on the
+# Messages API ($0.10/$0.50 per MTok up to a 100K-token prompt). The model that actually produced the
+# review is the one the comment footer names; a fallback is logged on stderr.
 #
 # **A review that did not happen must never render as a clean one** (#841). An API error, a truncated
 # response, a refusal, a missing or out-of-range field: all exit non-zero and print nothing that could
@@ -23,11 +25,12 @@
 # Usage:
 #   pr-review.sh --diff pr.diff --title "feat: ..." [--body-file body.txt] [--json] [--dry-run] ...
 #
-# Reads MOONSHOT_API_KEY from the environment (not required for --dry-run). Prints Markdown on stdout,
-# diagnostics on stderr.
+# Reads DEEPSEEK_API_KEY and ANTHROPIC_API_KEY from the environment; at least one is required unless
+# --dry-run. Prints Markdown on stdout, diagnostics on stderr.
 set -euo pipefail
 
-MODEL_DEFAULT="kimi-k3.1-pro"
+DEEPSEEK_MODEL_DEFAULT="deepseek-flash"
+HAIKU_MODEL="claude-haiku-5-5"
 CLAUDE_MD_PATH="CLAUDE.md"
 
 # A cap on what is sent, not on what could be afforded - see the jq program's budget_diff for the
@@ -39,7 +42,12 @@ MAX_PRIOR_CHARS_DEFAULT=40000
 
 # Overridable so a canned response can be fed to the response-validation path without a real key or
 # a real API call - see the harness's response-path tests.
-ENDPOINT="${PR_REVIEW_ENDPOINT:-https://api.moonshot.ai/anthropic/v1/messages}"
+DEEPSEEK_ENDPOINT="${PR_REVIEW_DEEPSEEK_ENDPOINT:-https://api.deepseek.com/chat/completions}"
+ANTHROPIC_ENDPOINT="${PR_REVIEW_ANTHROPIC_ENDPOINT:-https://api.anthropic.com/v1/messages}"
+# The harness shortens these so a stubbed 5xx does not sleep and a stubbed hang does not wait out
+# the real request timeout; the workflow never sets them.
+RETRY_SLEEP_SCALE="${PR_REVIEW_RETRY_SLEEP_SCALE:-1}"
+DEEPSEEK_MAX_TIME="${PR_REVIEW_DEEPSEEK_MAX_TIME:-240}"
 
 usage() {
   cat >&2 <<'USAGE'
@@ -54,7 +62,7 @@ USAGE
 
 diff_file="" title="" body_file="" commits_file="" base_file="" base_commits_file=""
 base_range="" own_files_file="" prior_file="" replies_file="" callee_file="" surround_file=""
-model="$MODEL_DEFAULT" json_flag=0 dry_run=0 json_output=""
+model="$DEEPSEEK_MODEL_DEFAULT" json_flag=0 dry_run=0 json_output=""
 max_diff_chars="$MAX_DIFF_CHARS_DEFAULT" recording_min_chars="$RECORDING_MIN_CHARS_DEFAULT"
 max_prior_chars="$MAX_PRIOR_CHARS_DEFAULT"
 self_test_budget=0 self_test_out_diff="" self_test_out_elided="" self_test_review=""
@@ -93,9 +101,11 @@ done
 [ -n "$diff_file" ] || { echo "pr-review: --diff is required" >&2; usage; }
 [ -f "$diff_file" ] || { echo "pr-review: no such file: $diff_file" >&2; exit 1; }
 
-api_key="${MOONSHOT_API_KEY:-}"
-if [ -z "$api_key" ] && [ "$dry_run" -ne 1 ] && [ "$self_test_budget" -ne 1 ] && [ -z "$self_test_review" ]; then
-  echo "pr-review: MOONSHOT_API_KEY is not set" >&2
+deepseek_key="${DEEPSEEK_API_KEY:-}"
+anthropic_key="${ANTHROPIC_API_KEY:-}"
+if [ -z "$deepseek_key" ] && [ -z "$anthropic_key" ] && [ "$dry_run" -ne 1 ] \
+   && [ "$self_test_budget" -ne 1 ] && [ -z "$self_test_review" ]; then
+  echo "pr-review: neither DEEPSEEK_API_KEY nor ANTHROPIC_API_KEY is set" >&2
   exit 1
 fi
 
@@ -677,115 +687,174 @@ fi
 printf '\n' >> "$tmp/system.txt"
 cat "$tmp/system-post.txt" >> "$tmp/system.txt"
 
-# ── the request payload, and the call itself ─────────────────────────────────────────────────────
+# ── providers: each builds its request, calls the API, and validates what came back ──────────────
 
-# Thinking at high effort is spent from max_tokens: 32000 ran out before the verdict on #2932.
-jq -n -a \
-  --rawfile system "$tmp/system.txt" \
-  --rawfile user "$tmp/user.txt" \
-  --slurpfile schema "$tmp/schema.json" \
-  --arg model "$model" \
-  '{
-    model: $model,
-    max_tokens: 64000,
-    system: $system,
-    messages: [ {role: "user", content: $user} ],
-    output_config: {
-      effort: "high",
-      format: { type: "json_schema",
-                schema: ($schema[0] | walk(if type == "object" then del(.minimum, .maximum) else . end)) }
-    }
-  }' > "$tmp/payload.json"
+schema_json="$(cat "$tmp/schema.json")"
+provider_err=""
+model_used=""
+content=""
+review_json=""
 
-attempts=3
-attempt=1
-last_err=""
-success=0
-while [ "$attempt" -le "$attempts" ]; do
-  curl_exit=0
-  http_code="$(curl -sS -o "$tmp/response.json" -w '%{http_code}' --max-time 600 \
-    -X POST "$ENDPOINT" \
-    -H "Authorization: Bearer $api_key" \
-    -H "anthropic-version: 2026-10-21" \
-    -H "Content-Type: application/json" \
-    --data-binary "@$tmp/payload.json")" || curl_exit=$?
+# POST "$1" with the payload in "$2" and the headers in "$3" (a file, so the key is never in argv).
+# $4 attempts, $5 per-request seconds, $6 whether a timed-out request is worth repeating. Leaves the
+# body in $tmp/response.json. Returns non-zero with provider_err set when no attempt succeeded.
+post_json() {
+  local endpoint=$1 payload=$2 headers=$3 attempts=$4 max_time=$5 retry_timeout=$6
+  local attempt=1 curl_exit http_code detail backoff
+  provider_err=""
+  while [ "$attempt" -le "$attempts" ]; do
+    curl_exit=0
+    http_code="$(curl -sS -o "$tmp/response.json" -w '%{http_code}' --max-time "$max_time" \
+      -X POST "$endpoint" -H "@$headers" -H "Content-Type: application/json" \
+      --data-binary "@$payload")" || curl_exit=$?
 
-  ok=0
-  if [ "$curl_exit" -eq 0 ] && { [ "$http_code" = "000" ] || { [ "$http_code" -ge 200 ] && [ "$http_code" -lt 300 ]; }; }; then
-    if jq -e . "$tmp/response.json" > /dev/null 2>&1; then
-      ok=1
+    if [ "$curl_exit" -eq 0 ] && { [ "$http_code" = "000" ] || { [ "$http_code" -ge 200 ] && [ "$http_code" -lt 300 ]; }; }; then
+      if jq -e . "$tmp/response.json" > /dev/null 2>&1; then
+        return 0
+      fi
+      provider_err="JSONDecodeError: could not parse the response body"
     else
-      last_err="JSONDecodeError: could not parse the response body"
+      detail="$(head -c 2000 "$tmp/response.json" 2>/dev/null || true)"
+      provider_err="HTTP $http_code (curl exit $curl_exit): $detail"
+      [ "$curl_exit" -eq 28 ] && [ "$retry_timeout" -ne 1 ] && return 1
     fi
+
+    # 4xx other than rate-limiting/conflict will not improve on a retry.
+    if [ "$http_code" -ge 400 ] 2>/dev/null && [ "$http_code" -lt 500 ] 2>/dev/null \
+       && [ "$http_code" != "408" ] && [ "$http_code" != "409" ] && [ "$http_code" != "429" ]; then
+      return 1
+    fi
+    if [ "$attempt" -lt "$attempts" ]; then
+      backoff=$((2 ** attempt * RETRY_SLEEP_SCALE))
+      echo "pr-review: attempt $attempt failed ($provider_err), retrying in ${backoff}s" >&2
+      sleep "$backoff"
+    fi
+    attempt=$((attempt + 1))
+  done
+  return 1
+}
+
+# Everything after the HTTP call is shared: the text must be a JSON object that passes the same
+# validation whichever model wrote it. The schema sent to the API is strict, but this checks what
+# actually came back rather than trusting that alone to have held (#1056: an out-of-range certainty
+# once passed straight through; #1407: a fractional value for a field the schema types `integer`).
+accept_content() {
+  local used=$1
+  if [ -z "${content//[[:space:]]/}" ]; then
+    provider_err="model returned an empty message"; return 1
+  fi
+  if ! printf '%s' "$content" | jq -e . > /dev/null 2>&1; then
+    provider_err="the model's response was not valid JSON"; return 1
+  fi
+  if ! review_json="$(jq -n -a -f "$tmp/prog.jq" \
+      --arg content "$content" --arg mode "validate_and_json" \
+      --rawfile diff /dev/null --rawfile commits /dev/null --rawfile base /dev/null \
+      --rawfile base_commits /dev/null --rawfile own_files /dev/null --rawfile prior /dev/null \
+      --rawfile replies /dev/null --rawfile callee /dev/null --rawfile surround /dev/null --rawfile body /dev/null \
+      --arg title "" --arg base_range "" --argjson max_diff_chars "$max_diff_chars" \
+      --argjson recording_min_chars "$recording_min_chars" --argjson max_prior_chars "$max_prior_chars" \
+      --arg model "$used" --argjson elided '[]' --argjson schema "$schema_json" \
+      2>"$tmp/validate.err")"; then
+    provider_err="the model's response was not a complete review ($(tail -1 "$tmp/validate.err"))"
+    return 1
+  fi
+  model_used=$used
+}
+
+try_deepseek() {
+  # DeepSeek's JSON mode guarantees valid JSON, not this schema, and needs the word "json" and the
+  # shape in the prompt. The schema sent here keeps its bounds; validation above enforces them.
+  { cat "$tmp/system.txt"
+    printf '\nReply with a single JSON object and nothing else, conforming to this JSON Schema:\n'
+    printf '%s\n' "$schema_json"
+  } > "$tmp/system-deepseek.txt"
+  jq -n -a \
+    --rawfile system "$tmp/system-deepseek.txt" \
+    --rawfile user "$tmp/user.txt" \
+    --arg model "$model" \
+    '{
+      model: $model,
+      max_tokens: 64000,
+      thinking: { type: "enabled" },
+      reasoning_effort: "high",
+      response_format: { type: "json_object" },
+      messages: [ {role: "system", content: $system}, {role: "user", content: $user} ]
+    }' > "$tmp/payload-deepseek.json"
+  printf 'Authorization: Bearer %s\n' "$deepseek_key" > "$tmp/headers-deepseek.txt"
+
+  post_json "$DEEPSEEK_ENDPOINT" "$tmp/payload-deepseek.json" "$tmp/headers-deepseek.txt" 2 "$DEEPSEEK_MAX_TIME" 0 || return 1
+
+  local finish
+  finish="$(jq -r '.choices[0].finish_reason // "missing"' "$tmp/response.json")"
+  if [ "$finish" != "stop" ]; then
+    provider_err="response did not finish cleanly ($finish)"; return 1
+  fi
+  content="$(jq -r '.choices[0].message.content // ""' "$tmp/response.json")"
+  echo "pr-review: $(jq -r '.usage.prompt_tokens // "?"' "$tmp/response.json") in, $(jq -r '.usage.completion_tokens // "?"' "$tmp/response.json") out (deepseek)" >&2
+  accept_content "$model"
+}
+
+try_haiku() {
+  # Thinking at high effort is spent from max_tokens: 32000 ran out before the verdict on #2932.
+  jq -n -a \
+    --rawfile system "$tmp/system.txt" \
+    --rawfile user "$tmp/user.txt" \
+    --slurpfile schema "$tmp/schema.json" \
+    --arg model "$HAIKU_MODEL" \
+    '{
+      model: $model,
+      max_tokens: 64000,
+      system: $system,
+      messages: [ {role: "user", content: $user} ],
+      output_config: {
+        effort: "high",
+        format: { type: "json_schema",
+                  schema: ($schema[0] | walk(if type == "object" then del(.minimum, .maximum) else . end)) }
+      }
+    }' > "$tmp/payload-haiku.json"
+  printf 'x-api-key: %s\nanthropic-version: 2026-10-21\n' "$anthropic_key" > "$tmp/headers-haiku.txt"
+
+  post_json "$ANTHROPIC_ENDPOINT" "$tmp/payload-haiku.json" "$tmp/headers-haiku.txt" 3 600 1 || return 1
+
+  local stop_reason
+  stop_reason="$(jq -r '.stop_reason // "missing"' "$tmp/response.json")"
+  if [ "$stop_reason" != "end_turn" ]; then
+    # A response cut off at the token ceiling is a partial review, and a partial review that renders
+    # as a whole one is exactly the failure this script refuses to have. A refusal is no review at all.
+    provider_err="response did not finish cleanly ($stop_reason)"; return 1
+  fi
+  # Thinking blocks come first; the review is the text.
+  content="$(jq -r '[.content[]? | select(.type == "text") | .text] | join("")' "$tmp/response.json")"
+  echo "pr-review: $(jq -r '.usage.input_tokens // "?"' "$tmp/response.json") in, $(jq -r '.usage.output_tokens // "?"' "$tmp/response.json") out (haiku)" >&2
+  accept_content "$HAIKU_MODEL"
+}
+
+reviewed=0
+if [ -n "$deepseek_key" ]; then
+  if try_deepseek; then
+    reviewed=1
   else
-    detail="$(head -c 2000 "$tmp/response.json" 2>/dev/null || true)"
-    last_err="HTTP $http_code: $detail"
+    echo "pr-review: DeepSeek ($model) gave no usable review: $provider_err" >&2
+    echo "pr-review: falling back to $HAIKU_MODEL" >&2
   fi
+else
+  echo "pr-review: DEEPSEEK_API_KEY is not set, using $HAIKU_MODEL" >&2
+fi
 
-  if [ "$ok" -eq 1 ]; then
-    success=1
-    break
-  fi
-
-  # 4xx other than rate-limiting/conflict will not improve on a retry.
-  if [ "$http_code" -ge 400 ] 2>/dev/null && [ "$http_code" -lt 500 ] 2>/dev/null \
-     && [ "$http_code" != "408" ] && [ "$http_code" != "409" ] && [ "$http_code" != "429" ]; then
-    echo "pr-review: $last_err" >&2
+if [ "$reviewed" -ne 1 ]; then
+  if [ -z "$anthropic_key" ]; then
+    echo "pr-review: no fallback available, ANTHROPIC_API_KEY is not set" >&2
     exit 1
   fi
-  if [ "$attempt" -lt "$attempts" ]; then
-    backoff=$((2 ** attempt))
-    echo "pr-review: attempt $attempt failed ($last_err), retrying in ${backoff}s" >&2
-    sleep "$backoff"
+  if ! try_haiku; then
+    echo "pr-review: $HAIKU_MODEL gave no usable review: $provider_err" >&2
+    exit 1
   fi
-  attempt=$((attempt + 1))
-done
-
-if [ "$success" -ne 1 ]; then
-  echo "pr-review: $attempts attempts failed, last was $last_err" >&2
-  exit 1
 fi
+echo "pr-review: model: $model_used" >&2
 
-stop_reason="$(jq -r '.stop_reason // "missing"' "$tmp/response.json")"
-if [ "$stop_reason" != "end_turn" ]; then
-  # A response cut off at the token ceiling is a partial review, and a partial review that renders
-  # as a whole one is exactly the failure this script refuses to have. A refusal is no review at all.
-  echo "pr-review: response did not finish cleanly ($stop_reason)" >&2
-  exit 1
-fi
-
-# Thinking blocks come first; the review is the text.
-content="$(jq -r '[.content[]? | select(.type == "text") | .text] | join("")' "$tmp/response.json")"
-if [ -z "$content" ]; then
-  echo "pr-review: model returned an empty message" >&2
-  exit 1
-fi
-
-prompt_tokens="$(jq -r '.usage.input_tokens // "?"' "$tmp/response.json")"
-completion_tokens="$(jq -r '.usage.output_tokens // "?"' "$tmp/response.json")"
-echo "pr-review: $prompt_tokens in, $completion_tokens out" >&2
-
-if ! printf '%s' "$content" | jq -e . > /dev/null 2>&1; then
-  echo "pr-review: the model's response was not valid JSON" >&2
-  exit 1
-fi
-
-# The schema sent to the API is strict, but this checks what actually came back rather than trusting
-# that alone to have held (#1056: an out-of-range certainty once passed straight through; #1407: a
-# fractional value for a field the schema types `integer`, confidence and certainty included).
-schema_json="$(cat "$tmp/schema.json")"
-if ! review_json="$(jq -n -a -f "$tmp/prog.jq" \
-    --arg content "$content" --arg mode "validate_and_json" \
-    --rawfile diff /dev/null --rawfile commits /dev/null --rawfile base /dev/null \
-    --rawfile base_commits /dev/null --rawfile own_files /dev/null --rawfile prior /dev/null \
-    --rawfile replies /dev/null --rawfile callee /dev/null --rawfile surround /dev/null --rawfile body /dev/null \
-    --arg title "" --arg base_range "" --argjson max_diff_chars "$max_diff_chars" \
-    --argjson recording_min_chars "$recording_min_chars" --argjson max_prior_chars "$max_prior_chars" \
-    --arg model "$model" --argjson elided '[]' --argjson schema "$schema_json" \
-    2>"$tmp/validate.err")"; then
-  echo "pr-review: the model's response was not a complete review ($(tail -1 "$tmp/validate.err"))" >&2
-  exit 1
-fi
+# The workflow renders its own comment from --json, so the model that wrote the review travels with it.
+review_json="$(printf '%s' "$review_json" | jq --arg model "$model_used" '. + {model: $model}')"
 
 if [ -n "$json_output" ]; then
   printf '%s\n' "$review_json" > "$json_output"
@@ -796,7 +865,7 @@ if [ "$json_flag" -eq 1 ]; then
 else
   elided_json="$(cat "$tmp/elided.json")"
   jq -n -r -f "$tmp/prog.jq" \
-    --arg content "$content" --arg mode "validate_and_render" --arg model "$model" \
+    --arg content "$content" --arg mode "validate_and_render" --arg model "$model_used" \
     --argjson elided "$elided_json" --argjson schema "$schema_json" \
     --rawfile diff /dev/null --rawfile commits /dev/null --rawfile base /dev/null \
     --rawfile base_commits /dev/null --rawfile own_files /dev/null --rawfile prior /dev/null \

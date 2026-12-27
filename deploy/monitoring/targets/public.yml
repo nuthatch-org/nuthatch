@@ -1,0 +1,5 @@
+# Public API bases. Enable each retired demo only when it is offered again.
+- {targets: ["https://nuthatch-indexer.com/nests/sablier-xdc"], labels: {unit: sablier-xdc}}
+# - {targets: ["https://arc.nuthatch-indexer.com"], labels: {unit: arc-testnet}}
+# - {targets: ["https://nuthatch-indexer.com/nests/arc-usdc"], labels: {unit: arc-usdc}}
+# - {targets: ["https://nuthatch-indexer.com/nests/base-usdc"], labels: {unit: base-usdc}}

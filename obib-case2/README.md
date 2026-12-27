@@ -10,10 +10,10 @@ cannot know what an account held *before* the window. Index the token's whole li
 disappears - so we trade 2.5M extra blocks of cheap `getLogs` for zero `eth_call` round trips.
 
 ```sh
-# The published number. Never commit a key - the endpoint arrives on the command line, which is
-# also what OBIB's own methodology does.
+# The published number. Never commit a key; given by NUTHATCH_RPC it also stays out of `ps`.
+export NUTHATCH_RPC="$RPC"
 nuthatch bench backfill --dir . --from 19888667 --to 22500000 --runs 3 \
-  --seal-direct --concurrency 8 --rpc "$RPC"
+  --seal-direct --concurrency 8
 
 # Then the case's actual output:
 nuthatch sql --dir . "SELECT count(*) FROM case2_accounts"     -- 7634

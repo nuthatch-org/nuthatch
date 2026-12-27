@@ -172,7 +172,7 @@ Moved verbatim from `CLAUDE.md` on 2026-11-19 to keep the always-loaded standing
 > `rolling-upgrade` job) and FR15 (the versitygw registry job). **Open: FR8.** `isolation = "strict"`
 > is built and tested, including `/metrics` isolation by route, but the independent review has not run
 > and the guarantee is **not claimed** anywhere. Also open inside built rows: FR7's restart time on
-> real nests (only small nests are measured) and FR1's run on two real hosts. The full table is
+> real nests (only small nests are measured) and FR1's run on two real hosts (see the [staging record](../partner-hosting-runbook.md#7-staging-acceptance-record)). The full table is
 > [RFC-0073 §8](../../docs/rfcs/0073-the-shared-runtime.md#8-status-by-request-2026-11-26-read-at-originmain-39188462);
 > the operator's procedure is [docs/partner-hosting-runbook.md](../../docs/partner-hosting-runbook.md).
 > Nuthatch does no billing, accounts or identity for a partner's customers: per-tenant metrics and the

@@ -107,6 +107,7 @@ fn init_without_json_prints_as_it_did() {
     assert_eq!(code, 0);
     assert!(stdout.contains("✓ scaffolded nest 'nest'"), "{stdout}");
     assert!(stdout.contains("next:  nuthatch dev"), "{stdout}");
+    assert!(stdout.contains("(eta:"), "{stdout}");
     assert!(!stdout.trim_start().starts_with('{'), "{stdout}");
 }
 

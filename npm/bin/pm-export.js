@@ -245,8 +245,12 @@ async function main(args, env) {
   const positional = [];
   while (rest.length) {
     const a = rest.shift();
-    if (a === "--host") host = rest.shift();
-    else if (a === "--out") out = rest.shift();
+    if (a === "--host" || a === "--out") {
+      const v = rest.shift();
+      if (!v || v.startsWith("--")) throw new ExportError(`${a} needs a value`);
+      if (a === "--host") host = v;
+      else out = v;
+    }
     else positional.push(a);
   }
   if (positional.length !== 1) throw new ExportError("usage: nuthatch-indexer pm export <slug> [--out DIR] [--host URL]");
@@ -258,7 +262,7 @@ async function main(args, env) {
     `Exported ${r.filename} (${r.bytes} bytes) in ${secs}s`,
     `Verified Content-Length and Parquet footer. ${checksum}.`,
     `Rows: ${r.rows}`,
-    "Sample queries (DuckDB, or `nuthatch sql`):",
+    "Sample queries (DuckDB / Python; `nuthatch sql` does not accept read_parquet):",
     ...sampleQueries(r.filename, r.table),
     FEEDBACK,
   ];

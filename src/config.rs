@@ -278,7 +278,8 @@ impl Config {
                         .unwrap_or_default();
                     tracing::warn!(
                         "{CONFIG_FILE}: `{key}` is not a key nuthatch reads, so it is ignored and \
-                         its default applies{hint} - `nuthatch check` fails on it"
+                         its default applies{hint} - `{} check` fails on it",
+                        crate::launcher::program()
                     );
                 }
                 cfg
@@ -630,7 +631,8 @@ where
             .unwrap_or_default();
         tracing::warn!(
             "{file}: `{key}` is not a key nuthatch reads, so it is ignored and its default \
-             applies{hint} - `nuthatch check` fails on it"
+             applies{hint} - `{} check` fails on it",
+            crate::launcher::program()
         );
     }
 }

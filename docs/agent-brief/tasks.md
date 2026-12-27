@@ -38,11 +38,12 @@ This project's build, test and lint commands are [yatr](https://github.com/cargo
 | `crate-gateway` | fmt, clippy and test for the reference read gateway (#3094) |  | cached on its inputs |
 | `crate-identity` |  |  | cached on its inputs |
 | `crate-lodestar-parity` |  |  | cached on its inputs |
+| `crate-perfgate` |  |  | cached on its inputs |
 | `crate-sbom` |  |  | cached on its inputs |
 | `crate-scaffold` |  |  | cached on its inputs |
 | `crate-seal` |  |  | cached on its inputs |
 | `crate-timelapse` |  |  | cached on its inputs |
-| `crates` | fmt, clippy and test for the path crates CI checks beside decode | `crate-count-receiver`, `crate-fixture-rpc`, `crate-lodestar-parity`, `crate-gateway`, `crate-sbom`, `crate-seal`, `crate-identity`, `crate-scaffold`, `crate-timelapse`, `crate-eval-runner` | runs its dependencies only |
+| `crates` | fmt, clippy and test for the path crates CI checks beside decode | `crate-count-receiver`, `crate-fixture-rpc`, `crate-lodestar-parity`, `crate-gateway`, `crate-sbom`, `crate-seal`, `crate-identity`, `crate-scaffold`, `crate-timelapse`, `crate-eval-runner`, `crate-perfgate` | runs its dependencies only |
 | `decode` | fmt, clippy and test for the decode crate (its own workspace, so the root cargo never runs its tests) |  | cached on its inputs |
 | `deny` | cargo-deny: advisories, licences, bans, sources, for each manifest CI checks |  | always runs |
 | `doc` | Build the API docs |  | cached on its inputs |
@@ -70,7 +71,9 @@ This project's build, test and lint commands are [yatr](https://github.com/cargo
 | `npm-launcher` | The npm launcher's tests, against a local stand-in release (needs node) |  | cached on its inputs |
 | `opfs-live` | OPFS and the live cursor in headless Chrome | `fixture-rpc` | always runs |
 | `parity-bin` | Build the parity comparison into target/parity-bin |  | always runs |
+| `perf-gate` | Instruction counts and output checksums against bench/receipts (Linux, valgrind) |  | always runs |
 | `pg-parity` | Every Postgres-backed suite, serially (needs NUTHATCH_TEST_PG) |  | always runs |
+| `pgo-build` | A profile-guided dist build (needs rustup's llvm-tools-preview) |  | always runs |
 | `plain` | fmt, clippy and test for the plain module and the wasmtime host, and the host's release build |  | cached on its inputs |
 | `plain-hosts` | The plain module in Node, wasmtime, Chrome and Firefox (needs CHROME, FIREFOX, GECKODRIVER) | `plain-module`, `fixture-rpc` | always runs |
 | `plain-module` | The plain module, checked for its imports, size and abi (needs wasm-opt and the wasm32 C toolchain) | `plain` | cached on its inputs |

@@ -58,7 +58,7 @@ and call it fine - and so did we.
 
 ## Phase 1 - The cold walk
 
-The pitch is *an address to a live indexed API in under two minutes*. Test that claim as a stranger:
+The pitch is *an address to a live indexed API in under a minute* (six cold runs on Debian 13 and Ubuntu 24.04 took 6 to 25 seconds, README "How long it takes"; not yet measured on a fresh VM or a slow link). Test that claim as a stranger:
 a fresh directory, only the published docs, no reading the source when something is unclear, and a
 stopwatch.
 
@@ -77,7 +77,7 @@ at a stretch.
 Write down every moment of friction as it happens, including the ones you would normally shrug past.
 Those are the findings; the stopwatch is only the headline.
 
-**What a bad answer looks like:** it takes far longer than two minutes and the output does not tell
+**What a bad answer looks like:** it takes far longer than the ETA `init` printed and the output does not tell
 you why. Slow with an explanation is a different product from slow in silence.
 
 ---

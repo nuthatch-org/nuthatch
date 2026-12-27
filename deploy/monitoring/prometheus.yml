@@ -52,6 +52,24 @@ scrape_configs:
       - target_label: __address__
         replacement: 127.0.0.1:9115
 
+  # Exercise public DNS, TLS and proxy routing independently of the tailnet.
+  - job_name: nuthatch-public
+    scrape_interval: 30s
+    scrape_timeout: 15s
+    metrics_path: /probe
+    params:
+      module: [public_ready]
+    file_sd_configs:
+      - files: [/etc/prometheus/targets/public.yml]
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+        replacement: $1/ready
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: 127.0.0.1:9115
+
   - job_name: prometheus
     static_configs:
       - targets: ["127.0.0.1:9490"]

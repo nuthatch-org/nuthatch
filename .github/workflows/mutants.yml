@@ -67,7 +67,7 @@ jobs:
           # sized to about 25 mutants. seal.rs went to sixteen shards for #2758: at about 270 mutants
           # and 12 to 19 minutes each, two of eight shards were cancelled at 330 minutes.
           #
-          # Twenty-four since #3084. By the 2026-11-22 run seal.rs had grown to 457 mutants, 29 a
+          # Twenty-three since #3084 (twenty-four at first, 2026-11-24). By the 2026-11-22 run seal.rs had grown to 457 mutants, 29 a
           # shard, and shards 8 and 9 were cancelled at 330 minutes with nothing hung. Under
           # `cargo test` every viable mutant held a slot for about 22 minutes on the runner (6 build
           # + 16 test), so 29 viable mutants alone are ~640 minutes; only the unviable ones, which
@@ -88,30 +88,34 @@ jobs:
           # (`cargo mutants --list --file src/seal.rs | wc -l`, divided by the shard count).
           - { file: src/chunker.rs, shard: 0/2, timeout: 330 }
           - { file: src/chunker.rs, shard: 1/2, timeout: 330 }
-          - { file: src/seal.rs, shard: 0/24, timeout: 330 }
-          - { file: src/seal.rs, shard: 1/24, timeout: 330 }
-          - { file: src/seal.rs, shard: 2/24, timeout: 330 }
-          - { file: src/seal.rs, shard: 3/24, timeout: 330 }
-          - { file: src/seal.rs, shard: 4/24, timeout: 330 }
-          - { file: src/seal.rs, shard: 5/24, timeout: 330 }
-          - { file: src/seal.rs, shard: 6/24, timeout: 330 }
-          - { file: src/seal.rs, shard: 7/24, timeout: 330 }
-          - { file: src/seal.rs, shard: 8/24, timeout: 330 }
-          - { file: src/seal.rs, shard: 9/24, timeout: 330 }
-          - { file: src/seal.rs, shard: 10/24, timeout: 330 }
-          - { file: src/seal.rs, shard: 11/24, timeout: 330 }
-          - { file: src/seal.rs, shard: 12/24, timeout: 330 }
-          - { file: src/seal.rs, shard: 13/24, timeout: 330 }
-          - { file: src/seal.rs, shard: 14/24, timeout: 330 }
-          - { file: src/seal.rs, shard: 15/24, timeout: 330 }
-          - { file: src/seal.rs, shard: 16/24, timeout: 330 }
-          - { file: src/seal.rs, shard: 17/24, timeout: 330 }
-          - { file: src/seal.rs, shard: 18/24, timeout: 330 }
-          - { file: src/seal.rs, shard: 19/24, timeout: 330 }
-          - { file: src/seal.rs, shard: 20/24, timeout: 330 }
-          - { file: src/seal.rs, shard: 21/24, timeout: 330 }
-          - { file: src/seal.rs, shard: 22/24, timeout: 330 }
-          - { file: src/seal.rs, shard: 23/24, timeout: 330 }
+          - { file: src/seal.rs, shard: 0/23, timeout: 330 }
+          - { file: src/seal.rs, shard: 1/23, timeout: 330 }
+          - { file: src/seal.rs, shard: 2/23, timeout: 330 }
+          - { file: src/seal.rs, shard: 3/23, timeout: 330 }
+          - { file: src/seal.rs, shard: 4/23, timeout: 330 }
+          - { file: src/seal.rs, shard: 5/23, timeout: 330 }
+          - { file: src/seal.rs, shard: 6/23, timeout: 330 }
+          - { file: src/seal.rs, shard: 7/23, timeout: 330 }
+          - { file: src/seal.rs, shard: 8/23, timeout: 330 }
+          - { file: src/seal.rs, shard: 9/23, timeout: 330 }
+          - { file: src/seal.rs, shard: 10/23, timeout: 330 }
+          - { file: src/seal.rs, shard: 11/23, timeout: 330 }
+          - { file: src/seal.rs, shard: 12/23, timeout: 330 }
+          - { file: src/seal.rs, shard: 13/23, timeout: 330 }
+          - { file: src/seal.rs, shard: 14/23, timeout: 330 }
+          - { file: src/seal.rs, shard: 15/23, timeout: 330 }
+          - { file: src/seal.rs, shard: 16/23, timeout: 330 }
+          - { file: src/seal.rs, shard: 17/23, timeout: 330 }
+          - { file: src/seal.rs, shard: 18/23, timeout: 330 }
+          - { file: src/seal.rs, shard: 19/23, timeout: 330 }
+          - { file: src/seal.rs, shard: 20/23, timeout: 330 }
+          - { file: src/seal.rs, shard: 21/23, timeout: 330 }
+          - { file: src/seal.rs, shard: 22/23, timeout: 330 }
+          # cargo-mutants cuts the list into consecutive chunks of ceil(mutants / shards), not into
+          # equal parts. At 459 mutants that is 20 a shard under 24 shards, so the last shard (23/24)
+          # was empty, ran "Found 0 mutants" and failed the job on the 2026-12-06 run. With 23 shards
+          # 459 / 23 gives 20 and all 23 are used. Re-check with
+          # `cargo mutants --list --file src/seal.rs --shard N-1/N | wc -l` before changing the count.
           # Only 3 mutants because #581 moved decode into its own crate, so the decode path is
           # covered by the `decode` entry rather than by the file it used to live in.
           - { file: src/registry.rs, shard: 0/1, timeout: 120 }

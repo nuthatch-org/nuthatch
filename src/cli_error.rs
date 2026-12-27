@@ -1,6 +1,7 @@
 //! What a failed command tells a script (#2987): a short, stable error code, the exit status it maps
 //! to, and with `--json` one object on stderr. The human `Error:` text is unchanged by any of it.
 
+use crate::launcher::{program, respell};
 use std::fmt;
 
 /// The documented failure classes. The strings and the exit statuses are a contract: add a code, never
@@ -115,7 +116,7 @@ impl Code {
                 "pass --listen 127.0.0.1:<free port>, or `nuthatch stop` the nest holding this one"
             }
             Code::RowsTimeout => {
-                "the nest is still running; read /ready for `has_rows`, or raise --wait-timeout"
+                "the nest is still running; at the tip (/ready `lag_blocks` 0) its window held no event, so read further back in a fresh nest with a larger --backfill, else raise --wait-timeout"
             }
         }
     }
@@ -253,17 +254,15 @@ pub fn refuse_usage(e: clap::Error, argv: &[String]) -> ! {
     }
     let message = e.render().to_string();
     let message = message.trim().trim_start_matches("error: ");
-    eprintln!(
-        "{}",
-        serde_json::json!({
-            "error": {
-                "code": Code::Usage.as_str(),
-                "exit": Code::Usage.exit_code(),
-                "message": message,
-                "next": Code::Usage.next(),
-            }
-        })
-    );
+    let object = serde_json::json!({
+        "error": {
+            "code": Code::Usage.as_str(),
+            "exit": Code::Usage.exit_code(),
+            "message": message,
+            "next": Code::Usage.next(),
+        }
+    });
+    eprintln!("{}", respell(&object.to_string(), program()));
     std::process::exit(Code::Usage.exit_code())
 }
 
@@ -284,12 +283,13 @@ pub fn report(err: &anyhow::Error, reaches: Reaches, as_json: bool) -> i32 {
     // The caller exits, which flushes no buffer.
     let _ = std::io::Write::flush(&mut std::io::stdout());
     let (code, next) = classify(err, reaches);
-    if as_json {
-        eprintln!("{}", json(err, code, &next));
+    let text = if as_json {
+        json(err, code, &next).to_string()
     } else {
         // What `fn main() -> Result<()>` prints, so the human form is unchanged.
-        eprintln!("Error: {err:?}");
-    }
+        format!("Error: {err:?}")
+    };
+    eprintln!("{}", respell(&text, program()));
     code.exit_code()
 }
 

@@ -6,7 +6,7 @@ use clap::{Args, Parser, Subcommand};
 #[command(
     name = "nuthatch",
     version,
-    about = "Be your own indexer - one binary, one command.",
+    about = "Be your own indexer: an EVM contract address in, SQL tables on your machine out.",
     after_help = crate::cli_error::EXIT_STATUS_HELP
 )]
 pub struct Cli {
@@ -162,6 +162,10 @@ pub enum Command {
     /// It LISTS by default; `--yes` is what deletes.
     Prune(PruneArgs),
     Count(crate::count::CountArgs), // RFC-0054 hook
+    /// Re-seal a nest's segments with the vsf-1 writer and compare BLAKE3 roots to a nest manifest
+    /// (RFC-0082). Read-only; needs a build with the `verifiable` feature.
+    #[cfg(feature = "verifiable")]
+    Repro(crate::repro::ReproArgs),
 
     /// Regenerate the builder skill's machine-generated references from clap metadata (RFC-0017).
     /// Hidden: a dev/authoring tool, not part of the user-facing two-command story.
@@ -282,6 +286,28 @@ mod tests {
             );
             assert!(arg.is_hide_env_values_set(), "{sub}");
         }
+    }
+
+    /// A keyed URL must never need to be on argv. `bench backfill --rpc` reads its variable in
+    /// `bench`, because clap would let an exported one collide with `--replay`.
+    #[test]
+    fn every_rpc_flag_can_be_given_by_environment() {
+        fn walk(cmd: &clap::Command, path: &str) {
+            for arg in cmd.get_arguments() {
+                let long = arg.get_long().unwrap_or("");
+                if !(long.ends_with("rpc") || long == "rpc-fallback")
+                    || (path == " bench backfill" && long == "rpc")
+                {
+                    continue;
+                }
+                assert!(arg.get_env().is_some(), "{path} --{long} has no variable");
+                assert!(arg.is_hide_env_values_set(), "{path} --{long}");
+            }
+            for sub in cmd.get_subcommands() {
+                walk(sub, &format!("{path} {}", sub.get_name()));
+            }
+        }
+        walk(&Cli::command(), "");
     }
 
     /// #1399: the seal-direct document deadline takes `--poll-interval`'s durations, and `0` for none.
@@ -669,7 +695,7 @@ pub struct MetadataFetchArgs {
     #[arg(long, default_value = ".")]
     pub dir: String,
     /// Use only these `rpc_urls` at runtime (repeatable), without changing the config on disk.
-    #[arg(long)]
+    #[arg(long, env = "NUTHATCH_RPC", hide_env_values = true)]
     pub rpc: Vec<String>,
 }
 
@@ -1034,7 +1060,7 @@ pub struct AuditChainArgs {
     pub to: u64,
     /// The endpoint to read blocks and receipts from. Defaults to the nest's own `rpc_urls`; the
     /// check proves the rows are what that endpoint's blocks commit to, so name one you trust.
-    #[arg(long, value_name = "URL")]
+    #[arg(long, value_name = "URL", env = "NUTHATCH_RPC", hide_env_values = true)]
     pub rpc: Option<String>,
     /// Print the report as JSON, every difference included.
     #[arg(long)]
@@ -1047,7 +1073,12 @@ pub struct AuditSealedArgs {
     #[arg(long, default_value = ".")]
     pub dir: String,
     /// The endpoint to compare against. One the nest indexes from is refused.
-    #[arg(long, value_name = "URL")]
+    #[arg(
+        long,
+        value_name = "URL",
+        env = "NUTHATCH_AUDIT_RPC",
+        hide_env_values = true
+    )]
     pub rpc: String,
     /// Ranges to sample.
     #[arg(long, default_value_t = 4)]
@@ -1235,7 +1266,8 @@ pub struct BackfillBenchArgs {
     #[arg(long, default_value_t = 3)]
     pub runs: usize,
 
-    /// Override the nest's `rpc_urls` (e.g. point at your own archive node for a T2 run).
+    /// Override the nest's `rpc_urls` (e.g. point at your own archive node for a T2 run). Give a
+    /// keyed one by `NUTHATCH_RPC`, which stays out of argv; `--replay` ignores the variable.
     #[arg(long)]
     pub rpc: Option<String>,
 
@@ -1481,7 +1513,7 @@ pub struct DiffArgs {
     pub url: String,
 
     /// RPC for the --tx receipt lookup. Defaults to the nest's `rpc_urls`.
-    #[arg(long, value_name = "URL")]
+    #[arg(long, value_name = "URL", env = "NUTHATCH_RPC", hide_env_values = true)]
     pub rpc: Vec<String>,
 }
 
@@ -1647,7 +1679,7 @@ pub struct AddArgs {
 
     /// Use only these RPC URL(s) for ABI/deploy-block resolution (repeatable). Point at your own
     /// node to avoid public-RPC limits.
-    #[arg(long)]
+    #[arg(long, env = "NUTHATCH_RPC", hide_env_values = true)]
     pub rpc: Vec<String>,
 
     /// Print one JSON object on stdout, the shape `init --json` prints. The progress lines go to
@@ -1950,7 +1982,12 @@ pub struct DevArgs {
     /// Endpoint(s) asked only while every other endpoint is failing (repeatable): a paid key kept
     /// behind free public endpoints, so it bills only for the calls they could not answer. A flag
     /// rather than config, because a keyed URL does not belong in the nest.
-    #[arg(long = "rpc-fallback", value_name = "URL")]
+    #[arg(
+        long = "rpc-fallback",
+        value_name = "URL",
+        env = "NUTHATCH_RPC_FALLBACK",
+        hide_env_values = true
+    )]
     pub rpc_fallback: Vec<String>,
 
     /// Cross-check an `eth_getLogs` answer against the block headers' `logsBloom`. When a block of
@@ -2167,7 +2204,7 @@ pub struct StopArgs {
 pub struct DoctorArgs {
     /// Endpoint(s) to probe. Repeatable. Omit to probe whatever the nest in `--dir` is configured to
     /// use - which is where "my backfill is slow" usually starts.
-    #[arg(long)]
+    #[arg(long, env = "NUTHATCH_RPC", hide_env_values = true)]
     pub rpc: Vec<String>,
 
     /// Nest directory to read `rpc_urls` from when no `--rpc` is given.

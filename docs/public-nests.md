@@ -40,6 +40,12 @@ The two nests this kit was first run on, Arc testnet USDC (live from 2026-11-19,
 as the worked example. Arc's cold backfill from block 72,550,000 took 35 min 52 s (3,253,137 events, about
 1,500 events a second, 221 MB on disk, 423 MB peak memory) on nuthatch 5.23.0.
 
+The former public API bases were `https://nuthatch-indexer.com/nests/arc-usdc` and
+`https://nuthatch-indexer.com/nests/base-usdc`. On 2026-12-17 both returned 404 for
+`/ready`, SQL and MCP tools/list. The old `https://arc.nuthatch-indexer.com` returned 502.
+Check the API even if a landing page loads. When publishing a nest, add its public URL to
+[uptime monitoring](../deploy/monitoring/README.md#public-demo-uptime).
+
 On the host, `nginx` was already installed and in use, so step 5's `apt-get install`, `policy-rc.d` and
 `systemctl disable nginx` were skipped, as the note under step 5 says. The Caddyfile was backed up to
 `/etc/caddy/Caddyfile.bak-public-nests-<timestamp>` before the site was appended.

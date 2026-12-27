@@ -185,10 +185,10 @@ selectors = ["0xa9059cbb"]    # traces only: these 4-byte selectors. Scopes trac
 unbounded = false             # accept an unscoped traces/state nest anyway; logged at startup.
 ```
 
-### `[address_history]` - an account's history for rotki (RFC-0063)
+### `[address_history]` - account history (RFC-0063)
 
 A nest with this table and no `[[contracts]]` watches accounts instead of contracts, and serves their
-history Etherscan-shaped at `GET /api`, so rotki can use it as an indexer. `/api` also takes the same
+history to clients in Etherscan's format at `GET /api`. `/api` also takes the same
 parameters as a form `POST` (up to 1 MiB), merged with the query string; a key the two give different
 values is refused. `chainId` is read as `chainid`, and the two naming different chains are refused. It runs on its own light
 path: no SQL engine, no sealing, one cursor polling the chain head.
@@ -378,8 +378,8 @@ store across restarts; removing the address-history store is how a nest reads it
 
 The rows are Etherscan's account records with a narrower field set on two row types: token rows
 (`tokentx`, `tokennfttx`, `token1155tx`) omit `tokenName`, `tokenSymbol`, `tokenDecimal`, `gasUsed`
-and `functionName`, and internal rows carry an empty `input`. rotki's readers of those row types use
-none of them. On OP-stack chains (Optimism, Base) a `txlist` row carries `L1FeesPaid`, the receipt's
+and `functionName`, and internal rows carry an empty `input`.
+On OP-stack chains (Optimism, Base) a `txlist` row carries `L1FeesPaid`, the receipt's
 L1 data fee in wei, as Etherscan's does; a deposit from L1 has none. `txlistinternal` with `txhash`
 traces a transaction the nest has not traced yet, but off a loopback bind only one it holds for a
 watched account: like the proxy, the operator's trace RPC and disk are lent to anyone only on

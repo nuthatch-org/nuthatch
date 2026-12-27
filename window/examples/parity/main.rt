@@ -1,0 +1,18 @@
+mod cases;
+
+use nuthatch_window::{overlap_from, tail_hold};
+
+fn emit(next: u64, start: u64) {
+    println!(
+        "{} {} {} {} {}",
+        next,
+        start,
+        overlap_from(next, start),
+        tail_hold(next, false),
+        tail_hold(next, true)
+    );
+}
+
+fn main() {
+    cases::run();
+}

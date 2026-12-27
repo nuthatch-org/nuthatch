@@ -78,7 +78,7 @@ Measure backfill throughput (events/sec, wall-clock, peak RSS) over a pinned blo
 - `--from <FROM>` - First block of the pinned range (inclusive)
 - `--to <TO>` - Last block of the pinned range (inclusive)
 - `--runs <RUNS>` - How many runs to take (the report is the median). Public RPC is noisy - 3 is sensible
-- `--rpc <RPC>` - Override the nest's `rpc_urls` (e.g. point at your own archive node for a T2 run)
+- `--rpc <RPC>` - Override the nest's `rpc_urls` (e.g. point at your own archive node for a T2 run). Give a keyed one by `NUTHATCH_RPC`, which stays out of argv; `--replay` ignores the variable
 - `--state-rpc <STATE_RPC>` - Archive endpoint(s) for resolving declared `[[calls]]` (RFC-0023 tier 3), same flag and reasoning as `nuthatch dev --state-rpc`. Without it, a nest declaring `[[calls]]` is refused rather than silently benched with zero of them resolved (#725)
 - `--out <OUT>` - Write the bench-report JSON here (e.g. `docs/bench/w1.json`). Prints to stdout regardless
 - `--label <LABEL>` - A label for the workload in the report (e.g. "W1: USDC 100k dense")
@@ -627,6 +627,6 @@ Run a **writer worker** for scaled mode (RFC-0022 §2; scaled build only): recon
 - `8` `rpc_refused`: pass --rpc with an endpoint that answers; `nuthatch doctor --rpc <url>` probes one
 - `9` `rpc_range_too_wide`: `nuthatch doctor --rpc <url>` prints the largest safe --window; pass it to dev
 - `10` `port_in_use`: pass --listen 127.0.0.1:<free port>, or `nuthatch stop` the nest holding this one
-- `11` `rows_timeout`: the nest is still running; read /ready for `has_rows`, or raise --wait-timeout
+- `11` `rows_timeout`: the nest is still running; at the tip (/ready `lag_blocks` 0) its window held no event, so read further back in a fresh nest with a larger --backfill, else raise --wait-timeout
 
 With `--json`, an error is one object on stderr: `{"error": {"code", "exit", "message", "next"}}`. 0 is success.

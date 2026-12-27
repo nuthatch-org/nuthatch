@@ -12,22 +12,22 @@ indexed events are queryable with SQL a couple of minutes later.
 ```sh
 # nothing installed but Node: run it through npx (or install it, then `export PATH="$HOME/.local/bin:$PATH"`)
 mkdir usdc-nest && cd usdc-nest
-npx -y nuthatch-indexer@5.25.6 init 0xA0b86991c6218b36c1D19D4a2e9Eb0cE3606eB48 --alias usdc
-npx -y nuthatch-indexer@5.25.6 dev --detach --wait-rows --backfill 300
-npx -y nuthatch-indexer@5.25.6 sql "SELECT count(*) FROM usdc__transfer"
+npx -y nuthatch-indexer@5.25.7 init 0xA0b86991c6218b36c1D19D4a2e9Eb0cE3606eB48 --alias usdc
+npx -y nuthatch-indexer@5.25.7 dev --detach --wait-rows --backfill 300
+npx -y nuthatch-indexer@5.25.7 sql "SELECT count(*) FROM usdc__transfer"
 ```
 
 Run these in order. `dev --detach --wait-rows` returns once the first row is indexed, so the shell is
 never blocked; never run `dev` in the foreground from an agent shell. The first row may be in another
 table: if the count is 0, repeat the `sql` line after a few seconds. Stop it with
-`npx -y nuthatch-indexer@5.25.6 stop` from the same directory.
+`npx -y nuthatch-indexer@5.25.7 stop` from the same directory.
 
 To install instead of using `npx`: download the release archive for your platform from
 https://github.com/nuthatch-org/nuthatch/releases, check it against the `.sha256` file beside it
 (and with `gh attestation verify nuthatch-<target>.tar.gz --repo nuthatch-org/nuthatch`, as https://github.com/nuthatch-org/nuthatch/blob/main/docs/install.md describes), unpack it and put
 `nuthatch` on your `PATH`. Or build it with `rustup toolchain install 1.95.0` and
 `cargo +1.95.0 install --git https://github.com/nuthatch-org/nuthatch nuthatch`. Then drop the
-`npx -y nuthatch-indexer@5.25.6` prefix.
+`npx -y nuthatch-indexer@5.25.7` prefix.
 
 - `init` resolves the ABI, detects the chain and writes the nest (the project) into the current
   directory, so make one of its own and nothing lands in your project root. Pass several addresses to index them together. Leave out `--chain`.
@@ -36,8 +36,8 @@ https://github.com/nuthatch-org/nuthatch/releases, check it against the `.sha256
 - Tables are `{alias}__{event}`, with decoded parameters as columns.
 - The bundled public RPCs are for trying it out. Pass your own with `--rpc <url>` on `init` or `dev`.
 - For an agent to query it, with no binary installed and no nest yet (it can create and index one):
-  `claude mcp add nuthatch -- npx -y nuthatch-indexer@5.25.6 mcp --authoring --dir nest`.
-- Porting an existing subgraph: `npx -y nuthatch-indexer@5.25.6 init --from-subgraph <CID> --dir nest`.
+  `claude mcp add nuthatch -- npx -y nuthatch-indexer@5.25.7 mcp --authoring --dir nest`.
+- Porting an existing subgraph: `npx -y nuthatch-indexer@5.25.7 init --from-subgraph <CID> --dir nest`.
 
 For anything beyond this (factories, views, entities, several nests, troubleshooting), use the
 `nuthatch-builder` skill, or read `llms.txt` in the nest `init` wrote.

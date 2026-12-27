@@ -1,0 +1,8 @@
+{
+  "case": "seal",
+  "instructions": 97561394,
+  "output_sha256": "7e9721b28b34838d8d617e6775fdd9bbcccf699878e7e26b8dc78b44e50e686a",
+  "target": "aarch64-unknown-linux-gnu",
+  "rustc": "1.95.0",
+  "valgrind": "valgrind-3.22.0"
+}
