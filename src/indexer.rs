@@ -2498,8 +2498,12 @@ impl std::fmt::Debug for CursorCommand {
 }
 
 pub type CursorCommands = tokio::sync::mpsc::UnboundedReceiver<CursorCommand>;
-// Preserve the first command for the next window boundary. A closed channel
-// disables the receive branch and leaves the normal poll timer running.
+
+// The shared loop owns all lifecycle acknowledgements, so even unmount and
+// rename must interrupt its idle wait. Keep the waking command first at the
+// next window boundary. A closed receiver leaves the poll timer running.
+// Buffered extraction only needs a mount signal: its supervisor handles
+// other commands independently while extraction sleeps.
 async fn wait_for_lifecycle(
     lifecycle: &mut Option<CursorCommands>,
     interval: std::time::Duration,
@@ -17117,6 +17121,7 @@ template = "pool"
         c.name = "c".into();
         c.metrics = Arc::default();
         let metrics = c.metrics.clone();
+        let (dir, store) = (c.dir.clone(), c.store.clone());
         let next = c
             .prepare(source.as_ref(), Some(TIP - 1), false, 1, 3)
             .await
@@ -17139,6 +17144,10 @@ template = "pool"
         assert_eq!(metrics.tip(), TIP);
         task.abort();
         let _ = task.await;
+        // Buffered extraction is already beyond TIP. The nest task uses
+        // Pick::Own for gaps before next_fetch and can reuse covered windows.
+        let rows: usize = s0_contents(&dir, store.as_ref()).values().map(Vec::len).sum();
+        assert_eq!(rows, TIP as usize);
     }
 
     fn three_transfer_chain(tip: u64) -> Vec<crate::rpc::Log> {
