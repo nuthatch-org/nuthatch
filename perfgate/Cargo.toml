@@ -10,9 +10,6 @@ publish = false
 # Its own workspace: a CI tool, outside the binary and its lockfile.
 [workspace]
 
-[features]
-blood-kernels = ["nuthatch-decode/blood-kernels"]
-
 [dependencies]
 anyhow = "1"
 nuthatch-decode = { path = "../decode" }

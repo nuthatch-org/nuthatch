@@ -1,0 +1,32 @@
+{
+  "status": "measured",
+  "issue": 3463,
+  "experiment_commit": "24c4bf28511a2ec148f08bfa808623c2f704a9cc",
+  "decision": "Keep Rust. Blood did not win either series on this shared host. The experimental feature and kernel are available at the experiment commit only.",
+  "host": "Linux x86_64, Intel Core i9-13980HX, CPU 2, shared load",
+  "rustc": "1.95.0",
+  "blood": "0.0.26 (#9278c48e)",
+  "build": "cargo bench --locked --manifest-path decode/Cargo.toml --bench decode_hot",
+  "variant": "Append --features blood-kernels with blood on PATH. The Blood static library uses blood build --release --emit staticlib.",
+  "method": "Run the two decode_hot executables pinned to CPU 2 in pairs, reversing order each pair. Each process warms up then reports median logs/s across seven batches of 5000 ERC-20 Transfer logs. Report the median of those rates, executable file size and maximum wait4 ru_maxrss across processes per variant. No instruction count because valgrind was absent.",
+  "executable_bytes": { "rust": 1189880, "blood": 1212088 },
+  "series": [
+    {
+      "pairs": 31,
+      "median_logs_per_sec": { "rust": 373914, "blood": 351125 },
+      "peak_rss_kib": { "rust": 7900, "blood": 7888 }
+    },
+    {
+      "pairs": 101,
+      "median_logs_per_sec": { "rust": 515791, "blood": 509584 },
+      "peak_rss_kib": { "rust": 7912, "blood": 7912 }
+    }
+  ],
+  "parity": {
+    "command": "cargo run --release --locked --manifest-path perfgate/Cargo.toml -- run decode",
+    "variant": "Add --features blood-kernels before --. Both matched bench/receipts/decode.json.",
+    "output_sha256": "fe60119694858654a7302e5dc20613d8468876b38f705215916dfd6204a7b367",
+    "fuzz_smoke": "cargo run --profile release-dev --manifest-path fuzz/Cargo.toml --features nuthatch-decode/blood-kernels --bin abi_arbitrary -- -runs=10000 -max_len=128",
+    "fuzz_result": "10000 runs without mismatch against original bytes and hex::decode, without coverage instrumentation"
+  }
+}

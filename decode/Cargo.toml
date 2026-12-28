@@ -7,9 +7,6 @@ description = "ABI-driven, deterministic event decode for nuthatch - no dbsp dep
 license = "MIT OR Apache-2.0"
 publish = false
 
-[features]
-blood-kernels = []
-
 [dependencies]
 alloy-dyn-abi = "1.6"
 alloy-json-abi = "1.6"
