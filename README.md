@@ -976,6 +976,8 @@ the findings we closed as *not ours to fix* and why, is in
 
 ## Project
 
+- [Contributing to log decoding](docs/contributing-decode.md) covers performance receipts and
+  optional Blood kernels.
 - **Design** lives in [RFCs](docs/rfcs/) (statuses in the
   [index](docs/rfcs/README.md)); the north star and the CLI/UX direction are
   [RFC-0015](docs/rfcs/0015-the-delightful-core.md). Deferred/leftover work is in
