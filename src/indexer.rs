@@ -2304,6 +2304,7 @@ async fn fan_out_window(
 /// A command naming a nest this cursor does not host is logged and dropped rather than treated as an
 /// error - with one cursor per chain, a runtime-level command may legitimately reach the wrong cursor.
 fn drain_lifecycle(
+    first: Option<CursorCommand>,
     lifecycle: &mut Option<CursorCommands>,
     sup: &mut Supervisor,
     nests: &mut Vec<Option<NestIngest>>,
@@ -2312,7 +2313,10 @@ fn drain_lifecycle(
     let Some(rx) = lifecycle.as_mut() else {
         return;
     };
-    while let Ok(cmd) = rx.try_recv() {
+    for cmd in first
+        .into_iter()
+        .chain(std::iter::from_fn(|| rx.try_recv().ok()))
+    {
         match cmd {
             CursorCommand::Unmount { name, ack } => {
                 // The driver drops the receiver when its wait times out, and it leaves the routes
@@ -2494,6 +2498,22 @@ impl std::fmt::Debug for CursorCommand {
 }
 
 pub type CursorCommands = tokio::sync::mpsc::UnboundedReceiver<CursorCommand>;
+// Preserve the first command for the next window boundary. A closed channel
+// disables the receive branch and leaves the normal poll timer running.
+async fn wait_for_lifecycle(
+    lifecycle: &mut Option<CursorCommands>,
+    interval: std::time::Duration,
+) -> Option<CursorCommand> {
+    if let Some(rx) = lifecycle {
+        tokio::select! {
+            Some(cmd) = rx.recv() => Some(cmd),
+            _ = sleep_for(interval) => None,
+        }
+    } else {
+        sleep_for(interval).await;
+        None
+    }
+}
 
 #[allow(clippy::too_many_arguments)]
 async fn runtime_index_loop(
@@ -2558,15 +2578,22 @@ async fn runtime_index_loop(
     let mut reorg_gate = ReorgGate::default();
     let mut announced = false;
     let mut topic0_refused = false;
+    let mut pending = None;
     loop {
         // Apply any lifecycle commands *here* - the top of an iteration, between windows, which is the
         // only point at which the nest set is quiescent and "every live nest has committed the same
         // windows" holds (RFC-0027 §2).
-        drain_lifecycle(&mut lifecycle, &mut sup, &mut nests, &mut nexts);
+        drain_lifecycle(
+            pending.take(),
+            &mut lifecycle,
+            &mut sup,
+            &mut nests,
+            &mut nexts,
+        );
         if sup.all_retired() {
             // Every nest was unmounted. The cursor idles rather than returning: a return raced the
             // next mount onto this chain, and the last cursor to return ended the runtime (#1545).
-            sleep_secs(1).await;
+            pending = wait_for_lifecycle(&mut lifecycle, std::time::Duration::from_secs(1)).await;
             continue;
         }
         // Re-admit anything whose backoff elapsed, then take the live set for this iteration. Every
@@ -2703,7 +2730,7 @@ async fn runtime_index_loop(
             announce_caught_up(&mut announced, ceiling);
             check_live_health(&nests, &mut sup, &live)?;
             republish_idle(&mut nests, &mut sup, &live).await?;
-            sleep_for(freshness.poll_interval).await;
+            pending = wait_for_lifecycle(&mut lifecycle, freshness.poll_interval).await;
             continue;
         }
         // A blocks nest pays one header request per block, so a window that is cheap in logs can still
@@ -2842,7 +2869,7 @@ async fn runtime_index_loop(
                     announce_caught_up(&mut announced, to);
                     let live = sup.live();
                     check_live_health(&nests, &mut sup, &live)?;
-                    sleep_for(freshness.poll_interval).await;
+                    pending = wait_for_lifecycle(&mut lifecycle, freshness.poll_interval).await;
                 } else {
                     announced = false;
                 }
@@ -14128,19 +14155,19 @@ template = "pool"
         tx.send(CursorCommand::unmount("nest0")).unwrap();
         tx.send(CursorCommand::unmount("not-on-this-cursor"))
             .unwrap();
-        drain_lifecycle(&mut lifecycle, &mut sup, &mut nests, &mut nexts);
+        drain_lifecycle(None, &mut lifecycle, &mut sup, &mut nests, &mut nexts);
 
         assert_eq!(sup.live(), vec![1], "the named nest retired");
         assert!(matches!(sup.states[0], NestState::Retired));
 
         // Idempotent: unmounting twice is not an error, and does not double-count anything.
         tx.send(CursorCommand::unmount("nest0")).unwrap();
-        drain_lifecycle(&mut lifecycle, &mut sup, &mut nests, &mut nexts);
+        drain_lifecycle(None, &mut lifecycle, &mut sup, &mut nests, &mut nexts);
         assert_eq!(sup.live(), vec![1]);
 
         // No channel at all (today's `spawn_runtime`) is simply a no-op.
         let mut none = None;
-        drain_lifecycle(&mut none, &mut sup, &mut nests, &mut nexts);
+        drain_lifecycle(None, &mut none, &mut sup, &mut nests, &mut nexts);
         assert_eq!(sup.live(), vec![1]);
     }
 
@@ -14186,7 +14213,7 @@ template = "pool"
             ack: Some(ack_tx),
         })
         .unwrap();
-        drain_lifecycle(&mut lifecycle, &mut sup, &mut nests, &mut nexts);
+        drain_lifecycle(None, &mut lifecycle, &mut sup, &mut nests, &mut nexts);
 
         assert_eq!(sup.live(), vec![0], "the nest is still indexing");
         assert!(nests[0].is_none(), "the slot was empty and stays empty");
@@ -14210,7 +14237,7 @@ template = "pool"
             ack: Some(ack_tx),
         })
         .unwrap();
-        drain_lifecycle(&mut lifecycle, &mut sup, &mut nests, &mut nexts);
+        drain_lifecycle(None, &mut lifecycle, &mut sup, &mut nests, &mut nexts);
 
         assert_eq!(sup.index_of("nest0"), Some(0));
         assert_eq!(sup.index_of("heir"), None);
@@ -14238,7 +14265,7 @@ template = "pool"
             ack: Some(ack_tx),
         })
         .unwrap();
-        drain_lifecycle(&mut lifecycle, &mut sup, &mut nests, &mut nexts);
+        drain_lifecycle(None, &mut lifecycle, &mut sup, &mut nests, &mut nexts);
 
         assert_eq!(sup.live(), vec![0]);
         assert_eq!(sup.index_of(&name), None);
@@ -14268,7 +14295,7 @@ template = "pool"
             ack: Some(ack_tx),
         })
         .unwrap();
-        drain_lifecycle(&mut lifecycle, &mut sup, &mut nests, &mut nexts);
+        drain_lifecycle(None, &mut lifecycle, &mut sup, &mut nests, &mut nexts);
 
         assert!(ack_rx.try_recv().is_ok(), "the mount was acknowledged");
         assert_eq!(sup.index_of(&name), Some(1));
@@ -14299,7 +14326,7 @@ template = "pool"
             ack: Some(ack_tx),
         })
         .unwrap();
-        drain_lifecycle(&mut lifecycle, &mut sup, &mut nests, &mut nexts);
+        drain_lifecycle(None, &mut lifecycle, &mut sup, &mut nests, &mut nexts);
         assert!(ack_rx.try_recv().is_ok(), "the unmount was acknowledged");
 
         // Arrays stayed in step through the retirement.
@@ -16987,6 +17014,7 @@ template = "pool"
 
     /// A source that records each `getLogs` it serves: `(from, to, addresses asked)`.
     struct RecordingSource {
+        polls: std::sync::atomic::AtomicUsize,
         inner: FilteringSource,
         calls: std::sync::Mutex<Vec<(u64, u64, usize)>>,
     }
@@ -16994,6 +17022,8 @@ template = "pool"
     #[async_trait::async_trait]
     impl Source for RecordingSource {
         async fn tip(&self) -> Result<u64> {
+            self.polls
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             self.inner.tip().await
         }
         async fn block_hash(&self, n: u64) -> Result<Option<String>> {
@@ -17017,6 +17047,98 @@ template = "pool"
         ) -> Result<std::collections::HashMap<u64, u64>> {
             self.inner.block_timestamps(blocks).await
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn idle_remount_buffered() {
+        check_idle_remount(CursorKind::Buffered(8)).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn idle_remount_shared() {
+        check_idle_remount(CursorKind::Shared).await;
+    }
+
+    async fn check_idle_remount(kind: CursorKind) {
+        use std::time::Duration;
+        const TIP: u64 = 9;
+        let root = tempfile::tempdir().unwrap();
+        let mut nests = s0_nests(root.path(), false).await;
+        for n in &mut nests {
+            n.freshness.poll_interval = Duration::from_secs(300);
+            n.metrics = Arc::default();
+        }
+        let initial: Vec<_> = nests.iter().map(|n| n.metrics.clone()).collect();
+        let source = Arc::new(RecordingSource {
+            polls: Default::default(),
+            inner: FilteringSource {
+                logs: three_transfer_chain(TIP),
+            },
+            calls: Default::default(),
+        });
+        let polls = || source.polls.load(std::sync::atomic::Ordering::Relaxed);
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let task = spawn_test_cursor(
+            kind,
+            source.clone(),
+            nests,
+            Some(TIP - 1),
+            3,
+            Arc::new(crate::health::RuntimeHealth::new()),
+            false,
+            Some(rx),
+        );
+        let within = Duration::from_secs(5);
+        tokio::time::timeout(within, async {
+            while initial.iter().any(|m| m.last_block() != TIP) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let before = polls();
+        tokio::time::sleep(Duration::from_secs(298)).await;
+        assert_eq!(polls(), before);
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert_eq!(polls(), before + 1);
+
+        let (ack, done) = tokio::sync::oneshot::channel();
+        tx.send(CursorCommand::Unmount {
+            name: "c".into(),
+            ack: Some(ack),
+        })
+        .unwrap();
+        tokio::time::timeout(within, done)
+            .await
+            .expect("idle unmount")
+            .unwrap();
+        let mut c = build_test_nest(&root.path().join("fresh"), S0_C).await;
+        c.name = "c".into();
+        c.metrics = Arc::default();
+        let metrics = c.metrics.clone();
+        let next = c
+            .prepare(source.as_ref(), Some(TIP - 1), false, 1, 3)
+            .await
+            .unwrap();
+        let (ack, done) = tokio::sync::oneshot::channel();
+        tx.send(CursorCommand::Mount {
+            nest: Box::new(c),
+            next,
+            ack: Some(ack),
+        })
+        .unwrap();
+        tokio::time::timeout(within, async {
+            done.await.unwrap();
+            while metrics.last_block() != TIP {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("remount catches up");
+        assert_eq!(metrics.tip(), TIP);
+        task.abort();
+        let _ = task.await;
     }
 
     fn three_transfer_chain(tip: u64) -> Vec<crate::rpc::Log> {
@@ -17070,6 +17192,7 @@ template = "pool"
             }
             let stores: Vec<_> = nests.iter().map(|n| n.store.clone()).collect();
             let source = Arc::new(RecordingSource {
+                polls: Default::default(),
                 inner: FilteringSource {
                     logs: three_transfer_chain(TIP),
                 },
@@ -17136,6 +17259,7 @@ template = "pool"
         let mut nests = s0_nests(root.path(), false).await;
         nests.pop();
         let source = Arc::new(RecordingSource {
+            polls: Default::default(),
             inner: FilteringSource {
                 logs: three_transfer_chain(TIP),
             },

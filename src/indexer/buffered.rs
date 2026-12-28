@@ -402,6 +402,8 @@ struct BufferShared {
     /// Every nest on the cursor, retired ones removed.
     slots: Mutex<Vec<Arc<NestSlot>>>,
     changed: tokio::sync::watch::Sender<u64>,
+    // Only admissions interrupt idle polling. Ordinary window commits also signal changed.
+    mounted: tokio::sync::watch::Sender<u64>,
     metrics: Arc<crate::metrics::CursorMetrics>,
     opts: BufferOptions,
     /// Held while extraction reads a nest's store; an unmount is acknowledged under it.
@@ -594,6 +596,7 @@ pub(super) async fn runtime_index_loop_buffered(
         }),
         slots: Mutex::new(Vec::new()),
         changed,
+        mounted: tokio::sync::watch::channel(0).0,
         metrics: METRICS.cursor(&opts.chain),
         opts: opts.clone(),
         reading_store: Arc::default(),
@@ -636,14 +639,22 @@ pub(super) async fn runtime_index_loop_buffered(
                     None => std::future::pending().await,
                 }
             } => match cmd {
-                Some(cmd) => apply_command(
-                    cmd,
-                    &shared,
-                    &ctx,
-                    &mut tasks,
-                    &mut task_slots,
-                    &mut unmounting,
-                ),
+                Some(cmd) => {
+                    // Include queued mounts in the same extraction snapshot.
+                    let rx = lifecycle.as_mut().unwrap();
+                    let queued = rx.len();
+                    let batch = std::iter::from_fn(|| rx.try_recv().ok()).take(queued);
+                    for cmd in std::iter::once(cmd).chain(batch) {
+                        apply_command(
+                            cmd,
+                            &shared,
+                            &ctx,
+                            &mut tasks,
+                            &mut task_slots,
+                            &mut unmounting,
+                        );
+                    }
+                },
                 None => lifecycle = None,
             },
             Some(joined) = tasks.join_next_with_id() => {
@@ -869,6 +880,7 @@ fn apply_command(
                 shared.latest_marker(),
             );
             task_slots.insert(id, slot.clone());
+            shared.mounted.send_modify(|v| *v = v.wrapping_add(1));
             tracing::info!("nest '{name}' mounted onto this cursor at block {next}");
             if let Some(ack) = ack {
                 if ack.send(()).is_err() {
@@ -944,11 +956,14 @@ impl Extraction<'_> {
         let mut announced = false;
         let mut reorg_gate = ReorgGate::default();
         let mut rx = self.shared.changed.subscribe();
+        let mut mounted = self.shared.mounted.subscribe();
         loop {
+            // A mount during the poll must still wake the subsequent wait.
+            mounted.borrow_and_update();
             let slots = self.shared.slots();
             if slots.is_empty() {
                 // Every nest was unmounted: idle rather than return, as the shared cursor does (#1545).
-                sleep_secs(1).await;
+                wait_changed(&mut mounted, std::time::Duration::from_secs(1)).await;
                 continue;
             }
             if slots
@@ -1051,7 +1066,7 @@ impl Extraction<'_> {
             }
             if next > ceiling {
                 announce_caught_up(&mut announced, ceiling);
-                sleep_for(self.freshness.poll_interval).await;
+                wait_changed(&mut mounted, self.freshness.poll_interval).await;
                 continue;
             }
             if !self.room(&mut rx, None).await {
@@ -1155,7 +1170,7 @@ impl Extraction<'_> {
                     reorg_gate.checked(tip, to + 1);
                     if to == ceiling {
                         announce_caught_up(&mut announced, to);
-                        sleep_for(self.freshness.poll_interval).await;
+                        wait_changed(&mut mounted, self.freshness.poll_interval).await;
                     } else {
                         announced = false;
                     }
