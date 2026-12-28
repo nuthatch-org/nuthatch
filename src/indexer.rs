@@ -17146,7 +17146,10 @@ template = "pool"
         let _ = task.await;
         // Buffered extraction is already beyond TIP. The nest task uses
         // Pick::Own for gaps before next_fetch and can reuse covered windows.
-        let rows: usize = s0_contents(&dir, store.as_ref()).values().map(Vec::len).sum();
+        let rows: usize = s0_contents(&dir, store.as_ref())
+            .values()
+            .map(Vec::len)
+            .sum();
         assert_eq!(rows, TIP as usize);
     }
 
