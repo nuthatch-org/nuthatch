@@ -44,6 +44,45 @@ pub fn decode_fixed<const N: usize>(s: &str) -> Result<[u8; N]> {
     if b.len() != N * 2 {
         return Err(anyhow!("expected {} hex digits, got {}", N * 2, b.len()));
     }
+    #[cfg(feature = "blood-kernels")]
+    if N == 20 || N == 32 {
+        return blood_fixed(b);
+    }
+    rust_fixed(b)
+}
+
+#[cfg(feature = "blood-kernels")]
+fn blood_fixed<const N: usize>(b: &[u8]) -> Result<[u8; N]> {
+    unsafe extern "C" {
+        fn nuthatch_fixed_hex(
+            src: *const u8,
+            len: usize,
+            table: *const u8,
+            entries: usize,
+            dst: *mut u8,
+            width: usize,
+        ) -> u64;
+    }
+    let mut out = [0u8; N];
+    // SAFETY: all three buffers live through this synchronous call. The kernel
+    // receives their exact lengths and only writes to the distinct output.
+    let ok = unsafe {
+        nuthatch_fixed_hex(
+            b.as_ptr(),
+            b.len(),
+            NIBBLE.as_ptr(),
+            NIBBLE.len(),
+            out.as_mut_ptr(),
+            N,
+        )
+    };
+    if ok != 1 {
+        return Err(anyhow!("bad hex digit"));
+    }
+    Ok(out)
+}
+
+fn rust_fixed<const N: usize>(b: &[u8]) -> Result<[u8; N]> {
     let mut out = [0u8; N];
     for (i, slot) in out.iter_mut().enumerate() {
         *slot = pair(b[2 * i], b[2 * i + 1])?;
@@ -95,6 +134,28 @@ mod tests {
             Address::from_slice(&decode_fixed::<20>(addr).unwrap()),
             Address::from_slice(&oracle_decode(addr).unwrap())
         );
+    }
+
+    #[test]
+    fn every_ascii_byte_at_every_fixed_width_position() {
+        fn check<const N: usize>() {
+            let mut input = "aF".repeat(N).into_bytes();
+            for i in 0..input.len() {
+                let original = input[i];
+                for byte in 0..=127 {
+                    input[i] = byte;
+                    let s = std::str::from_utf8(&input).unwrap();
+                    let actual = decode_fixed::<N>(s);
+                    match hex::decode(s) {
+                        Ok(expected) => assert_eq!(actual.unwrap().as_slice(), expected),
+                        Err(_) => assert_eq!(actual.unwrap_err().to_string(), "bad hex digit"),
+                    }
+                }
+                input[i] = original;
+            }
+        }
+        check::<20>();
+        check::<32>();
     }
 
     #[test]

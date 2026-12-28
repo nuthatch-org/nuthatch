@@ -77,7 +77,32 @@ fn nested_tuple_inputs(depth: u16) -> serde_json::Value {
     components
 }
 
-fuzz_target!(|input: FuzzInput| {
+// Exercise fixed-width log fields even when the generated ABI fails to parse.
+// Reuse the corpus bytes so existing structured inputs keep their layout.
+fn check_field<const N: usize>(data: &[u8]) {
+    use nuthatch_decode::fast_hex::decode_fixed;
+
+    if let Some(bytes) = data.get(..N) {
+        let encoded = format!("0x0x{}", hex::encode_upper(bytes));
+        assert_eq!(decode_fixed::<N>(&encoded).unwrap().as_slice(), bytes);
+    }
+    if let Some(Ok(raw)) = data.get(..2 * N).map(std::str::from_utf8) {
+        let expected = hex::decode(raw.trim_start_matches("0x"))
+            .ok()
+            .filter(|v| v.len() == N);
+        assert_eq!(
+            decode_fixed::<N>(raw).ok().as_ref().map(|a| a.as_slice()),
+            expected.as_deref()
+        );
+    }
+}
+
+fuzz_target!(|data: &[u8]| {
+    check_field::<20>(data);
+    check_field::<32>(data);
+    let Ok(input) = FuzzInput::arbitrary(&mut arbitrary::Unstructured::new(data)) else {
+        return;
+    };
     // Capped at 256, not the old 4096 (nuthatch#603): under the ASan+coverage-instrumented build
     // this target actually runs as (cargo-fuzz's default, and what CI's fuzz-smoke job now uses
     // post-#593/#614), the recursive `Param` deserialize call stack for a nested-tuple `components`

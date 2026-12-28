@@ -1,0 +1,5 @@
+Package {
+    name: "fixed_hex"
+    version: "0.1.0"
+    ffi: Ffi { symbols: ["nuthatch_fixed_hex"] }
+}

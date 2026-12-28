@@ -1,0 +1,19 @@
+namespace fixed_hex;
+
+@export("nuthatch_fixed_hex")
+pub fn decode(src: [u8], table: [u8], mut dst: [u8]) -> u64 {
+    if table.len() != 256u64 || src.len() != dst.len() * 2u64 {
+        return 0u64
+    }
+    let mask: u8 = 0u8
+    for i in 0u64..dst.len() {
+        let hi: u8 = table[src[2u64 * i].to_u64()]
+        let lo: u8 = table[src[2u64 * i + 1u64].to_u64()]
+        mask = mask | hi | lo
+        dst[i] = (hi << 4u8) | lo
+    }
+    if mask == 255u8 {
+        return 0u64
+    }
+    1u64
+}
