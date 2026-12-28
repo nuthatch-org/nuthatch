@@ -170,6 +170,7 @@ async fn proxy(q: &HashMap<String, String>, action: &str, forward: &Forward) -> 
         "eth_getBlockByNumber" => json!([get("tag")?, get("boolean")? == "true"]),
         "eth_getTransactionByHash" | "eth_getTransactionReceipt" => json!([get("txhash")?]),
         "eth_getCode" | "eth_getTransactionCount" => json!([get("address")?, tag()]),
+        "eth_getStorageAt" => json!([get("address")?, get("position")?, tag()]),
         "eth_call" => {
             get("data")?;
             json!([call()?, tag()])
@@ -511,6 +512,16 @@ mod tests {
             ),
             (
                 vec![
+                    ("action", "eth_getStorageAt"),
+                    ("address", "0xbb"),
+                    ("position", "0x0"),
+                    ("tag", "0x5"),
+                ],
+                "eth_getStorageAt",
+                json!(["0xbb", "0x0", "0x5"]),
+            ),
+            (
+                vec![
                     ("action", "eth_call"),
                     ("to", "0xcc"),
                     ("data", "0x01"),
@@ -541,6 +552,27 @@ mod tests {
             .as_str()
             .unwrap()
             .starts_with("NUTHATCH_UNSUPPORTED:"));
+        let before = calls.lock().unwrap().len();
+        for pairs in [
+            vec![
+                ("module", "proxy"),
+                ("action", "eth_getStorageAt"),
+                ("position", "0x0"),
+            ],
+            vec![
+                ("module", "proxy"),
+                ("action", "eth_getStorageAt"),
+                ("address", "0xbb"),
+            ],
+        ] {
+            let got = answer(&q(&pairs), 1, &forward).await.unwrap();
+            assert_eq!(got["status"], "0", "{pairs:?}: {got}");
+            assert!(
+                got["result"].as_str().unwrap().contains("Missing"),
+                "{pairs:?}: {got}"
+            );
+        }
+        assert_eq!(calls.lock().unwrap().len(), before);
         let other_chain = answer(
             &q(&[
                 ("module", "proxy"),
