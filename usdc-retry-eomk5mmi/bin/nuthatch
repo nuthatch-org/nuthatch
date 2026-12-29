@@ -1,0 +1,17 @@
+#!/usr/bin/env python3
+import sys,json
+from pathlib import Path
+cmd=sys.argv[1]
+if cmd=='init':
+ assert not Path('rows').exists(), 'stale rows survived retry'
+ Path('views').mkdir(); Path('abis').mkdir()
+ Path('abis/token.json').write_text('[]')
+ Path('nuthatch.toml').write_text('alias = "usdc"\nabi = "abis/token.json"\nstart_block = 1\n')
+elif cmd=='schema':
+ Path('schema.json').write_text(json.dumps({'tables':[{'table':'usdc__transfer','event':'Transfer(address,address,uint256)','columns':[{'name':'value','sol_type':'uint256','indexed':False}]}]}))
+elif cmd=='dev':
+ blocks=sys.argv[sys.argv.index('--backfill')+1]
+ Path('blocks').write_text(blocks)
+ Path('rows').write_text('STALE_SEVEN_DAY_ROW' if blocks=='50400' else 'FRESH_ONE_DAY_ROW')
+elif cmd=='sql': print(Path('rows').read_text())
+elif cmd!='stop': sys.exit(1)

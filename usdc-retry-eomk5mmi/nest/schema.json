@@ -1,0 +1,1 @@
+{"tables": [{"table": "usdc__transfer", "event": "Transfer(address,address,uint256)", "columns": [{"name": "value", "sol_type": "uint256", "indexed": false}]}]}
