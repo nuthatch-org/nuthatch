@@ -1194,6 +1194,8 @@ pub struct BenchArgs {
 
 #[derive(Subcommand)]
 pub enum BenchWhat {
+    /// Offline 5,000-log Transfer decode receipt (seven runs, JSON output).
+    Decode,
     /// Measure backfill throughput (events/sec, wall-clock, peak RSS) over a pinned block range.
     Backfill(BackfillBenchArgs),
     /// Measure the read path: entity point-read latency (p50/p99) and the `/sql` hot∪cold scan cost
