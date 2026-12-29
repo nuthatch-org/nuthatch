@@ -2,6 +2,7 @@
 //! concurrently. One process, one cursor, one failure boundary (per the standing brief).
 
 mod additive;
+mod seal_worker;
 
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
@@ -6633,6 +6634,10 @@ pub async fn backfill_direct_pipelined_with(
     let mut ready = std::collections::VecDeque::new();
     let mut batch_from = from;
     let mut total = 0u64;
+    // Sealing is parquet encode and fsync. It used to run here, on the task that also pulls the next
+    // window, so a cut stalled every fetch behind it (#3470). The worker writes one cut at a time;
+    // the watermark is published only once that cut is durable, and only in cut order.
+    let mut sealer = seal_worker::SealWorker::start(dir.to_path_buf());
     // Nothing lands until a whole window is fetched, its documents included: a 6-way start on
     // 2026-09-15 said nothing for four minutes (#1399).
     let mut next = next_noting_wait(&mut stream, FIRST_WINDOW_NOTE_EVERY, |waited| {
@@ -6656,7 +6661,17 @@ pub async fn backfill_direct_pipelined_with(
             whole_width,
             json,
             held,
-        } = res?;
+        } = match res {
+            Ok(w) => w,
+            Err(e) => {
+                return Err(fail_with_pending_seals(
+                    &mut sealer,
+                    extras.metrics,
+                    &mut on_seal,
+                    e,
+                ))
+            }
+        };
         // Floored at one: an empty window is a measured density, not an unknown one.
         let seen = (fetched.saturating_mul(1024) / (w_to - fetch_from + 1).max(1)).max(1);
         density.store(seen, std::sync::atomic::Ordering::Relaxed);
@@ -6699,15 +6714,23 @@ pub async fn backfill_direct_pipelined_with(
             to,
             seal_span,
             |rows, seal_to| {
-                count_sealed(
-                    extras.metrics,
-                    seal::seal_range(dir, &rows, batch_from, seal_to)?,
-                );
+                let cut_from = batch_from;
                 batch_from = seal_to + 1;
-                on_seal(seal_to)?;
-                Ok(())
+                note_worker_seal(
+                    &mut sealer,
+                    extras.metrics,
+                    &mut on_seal,
+                    rows,
+                    cut_from,
+                    seal_to,
+                    false,
+                    None,
+                )
             },
         )?;
+        // A cut handed over on an earlier window may have failed while this one was fetched.
+        // Asking for the next window would seal nothing and burn the range (#3470).
+        sealer.failed()?;
         next = if w_to < asked_to {
             // The in-flight windows keep being polled, or their requests would time out unread;
             // with the gate shut, at most `concurrency` of them land in `ready`.
@@ -6730,20 +6753,67 @@ pub async fn backfill_direct_pipelined_with(
         };
     }
     if !buf.is_empty() {
-        count_sealed(
+        note_worker_seal(
+            &mut sealer,
             extras.metrics,
-            seal::seal_tail_with_snapshot(dir, &drain_sealable(&mut buf), batch_from, to, None)?,
-        );
-        on_seal(to)?;
+            &mut on_seal,
+            drain_sealable(&mut buf),
+            batch_from,
+            to,
+            true,
+            None,
+        )?;
+    }
+    for (sealed_to, rows) in sealer.finish()? {
+        publish_worker_seal(extras.metrics, &mut on_seal, sealed_to, rows)?;
     }
     Ok(total)
 }
 
-/// Count a seal-direct segment's rows into `nuthatch_rows_sealed_total`, as the tip path does (#2339).
-fn count_sealed(metrics: Option<&crate::metrics::NestMetrics>, sealed: Option<seal::SealSummary>) {
-    if let (Some(m), Some(s)) = (metrics, sealed) {
-        m.add_rows_sealed(s.rows as u64);
+/// Publish every cut the worker has already been given, then return `err`.
+///
+/// A window that fails after an earlier cut was handed over must not resume from a watermark the
+/// segment has not reached, and must not leave the worker writing into a nest the caller has given
+/// up on.
+fn fail_with_pending_seals(
+    sealer: &mut seal_worker::SealWorker,
+    metrics: Option<&crate::metrics::NestMetrics>,
+    on_seal: &mut impl FnMut(u64) -> Result<()>,
+    err: anyhow::Error,
+) -> anyhow::Error {
+    if let Err(seal_err) = seal_worker::seal_worker_drain(sealer, metrics, on_seal) {
+        return seal_err.context(err);
     }
+    err
+}
+
+/// Hand one detached cut to the seal worker and publish any cut that became durable doing so.
+fn note_worker_seal(
+    sealer: &mut seal_worker::SealWorker,
+    metrics: Option<&crate::metrics::NestMetrics>,
+    on_seal: &mut impl FnMut(u64) -> Result<()>,
+    rows: Vec<String>,
+    from: u64,
+    to: u64,
+    tail: bool,
+    snapshot: Option<String>,
+) -> Result<()> {
+    if let Some((sealed_to, n)) = sealer.submit(rows, from, to, tail, snapshot)? {
+        publish_worker_seal(metrics, on_seal, sealed_to, n)?;
+    }
+    Ok(())
+}
+
+fn publish_worker_seal(
+    metrics: Option<&crate::metrics::NestMetrics>,
+    on_seal: &mut impl FnMut(u64) -> Result<()>,
+    sealed_to: u64,
+    rows: usize,
+) -> Result<()> {
+    if let Some(m) = metrics {
+        m.add_rows_sealed(rows as u64);
+    }
+    on_seal(sealed_to)
 }
 
 /// How often a seal-direct pass says it is still waiting for its first window.
@@ -6853,6 +6923,9 @@ pub async fn backfill_direct_factory_with(
     let mut batch_from = from;
     let mut next = from;
     let mut total = 0u64;
+    // Same off-task seal as the pipelined path (#3470). The child hash is snapshotted per cut:
+    // discovery keeps moving while the worker writes the previous one.
+    let mut sealer = seal_worker::SealWorker::start(dir.to_path_buf());
     let mut flipped_logged = false;
     let mut topic0_refused = false;
     // A blocks nest pays per *block*, not per log, so its window ceiling is different (RFC-0036).
@@ -6869,6 +6942,8 @@ pub async fn backfill_direct_factory_with(
     let mut final_pass = false;
     'chunk: while next <= to {
         let chunk_to = (next + chunker.window() - 1).min(to);
+        // A cut handed over on an earlier chunk may have failed while this one was decoded.
+        sealer.failed()?;
         let fetch_from = if final_pass {
             next
         } else {
@@ -7159,31 +7234,37 @@ pub async fn backfill_direct_factory_with(
             seal_span,
             |rows, seal_to| {
                 // Stamp the discovered-child set that produced these rows (RFC-0009 step 4).
-                let sealed = seal::seal_range_with_snapshot(
-                    dir,
-                    &rows,
-                    batch_from,
-                    seal_to,
-                    Some(&children.hash()),
-                )?;
-                count_sealed(extras.metrics, sealed);
+                let cut_from = batch_from;
+                let snapshot = children.hash();
                 batch_from = seal_to + 1;
-                on_seal(seal_to)?;
-                Ok(())
+                note_worker_seal(
+                    &mut sealer,
+                    extras.metrics,
+                    &mut on_seal,
+                    rows,
+                    cut_from,
+                    seal_to,
+                    false,
+                    Some(snapshot),
+                )
             },
         )?;
         if next > to && !buf.is_empty() {
-            let sealed = seal::seal_tail_with_snapshot(
-                dir,
-                &drain_sealable(&mut buf),
+            note_worker_seal(
+                &mut sealer,
+                extras.metrics,
+                &mut on_seal,
+                drain_sealable(&mut buf),
                 batch_from,
                 to,
-                Some(&children.hash()),
+                true,
+                Some(children.hash()),
             )?;
-            count_sealed(extras.metrics, sealed);
             batch_from = next;
-            on_seal(to)?;
         }
+    }
+    for (sealed_to, rows) in sealer.finish()? {
+        publish_worker_seal(extras.metrics, &mut on_seal, sealed_to, rows)?;
     }
     Ok(total)
 }
