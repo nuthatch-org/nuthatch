@@ -515,6 +515,15 @@ pub async fn rows_landed(listen: &str) {
     }
 }
 
+const ROW_WAIT_ENV: &str = "NUTHATCH_ROW_WAIT_SECS";
+
+/// In a detached child, how long its parent waits for a first row (`--wait-rows`).
+pub fn row_wait() -> Option<Duration> {
+    std::env::var_os("NUTHATCH_DETACHED_CHILD")?;
+    let secs = std::env::var(ROW_WAIT_ENV).ok()?.parse().ok()?;
+    Some(Duration::from_secs(secs))
+}
+
 /// Start `nuthatch dev` with the same arguments, less `--detach` and `--json`, in its own session,
 /// and return once it serves.
 pub async fn start(dir: &str, listen: &str, json: bool, wait_rows: Option<Duration>) -> Result<()> {
@@ -583,6 +592,11 @@ pub async fn start(dir: &str, listen: &str, json: bool, wait_rows: Option<Durati
         .env("NUTHATCH_DETACHED_CHILD", "1")
         // The parent prints the feedback line once, in the user's terminal; the child's is not wanted.
         .env("NUTHATCH_NO_FEEDBACK", "1");
+    // So the child polls faster while this process waits for its first row.
+    match wait_rows {
+        Some(within) => cmd.env(ROW_WAIT_ENV, within.as_secs().to_string()),
+        None => cmd.env_remove(ROW_WAIT_ENV),
+    };
     {
         use std::os::unix::process::CommandExt as _;
         // SAFETY: setsid is async-signal-safe. A new session has no controlling terminal, so

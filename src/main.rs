@@ -968,7 +968,8 @@ async fn dev_foreground_inner(args: Box<cli::DevArgs>) -> Result<()> {
             args.window,
             args.no_admin,
             args.fail_fast,
-            nuthatch::freshness::Freshness::from_flags(args.poll_interval, args.finality_only),
+            nuthatch::freshness::Freshness::from_flags(args.poll_interval, args.finality_only)
+                .waiting_for_rows(nuthatch::detach::row_wait()),
             args.cors,
             args.registry,
             args.max_bundle_mb,

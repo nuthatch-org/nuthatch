@@ -2354,7 +2354,7 @@ fn served_last_block(s: &AppState) -> Option<u64> {
 
 /// The `from_block` of the earliest sealed segment in `dir`'s catalogue that holds a row, for
 /// `/ready`'s `has_rows` and `first_block_indexed`. The catalogue records a range, not a first row.
-fn sealed_first_block(dir: &std::path::Path) -> Option<u64> {
+pub(crate) fn sealed_first_block(dir: &std::path::Path) -> Option<u64> {
     crate::seal::load_manifest(dir).ok().and_then(|m| {
         m.tables
             .values()

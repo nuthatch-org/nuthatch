@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `dev --detach --wait-rows` asks for the tip every 10 seconds, not every 5 minutes, until the first row
+  or `--wait-timeout`. A row that landed after the nest caught up was read only as the default 300 s
+  wait gave up, so a quiet contract was reported as having none. `--poll-interval` still wins.
 - `scripts/pgo-build.sh` makes an opt-in profile-guided `dist` build, trained offline. Release binaries
   are unchanged; figures are in `docs/bench/pgo.md` (#3427).
 - Run through `npx -y nuthatch-indexer`, the commands quoted in errors, `--json`'s `next`, and the

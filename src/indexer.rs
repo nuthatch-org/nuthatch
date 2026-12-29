@@ -197,7 +197,8 @@ fn apply_dev_args(config: &mut Config, args: &DevArgs) {
     config.ipfs_gateways = args.ipfs.clone();
     // The freshness dial (RFC-0040): an operator's cadence is not the nest's identity.
     config.freshness =
-        crate::freshness::Freshness::from_flags(args.poll_interval, args.finality_only);
+        crate::freshness::Freshness::from_flags(args.poll_interval, args.finality_only)
+            .waiting_for_rows(crate::detach::row_wait());
     config.ipfs_window_deadline = args.ipfs_window_deadline;
 }
 
@@ -2736,7 +2737,7 @@ async fn runtime_index_loop(
             announce_caught_up(&mut announced, ceiling);
             check_live_health(&nests, &mut sup, &live)?;
             republish_idle(&mut nests, &mut sup, &live).await?;
-            pending = wait_for_lifecycle(&mut lifecycle, freshness.poll_interval).await;
+            pending = wait_for_lifecycle(&mut lifecycle, idle_wait(freshness, &nests, &live)).await;
             continue;
         }
         // A blocks nest pays one header request per block, so a window that is cheap in logs can still
@@ -2875,7 +2876,9 @@ async fn runtime_index_loop(
                     announce_caught_up(&mut announced, to);
                     let live = sup.live();
                     check_live_health(&nests, &mut sup, &live)?;
-                    pending = wait_for_lifecycle(&mut lifecycle, freshness.poll_interval).await;
+                    pending =
+                        wait_for_lifecycle(&mut lifecycle, idle_wait(freshness, &nests, &live))
+                            .await;
                 } else {
                     announced = false;
                 }
@@ -7385,6 +7388,11 @@ macro_rules! nest_of {
 }
 
 impl NestIngest {
+    /// `/ready`'s `has_rows`: a row in the hot store, or in a sealed segment.
+    fn has_rows(&self) -> bool {
+        has_rows(self.store.as_ref(), &self.dir)
+    }
+
     /// The lowest block this nest's range reaches: the configured `start_block`, or the block a cold
     /// start recorded in `START_BLOCK_KEY` when that is higher (`--backfill N` starts at tip-N). The
     /// tail overlap (#1144) must not reach behind it, or rows land below the recorded start.
@@ -8555,7 +8563,7 @@ async fn index_loop(
             // when the tip has moved, a reorg check, a checkpoint header and a `finalized` probe -
             // whether or not any block carried an event. At two seconds that is the whole bill of a
             // sparse nest; at five minutes it is a hundredth of it, for the same rows.
-            sleep_for(nest.freshness.poll_interval).await;
+            sleep_for(nest.freshness.idle_wait(|| nest.has_rows())).await;
             continue;
         }
 
@@ -8620,7 +8628,7 @@ async fn index_loop(
                                 p.finish(to, true);
                             }
                             caught_up = true;
-                            sleep_for(nest.freshness.poll_interval).await;
+                            sleep_for(nest.freshness.idle_wait(|| nest.has_rows())).await;
                         }
                     }
                     // Refused: the cursor stays put, or resumes where the refusal rolled back to.
@@ -9531,6 +9539,20 @@ impl ReorgGate {
     }
 }
 
+fn has_rows(store: &dyn crate::store::HotStore, dir: &std::path::Path) -> bool {
+    store.sample_entity_keys(1).is_ok_and(|k| !k.is_empty())
+        || crate::serve::sealed_first_block(dir).is_some()
+}
+
+/// A shared cursor's idle wait: a row in any nest on it ends the `--wait-rows` haste.
+fn idle_wait(
+    freshness: crate::freshness::Freshness,
+    nests: &[Option<NestIngest>],
+    live: &[usize],
+) -> std::time::Duration {
+    freshness.idle_wait(|| live.iter().any(|&i| live_ref(nests, i).has_rows()))
+}
+
 /// The dial a shared cursor runs at: the shortest interval any of its nests asked for, and
 /// finality-only only if every nest asked for it - a nest that wants the tip must not be held at
 /// finality by a co-tenant that does not.
@@ -9546,6 +9568,7 @@ fn cursor_freshness<'a>(
                 finality_only: acc.finality_only && n.freshness.finality_only,
                 poll_interval_explicit: acc.poll_interval_explicit
                     || n.freshness.poll_interval_explicit,
+                row_wait_until: acc.row_wait_until.max(n.freshness.row_wait_until),
             },
         });
     }
@@ -28596,6 +28619,7 @@ template="pool"
                 poll_interval: std::time::Duration::from_secs(300),
                 finality_only: false,
                 poll_interval_explicit: true,
+                row_wait_until: None,
             },
         )
         .await;
@@ -28914,6 +28938,7 @@ template="pool"
                 poll_interval: std::time::Duration::from_secs(300),
                 finality_only: false,
                 poll_interval_explicit: true,
+                row_wait_until: None,
             },
         )
         .await;
@@ -30081,6 +30106,7 @@ rpc_urls = ["https://rpc.example"]
                 poll_interval: std::time::Duration::from_secs(2),
                 poll_interval_explicit: true,
                 finality_only: false,
+                row_wait_until: None,
             },
         )
         .await;

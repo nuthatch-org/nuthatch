@@ -18,11 +18,17 @@
 //! content address stays a function of its block range and rows.
 
 use std::time::Duration;
+use tokio::time::Instant;
 
 /// How long a caught-up cursor waits when `--poll-interval` is not given. Every poll is billed whether
 /// or not a block carried an event, and an idle nest on a metered endpoint spent most of its cost
 /// polling (2026-10-08).
 pub const DEFAULT_POLL_INTERVAL: Duration = Duration::from_secs(300);
+
+/// How often a caught-up cursor asks for the tip while `--wait-rows` is still waiting for its first
+/// row. At [`DEFAULT_POLL_INTERVAL`] the wait, itself 300 s by default, gave up with the rows unread.
+/// Ten seconds costs at most 30 polls over a default wait; block time on a 2 s chain would be 150.
+pub const ROW_WAIT_POLL_INTERVAL: Duration = Duration::from_secs(10);
 
 /// The floor of a [`Freshness`] built in code rather than from flags: a cursor that follows the tip
 /// as closely as blocks arrive.
@@ -42,6 +48,8 @@ pub struct Freshness {
     pub finality_only: bool,
     /// `poll_interval` came from `--poll-interval`, so the chain's block time never replaces it.
     pub poll_interval_explicit: bool,
+    /// When `--wait-rows` gives up: until then a cursor with no row polls faster.
+    pub row_wait_until: Option<Instant>,
 }
 
 impl Default for Freshness {
@@ -50,6 +58,7 @@ impl Default for Freshness {
             poll_interval: TIP_POLL_INTERVAL,
             finality_only: false,
             poll_interval_explicit: false,
+            row_wait_until: None,
         }
     }
 }
@@ -67,6 +76,29 @@ impl Freshness {
             poll_interval: poll_interval.unwrap_or(DEFAULT_POLL_INTERVAL),
             finality_only,
             poll_interval_explicit: poll_interval.is_some(),
+            row_wait_until: None,
+        }
+    }
+
+    /// Note that a caller waits up to `within`, from now, for the first row. Capped at a day.
+    pub fn waiting_for_rows(self, within: Option<Duration>) -> Self {
+        let day = Duration::from_secs(86_400);
+        Freshness {
+            row_wait_until: within.map(|w| Instant::now() + w.min(day)),
+            ..self
+        }
+    }
+
+    /// How long a caught-up cursor waits now. [`ROW_WAIT_POLL_INTERVAL`] while a `--wait-rows` caller
+    /// is waiting and `has_rows` says nothing has landed; `poll_interval` otherwise, and always when
+    /// it came from `--poll-interval`.
+    pub fn idle_wait(&self, has_rows: impl FnOnce() -> bool) -> Duration {
+        let waiting =
+            !self.poll_interval_explicit && self.row_wait_until.is_some_and(|u| Instant::now() < u);
+        if waiting && !has_rows() {
+            self.poll_interval.min(ROW_WAIT_POLL_INTERVAL)
+        } else {
+            self.poll_interval
         }
     }
 
@@ -285,6 +317,24 @@ mod tests {
         );
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn a_row_wait_polls_faster_until_the_first_row_or_the_timeout() {
+        let within = Some(Duration::from_secs(300));
+        let waiting = Freshness::from_flags(None, false).waiting_for_rows(within);
+        assert_eq!(waiting.idle_wait(|| false), ROW_WAIT_POLL_INTERVAL);
+        assert_eq!(waiting.idle_wait(|| true), DEFAULT_POLL_INTERVAL);
+        tokio::time::advance(Duration::from_secs(299)).await;
+        assert_eq!(waiting.idle_wait(|| false), ROW_WAIT_POLL_INTERVAL);
+        tokio::time::advance(Duration::from_secs(1)).await;
+        assert_eq!(waiting.idle_wait(|| false), DEFAULT_POLL_INTERVAL);
+
+        let flagged =
+            Freshness::from_flags(Some(Duration::from_secs(60)), false).waiting_for_rows(within);
+        assert_eq!(flagged.idle_wait(|| false), Duration::from_secs(60));
+        let unasked = Freshness::from_flags(None, false).waiting_for_rows(None);
+        assert_eq!(unasked.idle_wait(|| false), DEFAULT_POLL_INTERVAL);
+    }
+
     #[test]
     fn an_explicit_interval_wins_over_any_block_time() {
         let flagged = Freshness::from_flags(Some(Duration::from_secs(1)), false);
@@ -418,6 +468,7 @@ mod tests {
             poll_interval: Duration::from_secs(300),
             finality_only: false,
             poll_interval_explicit: true,
+            row_wait_until: None,
         };
         assert_eq!(slow.stall_threshold_secs(90), 900);
         // A long base threshold (the seal-progress one) is not shortened by a short interval.

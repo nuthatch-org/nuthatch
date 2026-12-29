@@ -927,6 +927,9 @@ nuthatch dev --dir . --poll-interval 5m --finality-only
   minutes the allocations nest above drops from ~9,900 CU a minute to the order of **100** - a few
   dollars a month - and holds exactly the same rows. Match it to your consumers: a dashboard on a
   five-minute cron cannot see the difference between a two-second cursor and a five-minute one.
+  One exception: while `dev --detach --wait-rows` has no row yet, an unflagged cursor asks every
+  10 seconds until the first row or `--wait-timeout`, then returns to 5 minutes. `/ready` goes on
+  reporting the 5-minute interval.
 - **`--finality-only`** caps the cursor at the chain's finality boundary instead of the tip. Nothing it
   indexes can be reorged, so the reorg check stops once the hot store holds no unfinalised row, and
   the hot store only ever carries rows waiting to seal. On Arbitrum the `finalized` tag runs roughly

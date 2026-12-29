@@ -8925,6 +8925,7 @@ mod tests {
         );
         let minute = std::time::Duration::from_secs(60);
         let freshness = crate::freshness::Freshness {
+            row_wait_until: None,
             poll_interval: minute,
             finality_only: true,
             poll_interval_explicit: true,

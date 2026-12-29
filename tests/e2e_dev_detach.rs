@@ -137,8 +137,18 @@ fn nuthatch(state: &Path, args: &[&str]) -> (i32, String, String) {
 }
 
 fn run_bin(bin: &Path, state: &Path, args: &[&str]) -> (i32, String, String) {
+    run_bin_with(bin, state, &[], args)
+}
+
+fn run_bin_with(
+    bin: &Path,
+    state: &Path,
+    env: &[(&str, &str)],
+    args: &[&str],
+) -> (i32, String, String) {
     let out = Command::new(bin)
         .args(args)
+        .envs(env.iter().copied())
         .env("XDG_STATE_HOME", state)
         .stdin(Stdio::null())
         .output()
@@ -708,4 +718,105 @@ fn wait_rows_times_out_with_its_own_code_and_leaves_the_nest_running() {
     assert!(ready["first_block_indexed"].is_null(), "{ready}");
     let (code, _, stderr) = nuthatch(state.path(), &["stop", "--dir", dir]);
     assert_eq!(code, 0, "the nest was left running: {stderr}");
+}
+
+/// The default tip poll is 300 s and so is `--wait-timeout`, so a row landing after the nest caught up
+/// was only read as the wait gave up. The head here moves once, after the first polls; without the
+/// faster poll while waiting this exits 11. The head moves after the second idle wait has begun, so
+/// both places the loop sleeps have to poll faster.
+#[test]
+fn wait_rows_sees_a_row_that_lands_after_the_nest_caught_up() {
+    let nest = tempfile::tempdir().unwrap();
+    scaffold_nest(nest.path(), "usdc", USDC);
+    assert_late_row_is_seen(nest.path(), &[]);
+}
+
+/// The same for a `mounts.toml` runtime, whose cursor has its own loop.
+#[test]
+fn wait_rows_sees_a_late_row_in_a_runtime() {
+    assert_late_row_is_seen_in_a_runtime(&[]);
+}
+
+/// And for the unbuffered one, `NUTHATCH_CURSOR_BUFFER=off`.
+#[test]
+fn wait_rows_sees_a_late_row_in_an_unbuffered_runtime() {
+    assert_late_row_is_seen_in_a_runtime(&[("NUTHATCH_CURSOR_BUFFER", "off")]);
+}
+
+fn assert_late_row_is_seen_in_a_runtime(env: &[(&str, &str)]) {
+    let root = tempfile::tempdir().unwrap();
+    let nid = "bb22".repeat(16);
+    let data = nuthatch::runtime::MountTable::data_dir(root.path(), &nid);
+    std::fs::create_dir_all(&data).unwrap();
+    scaffold_nest(&data, "usdc", USDC);
+    std::fs::write(
+        root.path().join(nuthatch::runtime::MOUNTS_FILE),
+        format!(
+            "[runtime]\nname = \"r\"\n\n[[chains]]\nchain = \"arbitrum-one\"\nchain_id = 42161\nrpc_urls = []\n\n\
+             [[mounts]]\nalias = \"usdc\"\nnid = \"{nid}\"\n"
+        ),
+    )
+    .unwrap();
+    assert_late_row_is_seen(root.path(), env);
+}
+
+fn assert_late_row_is_seen(dir: &Path, env: &[(&str, &str)]) {
+    use std::sync::OnceLock;
+    use std::time::{Duration, Instant};
+
+    let first_ask = OnceLock::new();
+    let rpc = serve_rpc_with_answer(move |req| {
+        let began: &Instant = first_ask.get_or_init(Instant::now);
+        let head = TIP + u64::from(began.elapsed() >= Duration::from_secs(14));
+        let mut reply = answer(req, 42_161, false);
+        match req["method"].as_str() {
+            Some("eth_blockNumber") => reply["result"] = json!(hex(head)),
+            Some("eth_getBlockByNumber") if req["params"][0] == "latest" => {
+                reply["result"]["number"] = json!(hex(head));
+                reply["result"]["hash"] = json!(block_hash(head, 0));
+            }
+            Some("eth_getLogs") if parse(&req["params"][0]["toBlock"]) > TIP => {
+                let mut late = req.clone();
+                late["params"][0]["fromBlock"] = json!(hex(TIP));
+                late["params"][0]["toBlock"] = json!(hex(TIP));
+                reply = answer(&late, 42_161, true);
+                let log = &mut reply["result"][0];
+                log["blockNumber"] = json!(hex(head));
+                log["blockHash"] = json!(block_hash(head, 0));
+            }
+            _ => {}
+        }
+        reply
+    });
+    let state = tempfile::tempdir().unwrap();
+    let listen = format!("127.0.0.1:{}", free_port());
+    let dir = dir.to_str().unwrap();
+
+    let (code, stdout, stderr) = run_bin_with(
+        Path::new(env!("CARGO_BIN_EXE_nuthatch")),
+        state.path(),
+        env,
+        &[
+            "dev",
+            "--detach",
+            "--json",
+            "--wait-rows",
+            "--wait-timeout",
+            "45",
+            "--backfill",
+            "10",
+            "--dir",
+            dir,
+            "--rpc",
+            &rpc,
+            "--listen",
+            &listen,
+            "--no-admin",
+        ],
+    );
+    let stopped = nuthatch(state.path(), &["stop", "--dir", dir]);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert_eq!(stopped.0, 0, "{}{}", stopped.1, stopped.2);
+    let out: Value = serde_json::from_str(stdout.trim()).unwrap();
+    assert_eq!(out["first_block_indexed"], TIP + 1, "{stdout}");
 }

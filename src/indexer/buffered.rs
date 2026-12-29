@@ -343,6 +343,7 @@ struct NestView {
     children: ChildRegistry,
     /// Weak, so an unmounted nest's store is released when its task ends, whatever extraction holds.
     store: std::sync::Weak<dyn crate::store::HotStore>,
+    dir: std::path::PathBuf,
     metrics: Arc<crate::metrics::NestMetrics>,
     window_ceiling: Option<u64>,
     blocks: bool,
@@ -359,6 +360,7 @@ impl NestView {
             factory: n.factory.clone(),
             children: n.children.clone(),
             store: Arc::downgrade(&n.store),
+            dir: n.dir.clone(),
             metrics: n.metrics.clone(),
             window_ceiling: n.window_ceiling,
             blocks: n.registry.blocks(),
@@ -940,6 +942,18 @@ struct Extraction<'a> {
 }
 
 impl Extraction<'_> {
+    /// [`idle_wait`] for extraction, which reads each nest's store through its view.
+    fn idle_wait(&self, live: &[Arc<NestSlot>]) -> std::time::Duration {
+        self.freshness.idle_wait(|| {
+            live.iter().any(|s| {
+                let view = s.view.lock().unwrap();
+                view.store
+                    .upgrade()
+                    .is_some_and(|store| has_rows(store.as_ref(), &view.dir))
+            })
+        })
+    }
+
     async fn run(&mut self) -> Result<()> {
         let mut chunker = {
             let slots = self.shared.slots();
@@ -1066,7 +1080,7 @@ impl Extraction<'_> {
             }
             if next > ceiling {
                 announce_caught_up(&mut announced, ceiling);
-                wait_changed(&mut mounted, self.freshness.poll_interval).await;
+                wait_changed(&mut mounted, self.idle_wait(&live)).await;
                 continue;
             }
             if !self.room(&mut rx, None).await {
@@ -1170,7 +1184,7 @@ impl Extraction<'_> {
                     reorg_gate.checked(tip, to + 1);
                     if to == ceiling {
                         announce_caught_up(&mut announced, to);
-                        wait_changed(&mut mounted, self.freshness.poll_interval).await;
+                        wait_changed(&mut mounted, self.idle_wait(&live)).await;
                     } else {
                         announced = false;
                     }
