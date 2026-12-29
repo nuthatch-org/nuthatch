@@ -976,6 +976,8 @@ the findings we closed as *not ours to fix* and why, is in
 
 ## Project
 
+- **Contributing:** [Decode and Blood kernels](docs/contributing-decode.md) covers the Rust decoder,
+  performance receipts and how to check an optional kernel.
 - **Design** lives in [RFCs](docs/rfcs/) (statuses in the
   [index](docs/rfcs/README.md)); the north star and the CLI/UX direction are
   [RFC-0015](docs/rfcs/0015-the-delightful-core.md). Deferred/leftover work is in
