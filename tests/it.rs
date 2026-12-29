@@ -130,6 +130,9 @@ mod e2e_serve_local_store;
 mod e2e_shared_dataset;
 #[path = "e2e_solo.rs"]
 mod e2e_solo;
+#[cfg(unix)]
+#[path = "e2e_spill_read_only_home.rs"]
+mod e2e_spill_read_only_home;
 #[path = "e2e_sql_cli_backend.rs"]
 mod e2e_sql_cli_backend;
 #[path = "e2e_stall_isolation.rs"]
