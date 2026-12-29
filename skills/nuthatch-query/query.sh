@@ -17,12 +17,14 @@ base=${NUTHATCH_SKILL_DIR:-$HOME/.nuthatch-skill}; nest=$base/nest; port=${NUTHA
 cmd=${1:-}; [ -n "$cmd" ] || { sed -n 2,12p "$0"; exit 1; }
 case "$cmd" in
   sql)  shift; [ -d "$nest" ] || { echo "no nest yet: run query.sh prepare <token> first"; exit 1; }
-        cd "$nest"; exec nuthatch sql --url "http://127.0.0.1:$port" "$1" ;;
+        [ -f "$base/coverage" ] || { echo "no completed window: run query.sh prepare <token> first; partial rows are not an answer"; exit 2; }
+        cat "$base/coverage"; cd "$nest"; exec nuthatch sql --url "http://127.0.0.1:$port" "$1" ;;
   stop) [ -d "$nest" ] && (cd "$nest" && nuthatch stop 2>&1 || true); exit 0 ;;
   buyers|alert) [ "${2:-}" = polymarket ] || { echo "usage: query.sh $cmd polymarket ..."; exit 1; }
         shift 2; exec bash "$here/polymarket/pm.sh" "$cmd" "$@" ;;
   prepare) shift; [ "${1:-}" = polymarket ] && { shift; exec bash "$here/polymarket/pm.sh" prepare "$@"; } ;;
 esac
+rm -f "$base/coverage"
 tok=${1:?token address or symbol}; days=${2:-7}; chain=${3:-mainnet}; evs=${4:-Transfer}
 [[ "$days" =~ ^[0-9]+$ ]] || { echo "days must be a whole number"; exit 1; }
 [[ "$evs" =~ ^[A-Za-z0-9_,]+$ ]] || { echo "events: comma-separated event names, e.g. Transfer or TokensDelegated,TokensUndelegated"; exit 1; }
@@ -62,7 +64,7 @@ case "${base%/}" in ""|/|"${HOME%/}") echo "refusing: NUTHATCH_SKILL_DIR='$base'
 rm -rf "$nest"; rm -f "$base"/init.log "$base"/schema.log "$base"/dev.out "$base"/window_start; mkdir -p "$nest"; cd "$nest"
 echo "indexing $tok on $chain, last $days days (~$blocks blocks), events $evs, public RPCs"
 initrpc=(); [ "$chain" = "arbitrum-one" ] && initrpc=(--rpc "${tips%% *}")
-nuthatch init "$tok" --chain "$chain" "${initrpc[@]}" > "$base/init.log" 2>&1 || { tail -5 "$base/init.log"; exit 1; }
+nuthatch init "$tok" --chain "$chain" ${initrpc[@]+"${initrpc[@]}"} > "$base/init.log" 2>&1 || { tail -5 "$base/init.log"; exit 1; }
 evlist=$(echo "$evs" | awk -F, '{for(i=1;i<=NF;i++) printf "%s\"%s\"", (i>1?", ":""), $i}')
 echo "events = [$evlist]" >> nuthatch.toml
 alias=$(awk -F'"' '/^alias/{print $2; exit}' nuthatch.toml); first_ev=${evs%%,*}
@@ -105,7 +107,7 @@ s=$(now)
 while :; do   # caught up = provenance.as_of within $tol blocks of the tip seen at start
   a=$(curl -sf -G "http://127.0.0.1:$port/sql" --data-urlencode "q=select count(*) n from \"$table\"" 2>/dev/null || true)
   if [ -n "$a" ] && [ "$(jq '.provenance.as_of // 0' <<<"$a")" -ge $((tip-tol)) ]; then break; fi
-  [ $(( $(now) - s )) -gt 240000 ] && { echo "backfill cap (240s) hit; try fewer days"; nuthatch stop >/dev/null 2>&1; exit 2; }
+  [ $(( $(now) - s )) -gt 240000 ] && { echo "backfill cap (240s) hit; requested $days days is incomplete. Do not answer from partial rows."; printf "Retry from a fresh nest: bash %q prepare %q 1 %q %q\n" "$here/query.sh" "$tok" "$chain" "$evs"; echo "The retry covers approximately one day only, not the original window."; nuthatch stop >/dev/null 2>&1 || true; exit 2; }
   sleep 0.25
 done
 # decimals() (selector 0x313ce567) from the same RPC; fall back to 18 if the call fails or looks wrong.
@@ -123,6 +125,8 @@ for e in ${evs//,/ }; do   # one count per event, not only the first
   else n=$(curl -sf -G "http://127.0.0.1:$port/sql" --data-urlencode "q=select count(*) n from \"$t\"" 2>/dev/null | jq '.rows[0].n' 2>/dev/null || true); fi
   counts="$counts${counts:+, }${n:-?} $e"
 done
+echo "COVERAGE: requested $days days (~$blocks blocks); start block $wstart; indexed through $(jq -r '.provenance.as_of' <<<"$a"); reference tip $tip (tolerance $tol blocks). Approximate window, not full history." > "$base/coverage"
+cat "$base/coverage"
 echo "indexed $counts rows in $(( ($(now)-T0)/1000 )) s"
 if [ "$first_ev" != "Transfer" ]; then
   cat <<EOT
@@ -139,7 +143,7 @@ TABLE   "$table"  columns: block_number, block_timestamp (unix s), "from", "to" 
 VIEWS   buyers(buyer, transfers_in, received_raw, first_ts, last_ts)  recipients, mints excluded
         net_position(addr, net_raw)                                    received minus sent in the window (not a balance)
 NOTES   *_raw are exact decimal text: ORDER BY CAST(received_raw AS DECIMAL(38,0)). Divide by 10^decimals (this token: $dec) for tokens.
-        "buyer" = recipient of Transfers; routers/pools/exchanges appear too. Window is $days days, not full history.
+        "buyer" = recipient of Transfers; routers/pools/exchanges appear too. Window is approximately $days days, not full history.
         Write ONE read-only SELECT, run: $here/query.sh sql "<SELECT ...>"
 
 DEFAULT ANSWER: top 10 accumulators (net_position) in the window
