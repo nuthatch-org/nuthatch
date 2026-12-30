@@ -6,5 +6,6 @@
 
 pub mod abi;
 pub mod fast_hex;
+pub mod reencode;
 pub mod registry;
 pub mod rpc;

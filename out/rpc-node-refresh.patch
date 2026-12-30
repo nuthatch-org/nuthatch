@@ -1,0 +1,1351 @@
+diff --git a/core/src/cursor.rs b/core/src/cursor.rs
+index 47b4b762..33fba1ca 100644
+--- a/core/src/cursor.rs
++++ b/core/src/cursor.rs
+@@ -491,6 +491,10 @@ pub async fn process_window<E: WindowEntity>(
+             logs,
+             &empty_ts,
+         );
++        // Before the window commits, so no reader sees the blocks without the marker (#3277).
++        if !undecoded.is_empty() {
++            store.set_meta(crate::redb_store::UNDECODED_KEY, "1")?;
++        }
+         // Rows below the cursor are the refetched tail (#1144). Any the store already holds have
+         // already been folded into every view and entity; folding them again would double-count, so
+         // they are dropped here, before the fold, and only the rows the first answer missed go on.
+diff --git a/core/src/redb_store.rs b/core/src/redb_store.rs
+index 38d520b5..45bd2266 100644
+--- a/core/src/redb_store.rs
++++ b/core/src/redb_store.rs
+@@ -414,6 +414,8 @@ pub const IDENTITY_FORMULA: &str = "3";
+ /// What the store's data covers beyond its decode, as JSON: chain, contracts and their start blocks,
+ /// factories, extraction (#1420).
+ pub const COVERAGE_KEY: &str = "indexed_coverage";
++/// Set once a log matched a declared event and did not decode, so was never stored (#3277).
++pub const UNDECODED_KEY: &str = "undecoded_logs";
+ /// Which parameter positions of each event table were indexed when the data was written (#2157).
+ /// The registry hash cannot see a swap of indexed positions at the same arity.
+ pub const INDEXED_LAYOUT_KEY: &str = "indexed_layout";
+diff --git a/decode/src/lib.rs b/decode/src/lib.rs
+index c9aff0b7..f9ceae6d 100644
+--- a/decode/src/lib.rs
++++ b/decode/src/lib.rs
+@@ -6,5 +6,6 @@
+ 
+ pub mod abi;
+ pub mod fast_hex;
++pub mod reencode;
+ pub mod registry;
+ pub mod rpc;
+diff --git a/decode/src/reencode.rs b/decode/src/reencode.rs
+new file mode 100644
+index 00000000..ba7e207b
+--- /dev/null
++++ b/decode/src/reencode.rs
+@@ -0,0 +1,179 @@
++//! A decoded row back to the log it came from (#3277): `topics` and `data` are not stored, so they
++//! are re-encoded from the typed params in canonical ABI form.
++//!
++//! Canonical is what Solidity and Vyper emit. A contract that hand-writes a non-canonical log (dirty
++//! high bits, trailing bytes) is re-encoded in canonical form, which is not byte-for-byte its own.
++
++use alloy_dyn_abi::DynSolValue;
++use alloy_primitives::{Address, B256, I256, U256};
++use serde_json::Value as Json;
++
++use crate::registry::EventDecoder;
++
++impl EventDecoder {
++    /// Whether every param of this event can be re-encoded exactly from its stored value. Arrays and
++    /// tuples in `data` are not, and neither is `function`.
++    pub fn reencodable(&self) -> bool {
++        self.columns.iter().all(|c| {
++            // An indexed dynamic value is stored as the topic's own hash.
++            (c.indexed && c.kind == crate::registry::StorageKind::Hash32)
++                || zero(&c.sol_type).is_some()
++        })
++    }
++
++    /// The `(topics, data)` of a stored row of this event's table, or `None` where they cannot be
++    /// rebuilt exactly.
++    pub fn raw_log(&self, row: &Json) -> Option<(Vec<B256>, Vec<u8>)> {
++        let mut topics = vec![self.topic0];
++        let mut body = Vec::new();
++        for c in &self.columns {
++            let stored = row.get(&c.name)?;
++            if c.indexed && c.kind == crate::registry::StorageKind::Hash32 {
++                topics.push(stored.as_str()?.parse().ok()?);
++                continue;
++            }
++            let value = parse(&c.sol_type, stored)?;
++            if c.indexed {
++                topics.push(B256::try_from(value.abi_encode().as_slice()).ok()?);
++            } else {
++                body.push(value);
++            }
++        }
++        let data = if body.is_empty() {
++            Vec::new()
++        } else {
++            DynSolValue::Tuple(body).abi_encode_params()
++        };
++        Some((topics, data))
++    }
++}
++
++/// The width of `uintN`/`intN` after its prefix.
++fn width(rest: &str) -> Option<usize> {
++    let bits = if rest.is_empty() {
++        256
++    } else {
++        rest.parse().ok()?
++    };
++    (bits > 0 && bits <= 256 && bits % 8 == 0).then_some(bits)
++}
++
++/// A value of each supported type, `None` for every other.
++fn zero(ty: &str) -> Option<DynSolValue> {
++    Some(match ty {
++        "address" => DynSolValue::Address(Address::ZERO),
++        "bool" => DynSolValue::Bool(false),
++        "string" => DynSolValue::String(String::new()),
++        "bytes" => DynSolValue::Bytes(Vec::new()),
++        _ if ty.ends_with(']') => return None,
++        _ => {
++            if let Some(rest) = ty.strip_prefix("uint") {
++                DynSolValue::Uint(U256::ZERO, width(rest)?)
++            } else if let Some(rest) = ty.strip_prefix("int") {
++                DynSolValue::Int(I256::ZERO, width(rest)?)
++            } else {
++                let n: usize = ty.strip_prefix("bytes")?.parse().ok()?;
++                (1..=32)
++                    .contains(&n)
++                    .then_some(DynSolValue::FixedBytes(B256::ZERO, n))?
++            }
++        }
++    })
++}
++
++/// A stored value (a JSON value from the hot store, or text from a sealed segment) as type `ty`.
++fn parse(ty: &str, stored: &Json) -> Option<DynSolValue> {
++    let text = match stored {
++        Json::String(s) => s.clone(),
++        Json::Number(n) => n.to_string(),
++        Json::Bool(b) => b.to_string(),
++        _ => return None,
++    };
++    let hex = || alloy_primitives::hex::decode(&text).ok();
++    Some(match zero(ty)? {
++        DynSolValue::Address(_) => DynSolValue::Address(text.parse().ok()?),
++        DynSolValue::Bool(_) => DynSolValue::Bool(text.parse().ok()?),
++        // Decoding replaced any invalid UTF-8, so the original bytes are gone.
++        DynSolValue::String(_) if text.contains('\u{fffd}') => return None,
++        DynSolValue::String(_) => DynSolValue::String(text.clone()),
++        DynSolValue::Bytes(_) => DynSolValue::Bytes(hex()?),
++        DynSolValue::Uint(_, bits) => {
++            DynSolValue::Uint(U256::from_str_radix(&text, 10).ok()?, bits)
++        }
++        DynSolValue::Int(_, bits) => DynSolValue::Int(text.parse().ok()?, bits),
++        DynSolValue::FixedBytes(_, n) => {
++            let raw = hex().filter(|r| r.len() == n)?;
++            let mut word = B256::ZERO;
++            word[..n].copy_from_slice(&raw);
++            DynSolValue::FixedBytes(word, n)
++        }
++        _ => return None,
++    })
++}
++
++#[cfg(test)]
++mod tests {
++    use crate::registry::{ContractSpec, DecodeRegistry};
++    use crate::rpc::Log;
++    use alloy_dyn_abi::DynSolValue;
++    use alloy_primitives::{keccak256, Address, B256, I256, U256};
++
++    fn registry(event: &str) -> DecodeRegistry {
++        DecodeRegistry::build(vec![ContractSpec {
++            alias: "c".into(),
++            address: Address::repeat_byte(0x11),
++            abi: alloy_json_abi::JsonAbi::parse([event]).unwrap(),
++            events: Vec::new(),
++        }])
++        .unwrap()
++    }
++
++    #[test]
++    fn a_stored_row_re_encodes_to_the_log_it_came_from() {
++        let reg = registry(
++            "event E(address indexed a, int24 indexed t, string indexed tag, uint256 big, \
++             int128 neg, uint64 small, bool flag, bytes4 sel, string name, bytes blob)",
++        );
++        let dec = reg.tables()[0];
++        let topics = vec![
++            dec.topic0,
++            B256::left_padding_from(&[0x22; 20]),
++            B256::from(I256::try_from(-7).unwrap().to_be_bytes::<32>()),
++            keccak256("tag"),
++        ];
++        let mut sel = B256::ZERO;
++        sel[..4].copy_from_slice(&[1, 2, 3, 4]);
++        let data = DynSolValue::Tuple(vec![
++            DynSolValue::Uint(U256::MAX, 256),
++            DynSolValue::Int(I256::try_from(-5).unwrap(), 128),
++            DynSolValue::Uint(U256::from(9), 64),
++            DynSolValue::Bool(true),
++            DynSolValue::FixedBytes(sel, 4),
++            DynSolValue::String("héllo".into()),
++            DynSolValue::Bytes(vec![0xab; 40]),
++        ])
++        .abi_encode_params();
++        let log = Log {
++            address: format!("{:#x}", dec.contract),
++            topics: topics.iter().map(|t| format!("{t:#x}")).collect(),
++            data: format!("0x{}", hex::encode(&data)),
++            block_number: 5,
++            block_hash: "0x01".into(),
++            tx_hash: "0x02".into(),
++            log_index: 3,
++            tx_index: None,
++        };
++        let row = reg.decode(&log).unwrap().unwrap().to_json();
++        assert!(dec.reencodable());
++        assert_eq!(dec.raw_log(&row), Some((topics, data)));
++    }
++
++    #[test]
++    fn arrays_and_lossy_strings_are_not_re_encoded() {
++        assert!(!registry("event E(uint256[] xs)").tables()[0].reencodable());
++        assert!(!registry("event E((uint256,bool) t)").tables()[0].reencodable());
++        let reg = registry("event E(string s)");
++        let row = serde_json::json!({ "s": "a\u{fffd}b" });
++        assert_eq!(reg.tables()[0].raw_log(&row), None);
++    }
++}
+diff --git a/docs/CHANGELOG.md b/docs/CHANGELOG.md
+index 08ee3138..3bbf8620 100644
+--- a/docs/CHANGELOG.md
++++ b/docs/CHANGELOG.md
+@@ -2,6 +2,9 @@
+ 
+ ## Unreleased
+ 
++- `POST /rpc`, off unless `NUTHATCH_NODE_RPC=1`: a JSON-RPC endpoint a wallet app can add as its node.
++  `eth_getLogs` is answered from the nest when the nest can prove the answer complete; everything else
++  is forwarded to the nest's RPC (#3277).
+ - `scripts/pgo-build.sh` makes an opt-in profile-guided `dist` build, trained offline. Release binaries
+   are unchanged; figures are in `docs/bench/pgo.md` (#3427).
+ - Run through `npx -y nuthatch-indexer`, the commands quoted in errors, `--json`'s `next`, and the
+diff --git a/docs/operators.md b/docs/operators.md
+index 34c58e91..5fb9e189 100644
+--- a/docs/operators.md
++++ b/docs/operators.md
+@@ -1238,8 +1238,45 @@ Per-nest routes. In a runtime they are prefixed: `/<name>/sql`, `/<name>/tables`
+ | `GET /nest` | nest identity and registry hash, and the `undecoded` block `/ready` also carries |
+ | `GET /shape` | capability probe: what this nest can answer (drives adaptive MCP) |
+ | `POST /mcp` | MCP over Streamable HTTP: the query tools of `nuthatch mcp`, never the authoring ones; see [the AI section](#ai-point-a-coding-agent-at-your-data) |
++| `POST /rpc` | off by default; see [using a nest as a wallet's node](#using-a-nest-as-a-wallets-node) |
+ | `GET /_admin/`, `/_admin/events`, `/_admin/config`, `/_admin/storage`, `/_admin/requests` | admin UI (eight tabs since 4.2.1), its event stream, the authored files and limits as JSON with every URL cut to scheme and host and every secret withheld, the sealed catalogue per table (`?table=` for one table's segments), and the last 256 requests served (`?since=<seq>` for those after one): route template, the declared query or entity name when the nest knows it, status, milliseconds and bytes, never SQL text, a query string, a path value or a client address, and not the monitoring reads (`/`, `/health`, `/ready`, `/metrics`, `/_admin*`). Token-gated off-localhost; removable with `--no-admin` |
+ 
++### Using a nest as a wallet's node
++
++`NUTHATCH_NODE_RPC=1 nuthatch dev` adds `POST /rpc` (`/<route>/rpc` on a runtime), which a wallet app
++can be given as an ordinary JSON-RPC node, such as `http://127.0.0.1:8288/rpc`. It is **not an archive
++node**: nuthatch holds no EVM state, so calls, balances, transactions and receipts come from your RPC,
++and a client that labels the endpoint "archive" is reporting that RPC's answer.
++
++`eth_getLogs` is answered from the nest only when all of these hold. Otherwise the whole request is
++forwarded, never answered in part:
++
++- the filter names only addresses listed in `[[contracts]]` (not factory children);
++- it has a topic0, and every listed topic0 is a stored event of every listed address;
++- `fromBlock` and `toBlock` are numbers (or `earliest`) inside what the nest has indexed. `latest` and
++  other tags, an omitted bound and `blockHash` are forwarded;
++- the events carry no array or tuple outside an indexed position;
++- no log has failed to decode in this store;
++- the answer fits the limits `/sql` runs under.
++
++Every other method goes to the nest's RPC unchanged (`dev`'s `--rpc` and `--rpc-fallback` included),
++single or batched, up to 100 per batch (in a batch that is partly answered here, the rest are forwarded one at a time). Each request logs `node rpc: local` or `node rpc: forwarded`
++with its method and range, and counts in `nuthatch_node_rpc_requests_total{route=...}`.
++
++A local answer has two limits:
++
++- `topics` and `data` are not stored. They are re-encoded from the decoded values in canonical ABI
++  form, so a contract that hand-writes a non-canonical log gets the canonical one back.
++- `transactionIndex` is present only where the source that was indexed gave one, and omitted otherwise.
++
++A store indexed by an earlier version did not record decode failures. If `/nest` has ever shown an `undecoded`
++count for it, re-index it before relying on local answers.
++
++Only loopback peers are served, and a request carrying `Forwarded` or `X-Forwarded-For` is refused
++(a proxy that adds neither is not detected). `NUTHATCH_NODE_RPC=all` serves anyone who can reach the port, **which
++lets them spend your RPC allowance**, so put your own authentication in front. A request whose `Origin`
++is a web page on another host is refused, and a mount whose `sql` mode is not `open` serves no `/rpc`.
++
+ **Answers in Arrow** (RFC-0079). JSON is the default and is unchanged; Arrow is asked for:
+ 
+ ```sh
+diff --git a/src/config.rs b/src/config.rs
+index 2be1523a..8e6a4231 100644
+--- a/src/config.rs
++++ b/src/config.rs
+@@ -77,6 +77,9 @@ pub struct Config {
+     /// string.
+     #[serde(skip)]
+     pub state_rpc_urls: Vec<String>,
++    /// `dev`'s whole RPC pool, `--rpc` and `--rpc-fallback` included, for `/rpc` to forward to.
++    #[serde(skip)]
++    pub node_rpc_urls: Vec<String>,
+     /// The `serve` role: reads a store and sealed segments something else wrote, samples no calls and
+     /// seals nothing, so it has no use for an archive endpoint and must not be refused for lacking
+     /// one (#1167: `serve` over a `[[calls]]` nest exited telling the operator to pass a flag it does
+@@ -500,6 +503,7 @@ impl Config {
+         let v1: V1 = toml::from_str(raw)?;
+         Ok(Config {
+             state_rpc_urls: Vec::new(),
++            node_rpc_urls: Vec::new(),
+             read_only_role: false,
+             freshness: Default::default(),
+             ipfs_window_deadline: crate::ipfs_resolve::WINDOW_DEADLINE,
+@@ -830,6 +834,7 @@ mod tests {
+     fn roundtrips_a_v2_file() {
+         let cfg = Config {
+             state_rpc_urls: Vec::new(),
++            node_rpc_urls: Vec::new(),
+             read_only_role: false,
+             freshness: Default::default(),
+             ipfs_window_deadline: crate::ipfs_resolve::WINDOW_DEADLINE,
+diff --git a/src/indexer.rs b/src/indexer.rs
+index 2e626609..4722659c 100644
+--- a/src/indexer.rs
++++ b/src/indexer.rs
+@@ -194,6 +194,8 @@ fn ensure_listen_free(listen: &str) -> Result<()> {
+ fn apply_dev_args(config: &mut Config, args: &DevArgs) {
+     // RFC-0023 tier 3's archive endpoints.
+     config.state_rpc_urls = args.state_rpc.clone();
++    config.node_rpc_urls = crate::rpc::select_rpcs(&args.rpc, config.nest.rpc_urls.clone());
++    config.node_rpc_urls.extend(args.rpc_fallback.clone());
+     config.ipfs_gateways = args.ipfs.clone();
+     // The freshness dial (RFC-0040): an operator's cadence is not the nest's identity.
+     config.freshness =
+@@ -4020,6 +4022,7 @@ async fn build_nest(
+         // Set by `spawn_runtime` for a co-tenanted nest; a solo `dev` nest has no mounts health surface.
+         runtime_health: None,
+         address_history: None,
++        node: crate::node_rpc::Node::from_env(config, registry.clone()).map(Arc::new),
+         snapshots: Some(nest.publisher.snapshots.clone()),
+         isolation: None,
+         sync: None,
+@@ -6495,6 +6498,9 @@ pub async fn backfill_direct_pipelined_with(
+             .collect();
+         if let Some(store) = extras.store {
+             record_tx_indexes(store, fetch_from, w_to, &rows)?;
++            if !undecoded.is_empty() {
++                store.set_meta(crate::store::UNDECODED_KEY, "1")?;
++            }
+         }
+         if !final_pass {
+             note_undecoded(
+@@ -7060,6 +7066,9 @@ pub async fn backfill_direct_factory_with(
+         let (mut rows, found, undecoded) = decoded;
+         if let Some(store) = extras.store {
+             record_tx_indexes(store, fetch_from, chunk_to, &rows)?;
++            if !undecoded.is_empty() {
++                store.set_meta(crate::store::UNDECODED_KEY, "1")?;
++            }
+         }
+         if !final_pass {
+             note_undecoded(
+diff --git a/src/lib.rs b/src/lib.rs
+index 87ba3ddf..57db39d5 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -119,6 +119,7 @@ pub mod migrate;
+ pub mod mount_jobs;
+ /// RFC-0080 §5.6: `[mounts.sync]`, what a client may ask of a mount's shapes.
+ pub mod mount_sync;
++pub mod node_rpc;
+ pub mod offchain;
+ pub mod pack;
+ /// The Postgres hot store (RFC-0022 slice 2). Feature-gated so the default build stays a single
+diff --git a/src/node_rpc.rs b/src/node_rpc.rs
+new file mode 100644
+index 00000000..dc392359
+--- /dev/null
++++ b/src/node_rpc.rs
+@@ -0,0 +1,497 @@
++//! `POST /rpc` (#3277): an Ethereum JSON-RPC endpoint a wallet app can add as its node. Opt-in with
++//! `NUTHATCH_NODE_RPC`; without it the route does not exist.
++//!
++//! `eth_getLogs` is answered from the nest when the nest can prove the answer is complete, and every
++//! other request goes to the operator's upstream RPC unchanged. **Anything in doubt is forwarded**:
++//! a partial or empty local answer would be read as "there is nothing there".
++
++use std::collections::BTreeSet;
++use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
++use std::sync::Arc;
++use std::time::Duration;
++
++use axum::body::Bytes;
++use axum::extract::State;
++use axum::http::{header, HeaderMap, StatusCode};
++use axum::response::{IntoResponse, Response};
++use serde_json::{json, Value};
++
++use crate::registry::{DecodeRegistry, EventDecoder};
++use crate::serve::AppState;
++
++/// `1` serves loopback peers only; `all` serves any peer that can reach the port.
++pub const ENV: &str = "NUTHATCH_NODE_RPC";
++const MAX_BATCH: usize = 100;
++/// The largest upstream answer relayed, so a huge one cannot exceed the cursor's memory budget.
++const MAX_UPSTREAM_BYTES: usize = 32 << 20;
++
++/// What the route needs beyond [`AppState`], built once per nest.
++pub struct Node {
++    upstream: Vec<String>,
++    http: reqwest::Client,
++    registry: Arc<DecodeRegistry>,
++    /// Each configured contract's address, lowercased, with its `start_block`.
++    contracts: Vec<(String, u64)>,
++    any_peer: bool,
++    local: AtomicU64,
++    forwarded: AtomicU64,
++}
++
++impl Node {
++    /// `None` unless [`ENV`] asks for the route and there is an upstream to forward to.
++    pub fn from_env(config: &crate::config::Config, registry: Arc<DecodeRegistry>) -> Option<Node> {
++        let any_peer = match std::env::var(ENV).ok()?.as_str() {
++            "1" => false,
++            "all" => true,
++            "" | "0" => return None,
++            other => {
++                tracing::warn!("{ENV}={other}: want 1 or all; /rpc stays off");
++                return None;
++            }
++        };
++        let upstream = if config.node_rpc_urls.is_empty() {
++            crate::rpc::select_rpcs(&[], config.nest.rpc_urls.clone())
++        } else {
++            config.node_rpc_urls.clone()
++        };
++        if upstream.is_empty() {
++            tracing::warn!("{ENV} is set but this nest has no RPC to forward to; /rpc stays off");
++            return None;
++        }
++        let contracts = config
++            .contracts
++            .iter()
++            .map(|c| (c.address.to_lowercase(), c.start_block.unwrap_or(0)))
++            .collect();
++        Self::new(upstream, registry, contracts, any_peer)
++    }
++
++    pub fn new(
++        upstream: Vec<String>,
++        registry: Arc<DecodeRegistry>,
++        contracts: Vec<(String, u64)>,
++        any_peer: bool,
++    ) -> Option<Node> {
++        let http = reqwest::Client::builder()
++            .user_agent("nuthatch")
++            .connect_timeout(Duration::from_secs(3))
++            .timeout(Duration::from_secs(30))
++            .redirect(reqwest::redirect::Policy::none())
++            .build()
++            .ok()?;
++        Some(Node {
++            upstream,
++            http,
++            registry,
++            contracts,
++            any_peer,
++            local: AtomicU64::new(0),
++            forwarded: AtomicU64::new(0),
++        })
++    }
++
++    /// The `/metrics` lines, present only while the route is on.
++    pub fn metrics(&self) -> String {
++        format!(
++            "# HELP nuthatch_node_rpc_requests_total JSON-RPC requests on /rpc, by who answered.\n\
++             # TYPE nuthatch_node_rpc_requests_total counter\n\
++             nuthatch_node_rpc_requests_total{{route=\"local\"}} {}\n\
++             nuthatch_node_rpc_requests_total{{route=\"forwarded\"}} {}\n",
++            self.local.load(Relaxed),
++            self.forwarded.load(Relaxed)
++        )
++    }
++
++    /// Count and log one request. `range` is the filter's own block bounds, for `eth_getLogs`.
++    fn note(&self, request: &Value, local: bool) {
++        let (counter, route) = if local {
++            (&self.local, "local")
++        } else {
++            (&self.forwarded, "forwarded")
++        };
++        counter.fetch_add(1, Relaxed);
++        let method: String = request["method"]
++            .as_str()
++            .unwrap_or("?")
++            .chars()
++            .take(64)
++            .collect();
++        let range = (method == "eth_getLogs").then(|| {
++            let bound = |k: &str| {
++                let v = request["params"][0][k].to_string();
++                v.chars().take(20).collect::<String>()
++            };
++            format!("{}..{}", bound("fromBlock"), bound("toBlock"))
++        });
++        tracing::info!(
++            method = %method.escape_default(),
++            range = range.as_deref().unwrap_or("-"),
++            "node rpc: {route}"
++        );
++    }
++
++    /// Send `body` to the first upstream that answers it. Errors never name a URL: it may hold a key.
++    async fn forward(&self, body: Bytes) -> Result<(StatusCode, Vec<u8>), &'static str> {
++        let mut last = "upstream unreachable";
++        for url in &self.upstream {
++            let sent = self
++                .http
++                .post(url)
++                .header(header::CONTENT_TYPE, "application/json")
++                .body(body.clone())
++                .send()
++                .await;
++            let mut answer = match sent {
++                Ok(a) => a,
++                Err(_) => continue,
++            };
++            let status = answer.status();
++            if status.as_u16() == 429 || status.is_server_error() {
++                last = "upstream refused the request";
++                continue;
++            }
++            let mut out = Vec::new();
++            loop {
++                match answer.chunk().await {
++                    Ok(Some(c)) if out.len() + c.len() <= MAX_UPSTREAM_BYTES => {
++                        out.extend_from_slice(&c)
++                    }
++                    Ok(Some(_)) => return Err("upstream answer is too large to relay"),
++                    Ok(None) => return Ok((status, out)),
++                    Err(_) => return Err("upstream connection failed mid-answer"),
++                }
++            }
++        }
++        Err(last)
++    }
++
++    /// One request of a batch, forwarded on its own. `None` for a notification with no answer.
++    async fn forward_one(&self, request: &Value) -> Option<Value> {
++        let answer = match self.forward(request.to_string().into()).await {
++            Ok((_, body)) => {
++                serde_json::from_slice(&body).map_err(|_| "upstream answer is not JSON")
++            }
++            Err(e) => Err(e),
++        };
++        match (answer, request.get("id")) {
++            (_, None) => None,
++            (Ok(v), _) => Some(v),
++            (Err(e), Some(id)) => Some(failure(id.clone(), -32603, e)),
++        }
++    }
++
++    /// The answer to `request` from the nest, or `None` to forward it.
++    async fn local(&self, s: &AppState, request: &Value) -> Option<Value> {
++        if request["method"] != "eth_getLogs" {
++            return None;
++        }
++        let id = request.get("id")?;
++        let filter = Filter::parse(request.get("params")?)?;
++        let logs = self.logs(s, &filter).await?;
++        Some(json!({ "jsonrpc": "2.0", "id": id, "result": logs }))
++    }
++
++    async fn logs(&self, s: &AppState, filter: &Filter) -> Option<Vec<Value>> {
++        // Every (address, topic0) pair must be a stored event: an address may emit any listed topic.
++        let tables = self.registry.tables();
++        let mut wanted: Vec<&EventDecoder> = Vec::new();
++        let mut floor = 0;
++        for address in &filter.addresses {
++            let starts = self.contracts.iter().filter(|(a, _)| a == address);
++            floor = floor.max(starts.map(|(_, start)| *start).min()?);
++            for topic0 in filter.topics.first()? {
++                let before = wanted.len();
++                wanted.extend(tables.iter().copied().filter(|d| {
++                    format!("{:#x}", d.contract) == *address
++                        && format!("{:#x}", d.topic0) == *topic0
++                }));
++                if wanted.len() == before || !wanted[before..].iter().all(|d| d.reencodable()) {
++                    return None;
++                }
++            }
++        }
++        let meta = |key: &str| s.store.get_meta(key).ok().flatten();
++        let block = |key: &str| meta(key).and_then(|v| v.parse::<u64>().ok());
++        // A log that matched a declared event and did not decode was never stored.
++        if meta(crate::store::UNDECODED_KEY).is_some() {
++            return None;
++        }
++        floor = floor.max(block("start_block")?);
++        if filter.from < floor || filter.to > block("last_block")? {
++            return None;
++        }
++        let generation = s.store.rows_generation();
++        let queries = wanted
++            .iter()
++            .map(|d| {
++                format!(
++                    "SELECT * FROM \"{}\" WHERE block_number BETWEEN {} AND {}",
++                    d.table.replace('"', "\"\""),
++                    filter.from,
++                    filter.to
++                )
++            })
++            .collect();
++        let answers = crate::serve::complete_rows(s, queries).await?;
++        let indexes = s.store.tx_indexes_in(filter.from, filter.to).ok()?;
++        // A commit or rollback during the read could leave it short of blocks.
++        if s.store.rows_generation() != generation || filter.to > block("last_block")? {
++            return None;
++        }
++        let mut logs = std::collections::BTreeMap::new();
++        for (decoder, rows) in wanted.iter().zip(answers) {
++            for row in rows {
++                let number = |k: &str| match &row[k] {
++                    Value::Number(n) => n.as_u64(),
++                    v => v.as_str()?.parse::<u64>().ok(),
++                };
++                let (at, index) = (number("block_number")?, number("log_index")?);
++                let (topics, data) = decoder.raw_log(&row)?;
++                let topics: Vec<String> = topics.iter().map(|t| format!("{t:#x}")).collect();
++                if !filter.matches(&topics) {
++                    continue;
++                }
++                let mut log = json!({
++                    "address": format!("{:#x}", decoder.contract),
++                    "topics": topics,
++                    "data": format!("0x{}", hex::encode(data)),
++                    "blockNumber": format!("{at:#x}"),
++                    "blockHash": row["block_hash"].as_str()?,
++                    "transactionHash": row["tx_hash"].as_str()?,
++                    "logIndex": format!("{index:#x}"),
++                    "removed": false,
++                });
++                // Omitted where no source gave it: never invented.
++                if let Some(tx) = indexes.get(&(at, index)) {
++                    log["transactionIndex"] = json!(format!("{tx:#x}"));
++                }
++                logs.insert((at, index), log);
++            }
++        }
++        Some(logs.into_values().collect())
++    }
++}
++
++/// An `eth_getLogs` filter the nest can reason about.
++#[derive(Debug, PartialEq)]
++struct Filter {
++    addresses: BTreeSet<String>,
++    /// Per position, the accepted values; empty is a wildcard.
++    topics: Vec<Vec<String>>,
++    from: u64,
++    to: u64,
++}
++
++impl Filter {
++    /// `None` for anything but explicit addresses, a topic0 and two numbered bounds: a tag like
++    /// `latest` means the chain's head, which only the upstream knows.
++    fn parse(params: &Value) -> Option<Filter> {
++        let [filter] = params.as_array()?.as_slice() else {
++            return None;
++        };
++        let filter = filter.as_object()?;
++        let known = ["address", "topics", "fromBlock", "toBlock"];
++        if !filter.keys().all(|k| known.contains(&k.as_str())) {
++            return None;
++        }
++        let one_or_many = |v: &Value, digits: usize| -> Option<Vec<String>> {
++            let list = match v {
++                Value::Null => return Some(Vec::new()),
++                Value::Array(list) => list.iter().collect(),
++                one => vec![one],
++            };
++            list.into_iter()
++                .map(|v| {
++                    let v = v.as_str()?.to_ascii_lowercase();
++                    let hex = v.strip_prefix("0x")?;
++                    (hex.len() == digits && hex.bytes().all(|b| b.is_ascii_hexdigit())).then_some(v)
++                })
++                .collect()
++        };
++        let block = |k: &str| -> Option<u64> {
++            match filter.get(k)?.as_str()? {
++                "earliest" => Some(0),
++                v => u64::from_str_radix(v.strip_prefix("0x")?, 16).ok(),
++            }
++        };
++        let addresses: BTreeSet<String> = one_or_many(filter.get("address")?, 40)?
++            .into_iter()
++            .collect();
++        let topics: Vec<Vec<String>> = filter
++            .get("topics")?
++            .as_array()?
++            .iter()
++            .map(|t| one_or_many(t, 64))
++            .collect::<Option<_>>()?;
++        let (from, to) = (block("fromBlock")?, block("toBlock")?);
++        let answerable = !addresses.is_empty()
++            && topics.len() <= 4
++            && topics.first().is_some_and(|t| !t.is_empty())
++            && from <= to;
++        answerable.then_some(Filter {
++            addresses,
++            topics,
++            from,
++            to,
++        })
++    }
++
++    fn matches(&self, topics: &[String]) -> bool {
++        self.topics
++            .iter()
++            .enumerate()
++            .all(|(i, want)| want.is_empty() || topics.get(i).is_some_and(|t| want.contains(t)))
++    }
++}
++
++fn failure(id: Value, code: i64, message: &str) -> Value {
++    json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
++}
++
++fn reply(status: StatusCode, body: Vec<u8>) -> Response {
++    (status, [(header::CONTENT_TYPE, "application/json")], body).into_response()
++}
++
++fn refuse(status: StatusCode, message: &str) -> Response {
++    let body = failure(Value::Null, -32600, message);
++    reply(status, body.to_string().into_bytes())
++}
++
++/// A web page on another site must not spend the operator's RPC key through their own browser.
++fn foreign_page(headers: &HeaderMap) -> bool {
++    let Some(origin) = headers.get(header::ORIGIN) else {
++        return false;
++    };
++    let Ok(origin) = origin.to_str() else {
++        return true;
++    };
++    let Ok(url) = reqwest::Url::parse(origin) else {
++        return true;
++    };
++    matches!(url.scheme(), "http" | "https")
++        && !matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
++}
++
++pub(crate) async fn handle(
++    State(s): State<AppState>,
++    peer: Option<axum::Extension<crate::serve::Peer>>,
++    headers: HeaderMap,
++    body: Bytes,
++) -> Response {
++    let Some(node) = s.node.clone() else {
++        return StatusCode::NOT_FOUND.into_response();
++    };
++    // A proxy on this host connects from loopback on behalf of anyone.
++    let proxied = ["forwarded", "x-forwarded-for"]
++        .iter()
++        .any(|h| headers.contains_key(*h));
++    let loopback = peer.is_some_and(|p| p.0 .0.ip().to_canonical().is_loopback());
++    if !node.any_peer && (proxied || !loopback) {
++        return refuse(
++            StatusCode::FORBIDDEN,
++            "/rpc serves loopback peers only; NUTHATCH_NODE_RPC=all opens it",
++        );
++    }
++    if foreign_page(&headers) {
++        return refuse(StatusCode::FORBIDDEN, "/rpc does not serve web pages");
++    }
++    // A mount restricted to named queries does not hand out its rows by another door (RFC-0034).
++    if !s.surface.free_form_allowed() {
++        return refuse(StatusCode::FORBIDDEN, "this mount does not serve /rpc");
++    }
++    let Ok(parsed) = serde_json::from_slice::<Value>(&body) else {
++        let body = failure(Value::Null, -32700, "parse error");
++        return reply(StatusCode::OK, body.to_string().into_bytes());
++    };
++    let Some(batch) = parsed.as_array() else {
++        let local = node.local(&s, &parsed).await;
++        node.note(&parsed, local.is_some());
++        return match local {
++            Some(answer) => reply(StatusCode::OK, answer.to_string().into_bytes()),
++            None => relay(&node, body, parsed.get("id")).await,
++        };
++    };
++    if batch.len() > MAX_BATCH {
++        return refuse(StatusCode::OK, "batch is larger than 100 requests");
++    }
++    let mut local = Vec::with_capacity(batch.len());
++    for request in batch {
++        let answer = node.local(&s, request).await;
++        node.note(request, answer.is_some());
++        local.push(answer);
++    }
++    // Nothing held here: the upstream gets the batch exactly as it was sent.
++    if local.iter().all(Option::is_none) {
++        return relay(&node, body, Some(&Value::Null)).await;
++    }
++    let mut answers = Vec::with_capacity(batch.len());
++    let mut bytes = 0;
++    for (request, local) in batch.iter().zip(local) {
++        let answer = match local {
++            Some(a) => Some(a),
++            None => node.forward_one(request).await,
++        };
++        if let Some(a) = answer {
++            let text = a.to_string();
++            bytes += text.len();
++            if bytes > MAX_UPSTREAM_BYTES {
++                return refuse(StatusCode::OK, "batch answer is too large");
++            }
++            answers.push(text);
++        }
++    }
++    reply(
++        StatusCode::OK,
++        format!("[{}]", answers.join(",")).into_bytes(),
++    )
++}
++
++async fn relay(node: &Node, body: Bytes, id: Option<&Value>) -> Response {
++    match node.forward(body).await {
++        Ok((status, answer)) => reply(status, answer),
++        Err(e) => {
++            let body = failure(id.cloned().unwrap_or(Value::Null), -32603, e);
++            reply(StatusCode::OK, body.to_string().into_bytes())
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn only_a_bounded_explicit_filter_is_answerable() {
++        let address = format!("0x{}", "11".repeat(20));
++        let topic = format!("0x{}", "22".repeat(32));
++        let ok =
++            json!({ "address": address, "topics": [topic], "fromBlock": "0x1", "toBlock": "0x2" });
++        assert!(Filter::parse(&json!([ok])).is_some());
++        for (key, value) in [
++            ("toBlock", json!("latest")),
++            ("fromBlock", json!("0x3")),
++            ("address", json!([])),
++            ("topics", json!([])),
++            ("topics", json!([null, topic])),
++            ("blockHash", json!(topic)),
++        ] {
++            let mut bad = ok.clone();
++            bad[key] = value;
++            assert_eq!(Filter::parse(&json!([bad])), None, "{key}");
++        }
++    }
++
++    #[test]
++    fn later_topic_positions_narrow_the_answer() {
++        let filter = Filter {
++            addresses: BTreeSet::new(),
++            topics: vec![vec!["a".into()], vec![], vec!["c".into()]],
++            from: 0,
++            to: 0,
++        };
++        let topics = |t: &[&str]| t.iter().map(|s| s.to_string()).collect::<Vec<_>>();
++        assert!(filter.matches(&topics(&["a", "x", "c"])));
++        assert!(!filter.matches(&topics(&["a", "x", "d"])));
++        assert!(!filter.matches(&topics(&["a", "x"])));
++    }
++}
+diff --git a/src/project.rs b/src/project.rs
+index 7a1de3a0..c2e37893 100644
+--- a/src/project.rs
++++ b/src/project.rs
+@@ -1071,6 +1071,7 @@ async fn init_from_subgraph(source: &str, args: &InitArgs) -> Result<()> {
+     );
+     let config = Config {
+         state_rpc_urls: Vec::new(),
++        node_rpc_urls: Vec::new(),
+         read_only_role: false,
+         freshness: Default::default(),
+         ipfs_window_deadline: crate::ipfs_resolve::WINDOW_DEADLINE,
+diff --git a/src/reader.rs b/src/reader.rs
+index e22c5ef2..3d63b900 100644
+--- a/src/reader.rs
++++ b/src/reader.rs
+@@ -2119,6 +2119,7 @@ impl Follower {
+             sync: r.sync.clone().map(Arc::new),
+             runtime_health: Some((route.to_string(), health)),
+             address_history: None,
++            node: None,
+             snapshots: None,
+             admin_enabled: false,
+             admin_token: None,
+diff --git a/src/runtime.rs b/src/runtime.rs
+index 0499c613..44ebd8f3 100644
+--- a/src/runtime.rs
++++ b/src/runtime.rs
+@@ -11049,6 +11049,7 @@ mod tests {
+             nid: None,
+             runtime_health: None,
+             address_history: None,
++            node: None,
+             snapshots: None,
+             isolation: None,
+             sync: None,
+diff --git a/src/serve.rs b/src/serve.rs
+index f218375f..98b37330 100644
+--- a/src/serve.rs
++++ b/src/serve.rs
+@@ -274,6 +274,8 @@ const SQL_MAX_QUERY_LEN: usize = 16 * 1024;
+ 
+ #[derive(Clone)]
+ pub struct AppState {
++    /// `POST /rpc` (#3277), `None` unless `NUTHATCH_NODE_RPC` turned it on.
++    pub node: Option<Arc<crate::node_rpc::Node>>,
+     /// The hot store behind [`crate::store::HotStore`] (RFC-0022 slice 1). `Arc<dyn _>` rather than a
+     /// concrete `Store` because serving must not care which backend answers - that is the whole point
+     /// of the seam, and an FE node under RFC-0022 §1 will be handed a Postgres-backed one.
+@@ -586,7 +588,12 @@ pub fn mount_router(backing: SharedNest, label: &str) -> Router {
+             .route("/_admin/storage", get(admin_storage))
+             .route("/_admin/requests", get(admin_requests))
+     };
+-    let routes = admin(sync_server(graph_facade(
++    // #3277: `/rpc` exists only where the operator turned it on.
++    let node_rpc = |r: Router<SharedNest>| match backing.current().node {
++        Some(_) => r.route("/rpc", axum::routing::post(crate::node_rpc::handle)),
++        None => r,
++    };
++    let routes = node_rpc(admin(sync_server(graph_facade(
+         Router::new()
+             .route("/", get(summary))
+             .route("/health", get(|| async { "ok" }))
+@@ -619,7 +626,7 @@ pub fn mount_router(backing: SharedNest, label: &str) -> Router {
+             .route("/nest", get(nest))
+             .route("/shape", get(shape))
+             .route("/api", get(etherscan_api)),
+-    )))
++    ))))
+     .route_layer(axum::middleware::from_fn(crate::cost::layer))
+     // Count every served request for `/metrics` (the operator's billing signal), and keep the last
+     // few for `/_admin/requests` (RFC-0069 G1). The ring belongs to the route set, so a hot swap of
+@@ -1429,12 +1436,17 @@ async fn serve_until(
+             Some(_) = conns.join_next(), if !conns.is_empty() => continue,
+             _ = &mut shutdown => break,
+         };
+-        let (io, _) = tokio::select! {
++        let (io, peer) = tokio::select! {
+             conn = axum::serve::Listener::accept(&mut listener) => conn,
+             _ = &mut shutdown => break,
+         };
++        let service = tower::util::MapRequestLayer::new(move |mut req: axum::http::Request<_>| {
++            req.extensions_mut().insert(Peer(peer));
++            req
++        })
++        .layer(app.clone());
+         let service = hyper_util::service::TowerToHyperService::new(
+-            tower_http::timeout::RequestBodyTimeoutLayer::new(body_timeout).layer(app.clone()),
++            tower_http::timeout::RequestBodyTimeoutLayer::new(body_timeout).layer(service),
+         );
+         let conn = graceful.watch(http.serve_connection(hyper_util::rt::TokioIo::new(io), service));
+         conns.spawn(async move {
+@@ -1455,6 +1467,10 @@ async fn serve_until(
+     conns.shutdown().await;
+ }
+ 
++/// The address a request came from, set on every request by [`serve_until`].
++#[derive(Clone, Copy)]
++pub(crate) struct Peer(pub(crate) std::net::SocketAddr);
++
+ /// Set on every request by [`serve_until`]; resolves once the server has started stopping, which is
+ /// what ends a response that would otherwise never finish.
+ #[derive(Clone)]
+@@ -1585,6 +1601,42 @@ async fn etherscan_api(
+     Json(answer)
+ }
+ 
++/// Each of `queries` over one hot snapshot and the sealed segments, or `None` if any answer might be
++/// short of rows: a refusal, a truncated or degraded result, or a hot tip that could not be read
++/// (#3277). The same admission and guards as `/sql`.
++pub(crate) async fn complete_rows(s: &AppState, queries: Vec<String>) -> Option<Vec<Vec<Value>>> {
++    let permit = admit(s).await.ok()?;
++    let guard = s.query_guard(s.limits.timeout, s.limits.max_rows);
++    let hot_bounds = (s.limits.max_hot_rows, s.limits.max_hot_bytes);
++    let hot_charge = s.hot_charge();
++    let (dir, store, tables) = (s.dir.clone(), s.store.clone(), s.tables.clone());
++    let tenant = s.isolation.clone();
++    crate::cost::spawn_blocking(move || {
++        let _permit = permit;
++        let (snapshot, _held) = charged_hot_rows(store.as_ref(), &hot_charge, hot_bounds).ok()?;
++        let sealed_through = store.sealed_through();
++        queries
++            .iter()
++            .map(|sql| {
++                let out = analytics::isolated(tenant.as_ref(), || {
++                    analytics::query_hot_cold(
++                        &dir,
++                        sql,
++                        guard,
++                        &snapshot.rows,
++                        sealed_through,
++                        &tables,
++                    )
++                })
++                .ok()?;
++                (!out.truncated && out.degraded_tables.is_empty()).then_some(out.rows)
++            })
++            .collect()
++    })
++    .await
++    .ok()?
++}
++
+ /// Which capability-gated surfaces this nest has: a transfer-shaped decoder (the balance view's own
+ /// gate) and whether RFC-0008 compliance is configured.
+ fn nest_gates(s: &AppState) -> crate::semantic::Gates {
+@@ -1793,6 +1845,9 @@ async fn metrics_handler(State(s): State<AppState>, own: Arc<str>) -> impl IntoR
+     body.push_str(&entity_metrics(&s, strict.then_some(&*own)));
+     body.push_str(&snapshot_metrics(&s, strict.then_some(&*own)));
+     body.push_str(&integrity_metrics(&s, strict.then_some(&*own)));
++    if let Some(node) = &s.node {
++        body.push_str(&node.metrics());
++    }
+     (
+         [(
+             axum::http::header::CONTENT_TYPE,
+@@ -8257,6 +8312,7 @@ mod tests {
+             nest_info: Arc::new(json!({ "name": "t" })),
+             runtime_health: None,
+             address_history: None,
++            node: None,
+             snapshots: None,
+             isolation: None,
+             sync: None,
+diff --git a/tests/it.rs b/tests/it.rs
+index a1b45f53..b7fb57c2 100644
+--- a/tests/it.rs
++++ b/tests/it.rs
+@@ -200,6 +200,8 @@ mod mcp_token;
+ mod mutants_check;
+ #[path = "nextest_archives_carry_parity.rs"]
+ mod nextest_archives_carry_parity;
++#[path = "node_rpc.rs"]
++mod node_rpc;
+ #[path = "npm_dist_tag_script.rs"]
+ mod npm_dist_tag_script;
+ #[path = "over_i128_is_reported.rs"]
+diff --git a/tests/node_rpc.rs b/tests/node_rpc.rs
+new file mode 100644
+index 00000000..bf25eb79
+--- /dev/null
++++ b/tests/node_rpc.rs
+@@ -0,0 +1,269 @@
++//! `POST /rpc` (#3277): `eth_getLogs` from the nest's own data only when it is provably complete,
++//! everything else forwarded.
++
++mod common;
++
++use std::sync::{Arc, Mutex};
++
++use common::tape::*;
++use nuthatch::node_rpc::Node;
++use nuthatch::serve::{self, SharedNest};
++use serde_json::{json, Value};
++
++const TIP: u64 = 20;
++const SEALED: u64 = 10;
++const APPROVAL: &str = "0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925";
++
++/// An upstream that fails `eth_getLogs`, answers every other method, and records what it was sent.
++async fn upstream() -> (String, Arc<Mutex<Vec<Value>>>) {
++    let seen = Arc::new(Mutex::new(Vec::new()));
++    let record = seen.clone();
++    let answer = move |axum::Json(body): axum::Json<Value>| {
++        record.lock().unwrap().push(body.clone());
++        let one = |r: &Value| {
++            if r["method"] == "eth_getLogs" {
++                json!({"jsonrpc":"2.0","id":r["id"],"error":{"code":-32000,"message":"no logs here"}})
++            } else {
++                json!({"jsonrpc":"2.0","id":r["id"],"result":"0xabc"})
++            }
++        };
++        let out = match body.as_array() {
++            Some(batch) => Value::Array(batch.iter().map(one).collect()),
++            None => one(&body),
++        };
++        async move { axum::Json(out) }
++    };
++    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
++    let url = format!("http://{}", listener.local_addr().unwrap());
++    let app = axum::Router::new().route("/", axum::routing::post(answer));
++    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
++    (url, seen)
++}
++
++struct Fixture {
++    url: String,
++    http: reqwest::Client,
++    seen: Arc<Mutex<Vec<Value>>>,
++    logs: Vec<nuthatch::rpc::Log>,
++    _ingest: tokio::task::JoinHandle<anyhow::Result<()>>,
++    _dir: tempfile::TempDir,
++}
++
++/// A nest holding blocks 1..=[`TIP`] of `Transfer`s, sealed to [`SEALED`] and hot above it.
++/// `garbled` adds a `Transfer` log that cannot decode to that block.
++async fn fixture(garbled: Option<u64>) -> Fixture {
++    let dir = tempfile::tempdir().unwrap();
++    let cfg = scaffold_nest(dir.path(), "usdc", USDC);
++    let tape = Arc::new(TapeSource::new());
++    let mut logs = Vec::new();
++    for b in 0..=TIP {
++        let transfers = [
++            (account(1), account(2), 5 + b as u128),
++            (account(3), account(4), u128::MAX),
++        ];
++        let transfers: Vec<(&str, &str, u128)> = transfers
++            .iter()
++            .map(|(f, t, v)| (f.as_str(), t.as_str(), *v))
++            .collect();
++        let address = USDC.to_lowercase();
++        let mut block = transfers_block(b, 0, 1_700_000_000 + b, &address, &transfers);
++        // One source knows the transaction position of the first log only.
++        block.logs[0].tx_index = Some(7);
++        if garbled == Some(b) {
++            let mut bad = block.logs[1].clone();
++            bad.log_index = 2;
++            bad.topics.truncate(2);
++            block.logs.push(bad);
++        }
++        if b >= 1 {
++            logs.extend(block.logs.iter().cloned());
++        }
++        tape.insert_block(b, block);
++    }
++    tape.advance_tip_to(TIP);
++    tape.advance_finalized_to(SEALED);
++    let rt = nuthatch::indexer::spawn_nest(
++        tape.clone(),
++        dir.path().to_path_buf(),
++        cfg,
++        Some(TIP),
++        true,
++        1,
++        None,
++        false,
++        None,
++    )
++    .await
++    .expect("spawn_nest");
++    let store = rt.state.store.clone();
++    let done = wait_until(POLL_TIMEOUT, || {
++        store.get_meta("last_block").ok().flatten() == Some(TIP.to_string())
++    })
++    .await;
++    assert!(done, "the nest did not reach the tip");
++    assert!(store.sealed_through() > 0, "nothing was sealed");
++
++    let (upstream, seen) = upstream().await;
++    let registry = Arc::new(
++        nuthatch::registry::from_nest(
++            dir.path(),
++            &nuthatch::config::Config::load(dir.path()).unwrap(),
++        )
++        .unwrap(),
++    );
++    let mut state = rt.state;
++    state.node = Node::new(
++        vec![upstream],
++        registry,
++        vec![(USDC.to_lowercase(), 1)],
++        false,
++    )
++    .map(Arc::new);
++    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
++    let url = format!("http://{}", listener.local_addr().unwrap());
++    let app = serve::router(SharedNest::new(state));
++    tokio::spawn(serve::serve_bound(listener, app, None));
++    Fixture {
++        url,
++        http: reqwest::Client::new(),
++        seen,
++        logs,
++        _ingest: rt.ingest,
++        _dir: dir,
++    }
++}
++
++impl Fixture {
++    async fn post(&self, body: &Value) -> Value {
++        self.http
++            .post(format!("{}/rpc", self.url))
++            .json(body)
++            .send()
++            .await
++            .unwrap()
++            .json()
++            .await
++            .unwrap()
++    }
++
++    fn upstream_calls(&self) -> usize {
++        self.seen.lock().unwrap().len()
++    }
++}
++
++fn get_logs(address: &str, topics: Value, from: u64, to: u64) -> Value {
++    json!({"jsonrpc":"2.0","id":1,"method":"eth_getLogs","params":[{
++        "address": address, "topics": topics,
++        "fromBlock": format!("{from:#x}"), "toBlock": format!("{to:#x}"),
++    }]})
++}
++
++#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
++async fn a_covered_filter_is_answered_from_the_nest_as_the_chain_would() {
++    let f = fixture(None).await;
++    let answer = f
++        .post(&get_logs(USDC, json!([TRANSFER_TOPIC0]), 1, TIP))
++        .await;
++    let got = answer["result"]
++        .as_array()
++        .unwrap_or_else(|| panic!("{answer}"));
++    assert_eq!(got.len(), f.logs.len());
++    for (got, want) in got.iter().zip(&f.logs) {
++        assert_eq!(got["address"], want.address);
++        assert_eq!(got["topics"], json!(want.topics));
++        assert_eq!(got["data"], want.data);
++        assert_eq!(got["blockNumber"], format!("{:#x}", want.block_number));
++        assert_eq!(got["blockHash"], want.block_hash);
++        assert_eq!(got["transactionHash"], want.tx_hash);
++        assert_eq!(got["logIndex"], format!("{:#x}", want.log_index));
++        let index = want.tx_index.map(|i| json!(format!("{i:#x}")));
++        assert_eq!(got.get("transactionIndex"), index.as_ref(), "{got}");
++    }
++
++    // A later position narrows the answer.
++    let from = &f.logs[0].topics[1];
++    let narrowed = f
++        .post(&get_logs(USDC, json!([[TRANSFER_TOPIC0], from]), 1, TIP))
++        .await;
++    assert_eq!(narrowed["result"].as_array().unwrap().len(), TIP as usize);
++    assert_eq!(f.upstream_calls(), 0);
++}
++
++#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
++async fn anything_the_nest_cannot_prove_is_forwarded() {
++    let f = fixture(None).await;
++    let topic = json!([TRANSFER_TOPIC0]);
++    for (why, request) in [
++        ("past the head", get_logs(USDC, topic.clone(), 1, TIP + 1)),
++        ("before the start", get_logs(USDC, topic.clone(), 0, TIP)),
++        ("unknown address", get_logs(ARB, topic.clone(), 1, TIP)),
++        ("no topic0", get_logs(USDC, json!([]), 1, TIP)),
++        (
++            "an event not stored",
++            get_logs(USDC, json!([[TRANSFER_TOPIC0, APPROVAL]]), 1, TIP),
++        ),
++    ] {
++        let before = f.upstream_calls();
++        let answer = f.post(&request).await;
++        assert_eq!(
++            answer["error"]["message"], "no logs here",
++            "{why}: {answer}"
++        );
++        assert_eq!(f.upstream_calls(), before + 1, "{why}");
++        assert_eq!(*f.seen.lock().unwrap().last().unwrap(), request, "{why}");
++    }
++
++    // Other methods, alone and beside a local answer in one batch.
++    let call = json!({"jsonrpc":"2.0","id":2,"method":"eth_blockNumber","params":[]});
++    assert_eq!(f.post(&call).await["result"], "0xabc");
++    let batch = f.post(&json!([call, get_logs(USDC, topic, 1, 1)])).await;
++    assert_eq!(batch[0]["result"], "0xabc", "{batch}");
++    assert_eq!(batch[1]["result"].as_array().unwrap().len(), 2, "{batch}");
++
++    let metrics = f
++        .http
++        .get(format!("{}/metrics", f.url))
++        .send()
++        .await
++        .unwrap()
++        .text()
++        .await
++        .unwrap();
++    for line in [
++        "nuthatch_node_rpc_requests_total{route=\"local\"} 1",
++        "nuthatch_node_rpc_requests_total{route=\"forwarded\"} 7",
++    ] {
++        assert!(metrics.contains(line), "{line}\n{metrics}");
++    }
++
++    let foreign = f
++        .http
++        .post(format!("{}/rpc", f.url))
++        .header("origin", "https://evil.example")
++        .json(&call)
++        .send()
++        .await
++        .unwrap();
++    assert_eq!(foreign.status(), 403);
++    let proxied = f
++        .http
++        .post(format!("{}/rpc", f.url))
++        .header("x-forwarded-for", "203.0.113.9")
++        .json(&call)
++        .send()
++        .await
++        .unwrap();
++    assert_eq!(proxied.status(), 403);
++}
++
++#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
++async fn a_log_that_did_not_decode_stops_local_answers() {
++    // One in the sealed backfill, one in the blocks the tip path commits.
++    for block in [3, SEALED + 5] {
++        let f = fixture(Some(block)).await;
++        let answer = f
++            .post(&get_logs(USDC, json!([TRANSFER_TOPIC0]), 1, TIP))
++            .await;
++        assert_eq!(answer["error"]["message"], "no logs here", "{answer}");
++    }
++}
+diff --git a/tests/skill_refs.rs b/tests/skill_refs.rs
+index 234bcf84..d1f8a3bd 100644
+--- a/tests/skill_refs.rs
++++ b/tests/skill_refs.rs
+@@ -728,6 +728,7 @@ const KNOWN_UNDOCUMENTED: &[(&str, &str)] = &[
+     // `Config.calls` was excused here as "parses but is never executed (#268)". It executes now, so
+     // the excuse expired and `[[calls]]` is documented in the reference instead.
+     ("Config.state_rpc_urls", "`#[serde(skip)]` - the tier-3 archive endpoint comes from `--state-rpc` and is deliberately never a config key, because it carries an API key and this file is pinned into the nest's content address"),
++    ("Config.node_rpc_urls", "`#[serde(skip)]` - `dev`'s `--rpc` / `--rpc-fallback` pool, carried to `/rpc` to forward to (#3277). The reference documents it as `rpc_urls`; a nest never writes this."),
+     ("Config.ipfs_gateways", "`#[serde(skip)]` - IPFS gateways come from `--ipfs`. A gateway is an *access path*: two operators resolving one CID through different gateways must get the same bytes, so it must not enter the nest's content address"),
+     ("Config.freshness", "`#[serde(skip)]` - the poll interval and finality-only mode come from `--poll-interval` / `--finality-only` (RFC-0040, #1173). How often an operator asks is not what the nest is: two nests differing only in cadence hold identical rows and must share one content address."),
+     ("Config.ipfs_window_deadline", "`#[serde(skip)]` - how long a seal-direct window waits for one IPFS document comes from `--ipfs-window-deadline` (#1399). Waiting longer or giving up sooner changes which documents seal, not what the nest is, and the reference names the flag beside `[[ipfs]]`."),
+diff --git a/tools/gateway/src/policy.rs b/tools/gateway/src/policy.rs
+index c618b80e..29d5fd46 100644
+--- a/tools/gateway/src/policy.rs
++++ b/tools/gateway/src/policy.rs
+@@ -81,6 +81,8 @@ pub fn need(nest: &str, rest: &str) -> Need {
+         | ["derived", _, _]
+         | ["subgraphs", "id", _]
+         | ["subgraphs", "name", _, ..] => Need::AnyOf(whole()),
++        // `/rpc` spends the operator's upstream RPC allowance, which no read scope grants (#3277).
++        ["rpc"] => Need::Refused("rpc_not_proxied"),
+         _ => Need::Refused("not_routed"),
+     }
+ }

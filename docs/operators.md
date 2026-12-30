@@ -1238,7 +1238,44 @@ Per-nest routes. In a runtime they are prefixed: `/<name>/sql`, `/<name>/tables`
 | `GET /nest` | nest identity and registry hash, and the `undecoded` block `/ready` also carries |
 | `GET /shape` | capability probe: what this nest can answer (drives adaptive MCP) |
 | `POST /mcp` | MCP over Streamable HTTP: the query tools of `nuthatch mcp`, never the authoring ones; see [the AI section](#ai-point-a-coding-agent-at-your-data) |
+| `POST /rpc` | off by default; see [using a nest as a wallet's node](#using-a-nest-as-a-wallets-node) |
 | `GET /_admin/`, `/_admin/events`, `/_admin/config`, `/_admin/storage`, `/_admin/requests` | admin UI (eight tabs since 4.2.1), its event stream, the authored files and limits as JSON with every URL cut to scheme and host and every secret withheld, the sealed catalogue per table (`?table=` for one table's segments), and the last 256 requests served (`?since=<seq>` for those after one): route template, the declared query or entity name when the nest knows it, status, milliseconds and bytes, never SQL text, a query string, a path value or a client address, and not the monitoring reads (`/`, `/health`, `/ready`, `/metrics`, `/_admin*`). Token-gated off-localhost; removable with `--no-admin` |
+
+### Using a nest as a wallet's node
+
+`NUTHATCH_NODE_RPC=1 nuthatch dev` adds `POST /rpc` (`/<route>/rpc` on a runtime), which a wallet app
+can be given as an ordinary JSON-RPC node, such as `http://127.0.0.1:8288/rpc`. It is **not an archive
+node**: nuthatch holds no EVM state, so calls, balances, transactions and receipts come from your RPC,
+and a client that labels the endpoint "archive" is reporting that RPC's answer.
+
+`eth_getLogs` is answered from the nest only when all of these hold. Otherwise the whole request is
+forwarded, never answered in part:
+
+- the filter names only addresses listed in `[[contracts]]` (not factory children);
+- it has a topic0, and every listed topic0 is a stored event of every listed address;
+- `fromBlock` and `toBlock` are numbers (or `earliest`) inside what the nest has indexed. `latest` and
+  other tags, an omitted bound and `blockHash` are forwarded;
+- the events carry no array or tuple outside an indexed position;
+- no log has failed to decode in this store;
+- the answer fits the limits `/sql` runs under.
+
+Every other method goes to the nest's RPC unchanged (`dev`'s `--rpc` and `--rpc-fallback` included),
+single or batched, up to 100 per batch (in a batch that is partly answered here, the rest are forwarded one at a time). Each request logs `node rpc: local` or `node rpc: forwarded`
+with its method and range, and counts in `nuthatch_node_rpc_requests_total{route=...}`.
+
+A local answer has two limits:
+
+- `topics` and `data` are not stored. They are re-encoded from the decoded values in canonical ABI
+  form, so a contract that hand-writes a non-canonical log gets the canonical one back.
+- `transactionIndex` is present only where the source that was indexed gave one, and omitted otherwise.
+
+A store indexed by an earlier version did not record decode failures. If `/nest` has ever shown an `undecoded`
+count for it, re-index it before relying on local answers.
+
+Only loopback peers are served, and a request carrying `Forwarded` or `X-Forwarded-For` is refused
+(a proxy that adds neither is not detected). `NUTHATCH_NODE_RPC=all` serves anyone who can reach the port, **which
+lets them spend your RPC allowance**, so put your own authentication in front. A request whose `Origin`
+is a web page on another host is refused, and a mount whose `sql` mode is not `open` serves no `/rpc`.
 
 **Answers in Arrow** (RFC-0079). JSON is the default and is unchanged; Arrow is asked for:
 

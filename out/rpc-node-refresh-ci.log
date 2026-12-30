@@ -1,0 +1,26 @@
+ok   agents-check 0.08s
+ok   crate-sbom 0.37s
+FAIL deny 1.29s: exit 1 from `cargo deny --all-features check advisories licenses bans sources`
+--- deny: 1 lines, full log: .yatr/logs/deny.log ---
+2026-12-30 20:22:45 [ERROR] failed to acquire advisory database lock: failed to obtain lock file '/Users/pepe/.cargo/advisory-dbs/db.lock': attempted to take an exclusive lock on a read-only path
+--- end deny ---
+skip crate-lodestar-parity (cancelled)
+skip crate-scaffold (cancelled)
+skip crate-count-receiver (cancelled)
+skip crate-seal (cancelled)
+skip crate-fixture-rpc (cancelled)
+skip crate-identity (cancelled)
+skip clippy-flight (cancelled)
+skip clippy-sync-server (cancelled)
+skip clippy-crash-points (cancelled)
+skip npm-launcher (cancelled)
+skip crate-eval-runner (cancelled)
+skip crate-gateway (cancelled)
+skip decode (cancelled)
+skip crate-perfgate (cancelled)
+skip crate-timelapse (cancelled)
+skip clippy-counter (cancelled)
+skip doctest-features (cancelled)
+skip doctest (cancelled)
+FAILED: 1 failed, 2 ok, 18 cancelled, 8 not run, 1.38s
+rerun: yatr run --agent deny
