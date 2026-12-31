@@ -131,18 +131,16 @@ Then ask: *"index the Uniswap v3 WETH/USDC pool on Base and tell me the fees in 
 `init` also writes a `.claude/skills/nuthatch/` skill into the nest, naming its own tables. Other MCP
 clients are in [AGENTS.md](AGENTS.md#mcp), and more under [Point an AI at it](#point-an-ai-at-it).
 
-## Live public nests
+## A live public nest
 
-Proof you can poke before installing anything: [the public nests](https://nuthatch-indexer.com/nests) and
-the [showcase](https://nuthatch-indexer.com/showcase), read-only, no key and no sign-up, rate-limited per
-address. For example [Sablier on XDC](https://nuthatch-indexer.com/nests/sablier-xdc):
+Proof you can poke before installing anything: [Lodestar's sync bounties](https://nuthatch-indexer.com/nests/bounty-nest),
+read-only, no key and no sign-up:
 
 ```sh
-curl -sG https://nuthatch-indexer.com/nests/sablier-xdc/sql --data-urlencode 'q=SELECT count(*) FROM lockup_v2_0__create_lockup_linear_stream'
-claude mcp add --transport http sablier-xdc https://nuthatch-indexer.com/nests/sablier-xdc/mcp
+curl -sG https://nuthatch-indexer.com/nests/bounty-nest/sql --data-urlencode 'q=SELECT * FROM open_bounties'
 ```
 
-How they run: [docs/public-nests.md](docs/public-nests.md).
+How public nests run: [docs/public-nests.md](docs/public-nests.md).
 
 ## Where next
 

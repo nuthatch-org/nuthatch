@@ -12,4 +12,5 @@
 - {targets: ["100.83.44.63:8124"], labels: {unit: qos-reo-nest, box: thinkpad, role: cursor}}
 - {targets: ["100.83.44.63:8431"], labels: {unit: grt-supply-arbitrum-one, box: thinkpad, role: cursor}}
 - {targets: ["100.83.44.63:8432"], labels: {unit: grt-supply-mainnet, box: thinkpad, role: cursor}}
-- {targets: ["127.0.0.1:8460"], labels: {unit: defi-pulse, box: thinkpad, role: cursor}}
+# Stopped 2026-12-31.
+# - {targets: ["127.0.0.1:8460"], labels: {unit: defi-pulse, box: thinkpad, role: cursor}}

@@ -1,8 +1,8 @@
 {
   "name": "nuthatch",
   "displayName": "nuthatch",
-  "version": "5.25.7",
-  "description": "Skills for indexing an EVM contract's events into a local SQL database with nuthatch, a self-hosted indexer, and for porting a subgraph to it. The bundled MCP server is a public read-only demo nest of Sablier on XDC; run nuthatch locally to index your own contracts.",
+  "version": "5.25.7+1",
+  "description": "Skills for indexing an EVM contract's events into a local SQL database with nuthatch, a self-hosted indexer, and for porting a subgraph to it. nuthatch runs locally, on your own machine.",
   "author": {
     "name": "nuthatch",
     "url": "https://www.nuthatch-indexer.com"
@@ -14,11 +14,5 @@
   "supportUrl": "https://github.com/nuthatch-org/nuthatch/issues",
   "privacyPolicyUrl": "https://nuthatch-indexer.com/privacy",
   "license": "MIT OR Apache-2.0",
-  "keywords": ["evm", "ethereum", "indexer", "sql", "mcp", "subgraph", "nuthatch"],
-  "mcpServers": {
-    "nuthatch-demo": {
-      "type": "http",
-      "url": "https://nuthatch-indexer.com/nests/sablier-xdc/mcp"
-    }
-  }
+  "keywords": ["evm", "ethereum", "indexer", "sql", "mcp", "subgraph", "nuthatch"]
 }
