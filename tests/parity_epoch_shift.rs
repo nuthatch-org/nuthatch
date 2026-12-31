@@ -161,6 +161,8 @@ struct Fixture {
     matched_collector: &'static str,
     /// (tx hash, log_index, payer, collector) of collections only the nest holds.
     nest_only: Vec<(String, u32, &'static str, &'static str)>,
+    /// log_index of each withdrawal the nest holds, and of each the subgraph holds, in one tx.
+    withdrawals: (Vec<u32>, Vec<u32>),
 }
 
 /// GraphTallyCollector on Arbitrum One, the one collector whose collections the subgraph records.
@@ -183,6 +185,7 @@ impl Fixture {
             source_1391: "observed",
             matched_collector: GTC,
             nest_only: Vec::new(),
+            withdrawals: (Vec::new(), Vec::new()),
         }
     }
 
@@ -252,6 +255,26 @@ impl Fixture {
                 json!({"tx_hash": tx, "log_index": li, "payer": payer, "collector": collector}),
             );
         }
+        let tx_c = format!("0x{}", "cc".repeat(32));
+        let (nest_w, sg_w) = &self.withdrawals;
+        let withdrawn: Vec<Value> = nest_w
+            .iter()
+            .map(|li| json!({"tx_hash": tx_c, "log_index": li, "payer": "0x01", "collector": GTC}))
+            .collect();
+        let mut types = vec![
+            json!({"type": "Deposit", "n": 1}),
+            json!({"type": "EscrowCollected", "n": collected.len()}),
+        ];
+        if !nest_w.is_empty() {
+            types.push(json!({"type": "Withdraw", "n": nest_w.len()}));
+        }
+        let mut sg_escrow = vec![
+            json!({"id": format!("{tx_b}03000000"), "type": "deposit"}),
+            json!({"id": format!("{tx_a}06000000"), "type": "redeem"}),
+        ];
+        for li in sg_w {
+            sg_escrow.push(json!({"id": format!("{tx_c}{li:02x}000000"), "type": "withdraw"}));
+        }
         let srv = serve(vec![
             (
                 "GET /ready",
@@ -281,7 +304,7 @@ impl Fixture {
             ),
             (
                 "SELECT type, count(*)",
-                rows(json!([{"type": "Deposit", "n": 1}, {"type": "EscrowCollected", "n": collected.len()}])),
+                rows(json!(types)),
             ),
             (
                 "AS n FROM escrow__escrow_collected",
@@ -302,6 +325,11 @@ impl Fixture {
                 ),
             ),
             (
+                "AS n FROM escrow__withdraw",
+                rows(json!([{"lo": 100, "hi": 100, "n": withdrawn.len()}])),
+            ),
+            ("collector FROM escrow__withdraw", rows(json!(withdrawn))),
+            (
                 "_meta",
                 data("_meta", json!({"block": {"number": 2000}})),
             ),
@@ -319,13 +347,7 @@ impl Fixture {
             ("epoches(", data("epoches", json!(sg_epochs))),
             (
                 "paymentsEscrowTransactions(",
-                data(
-                    "paymentsEscrowTransactions",
-                    json!([
-                        {"id": format!("{tx_b}03000000"), "type": "deposit"},
-                        {"id": format!("{tx_a}06000000"), "type": "redeem"},
-                    ]),
-                ),
+                data("paymentsEscrowTransactions", json!(sg_escrow)),
             ),
         ]);
         let o = Command::new("bash")
@@ -578,4 +600,36 @@ fn a_matched_collection_by_another_collector_fails() {
         text.contains("1 matched collections were not collected by GraphTallyCollector"),
         "{text}"
     );
+}
+
+/// The first `Withdraw` is at block 529,787,715; the subgraph files it as type `withdraw`.
+#[test]
+fn matching_withdrawals_are_clean() {
+    let mut f = Fixture::new();
+    f.withdrawals = (vec![3, 40], vec![3, 40]);
+    let (code, text) = f.run();
+    assert_eq!(code, 0, "{text}");
+    assert!(
+        text.contains("withdraws nest=2 subgraph=2 matched=2 OK"),
+        "{text}"
+    );
+    assert!(!text.contains("never compared"), "{text}");
+}
+
+#[test]
+fn a_nest_only_withdrawal_fails() {
+    let mut f = Fixture::new();
+    f.withdrawals = (vec![3, 40], vec![3]);
+    let (code, text) = f.run();
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains("nest-only withdraw 0xcccc"), "{text}");
+}
+
+/// The subgraph holds withdrawals and the nest none: not the empty case an old pin has.
+#[test]
+fn withdrawals_the_nest_lacks_entirely_fail() {
+    let mut f = Fixture::new();
+    f.withdrawals = (Vec::new(), vec![3]);
+    let (code, text) = f.run();
+    assert_eq!(code, 1, "{text}");
 }

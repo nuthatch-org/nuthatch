@@ -1190,7 +1190,7 @@ fn run() -> R<()> {
     let epoch_gated_n = gate_windows.iter().min().copied().unwrap_or(0);
 
     // --- escrow: row-level, at the pinned block ---
-    // The log index is **not on the same base for both types**, which is why the offset is derived
+    // The log index is **not on the same base for every type**, which is why the offset is derived
     // rather than written down: deposits match the nest's `log_index` exactly, and collections match
     // it plus one. `derive_offset` recovers each one from the data.
     let mut sg_escrow: BTreeMap<Key, String> = BTreeMap::new();
@@ -1239,8 +1239,7 @@ fn run() -> R<()> {
             .join(", ")
     );
 
-    // Only the two types the subgraph entity actually models are comparable; it has no Thaw or
-    // CancelThaw.
+    // Only the types the subgraph entity actually models are comparable; it has no Thaw or CancelThaw.
     let mut escrow_known_diff = false;
     let nest_collected_raw = nest_escrow_ids(&ctx, "escrow__escrow_collected")?;
     let sg_collected: BTreeSet<Key> = sg_escrow
@@ -1249,54 +1248,55 @@ fn run() -> R<()> {
         .map(|(k, _)| k.clone())
         .collect();
 
-    // Deposits are a modelled type on both sides and are gated the same way. Fetching them and then
-    // comparing only collections would let a missing, extra or mistyped deposit pass as parity.
-    let nest_deposits_raw = nest_escrow_ids(&ctx, "escrow__deposit")?;
-    let sg_deposits: BTreeSet<Key> = sg_escrow
-        .iter()
-        .filter(|(_, t)| *t == "deposit")
-        .map(|(k, _)| k.clone())
-        .collect();
-    let (deposit_off, nest_deposits) = derive_offset(
-        block,
-        "deposit",
-        &nest_deposits_raw.keys().cloned().collect(),
-        &sg_deposits,
-    )?;
-    let dep_only_nest: Vec<&Key> = nest_deposits.difference(&sg_deposits).collect();
-    let dep_only_sg: Vec<&Key> = sg_deposits.difference(&nest_deposits).collect();
-    println!(
-        "  deposits nest={} subgraph={} matched={} {}",
-        nest_deposits.len(),
-        sg_deposits.len(),
-        nest_deposits.intersection(&sg_deposits).count(),
-        if dep_only_nest.is_empty() && dep_only_sg.is_empty() {
-            "OK"
-        } else {
-            "DIFF"
+    // Deposits and withdrawals are modelled on both sides and gated the same way. Fetching them and
+    // then comparing only collections would let a missing, extra or mistyped one pass as parity.
+    for (label, nest_type, table) in [
+        ("deposit", "Deposit", "escrow__deposit"),
+        ("withdraw", "Withdraw", "escrow__withdraw"),
+    ] {
+        let sg_keys: BTreeSet<Key> = sg_escrow
+            .iter()
+            .filter(|(_, t)| *t == label)
+            .map(|(k, _)| k.clone())
+            .collect();
+        // No withdrawal existed before block 529,787,715, so an older pin has none on either side.
+        if label == "withdraw"
+            && sg_keys.is_empty()
+            && !type_pairs.iter().any(|(t, _)| t == nest_type)
+        {
+            continue;
         }
-    );
-    if !dep_only_nest.is_empty() {
-        ctx.failed = true;
-        for (tx, li) in dep_only_nest.iter().take(20) {
-            println!("    nest-only deposit {tx} log_index={}", li - deposit_off);
-        }
-    }
-    if !dep_only_sg.is_empty() {
-        ctx.failed = true;
-        for (tx, li) in dep_only_sg.iter().take(20) {
-            println!(
-                "    subgraph-only deposit {tx} log_index={}",
-                li - deposit_off
-            );
+        let nest_raw = nest_escrow_ids(&ctx, table)?;
+        let (off, nest_keys) =
+            derive_offset(block, label, &nest_raw.keys().cloned().collect(), &sg_keys)?;
+        let only_nest: Vec<&Key> = nest_keys.difference(&sg_keys).collect();
+        let only_sg: Vec<&Key> = sg_keys.difference(&nest_keys).collect();
+        println!(
+            "  {label}s nest={} subgraph={} matched={} {}",
+            nest_keys.len(),
+            sg_keys.len(),
+            nest_keys.intersection(&sg_keys).count(),
+            if only_nest.is_empty() && only_sg.is_empty() {
+                "OK"
+            } else {
+                "DIFF"
+            }
+        );
+        for (side, only) in [("nest", only_nest), ("subgraph", only_sg)] {
+            if !only.is_empty() {
+                ctx.failed = true;
+            }
+            for (tx, li) in only.iter().take(20) {
+                println!("    {side}-only {label} {tx} log_index={}", li - off);
+            }
         }
     }
 
-    // Every subgraph row must be one of the two modelled types. A third would mean the entity changed
-    // under us and the two type filters above silently stopped covering it.
+    // Every subgraph row must be one of the three modelled types. A fourth would mean the entity changed
+    // under us and the type filters above silently stopped covering it.
     let unknown_types: BTreeSet<&String> = sg_escrow
         .values()
-        .filter(|t| *t != "deposit" && *t != "redeem")
+        .filter(|t| !["deposit", "withdraw", "redeem"].contains(&t.as_str()))
         .collect();
     if !unknown_types.is_empty() {
         ctx.failed = true;
@@ -1392,11 +1392,11 @@ fn run() -> R<()> {
             println!("    subgraph-only {tx} log_index={}", li - collected_off);
         }
     }
-    // The nest's type vocabulary is closed here on purpose. `Deposit` and `EscrowCollected` are
-    // compared above; `Thaw` and `CancelThaw` are the two the subgraph's entity does not model.
+    // The nest's type vocabulary is closed here on purpose. `Deposit`, `Withdraw` and
+    // `EscrowCollected` are compared above; `Thaw` and `CancelThaw` are the two the subgraph's entity does not model.
     // Anything else is a type nobody has decided about, and excluding it because it is unrecognised is
     // precisely how an unchecked population reads as agreement.
-    let compared = ["Deposit", "EscrowCollected"];
+    let compared = ["Deposit", "Withdraw", "EscrowCollected"];
     let unmodelled_types = ["Thaw", "CancelThaw"];
     let unexpected: Vec<&(String, Value)> = type_pairs
         .iter()
