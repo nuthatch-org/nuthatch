@@ -97,16 +97,13 @@ Most forms ask for the same few things. Use these.
    the directory refuses a repository with a file over 5 MiB, and, while the organisation is not
    Verified, a local stdio MCP server and any file that is not Markdown, text, JSON, YAML or an image
    (#3013). `plugin-directory/` is generated from `plugin/` by `scripts/build-directory-plugin.sh`
-   (CI runs it with `--check`); it has no local MCP server, only the public read-only demo nest
-   `https://nuthatch-indexer.com/nests/sablier-xdc/mcp`, and its version is the release's but never below the
-   script's `listing_floor` (5.25.2+1, so that installed 5.25.2 copies update off the stopped Arc demo;
-   an installed copy updates only when the string changes), so rerun the script when the version changes. The script
+   (CI runs it with `--check`); it has no MCP server since the public demo nest was
+   retired on 2026-12-31, and its version is the release's but never below the script's `listing_floor`
+   (5.25.7+1, so that installed 5.25.7 copies update off the stopped demo; an installed copy updates only when the string changes), so rerun the script when the version changes. The script
    also pins the skills' `npx -y nuthatch-indexer` to the release, writes `LICENSE` (MIT OR Apache-2.0)
    and a README that names every service the plugin or a skill reaches, and sets the listing fields
    `icon`, `documentationUrl`, `supportUrl` and `privacyPolicyUrl`. Check it with
-   `claude plugin validate --profile directory ./plugin-directory`. The demo nest is a remote MCP server
-   we run, so the directory also wants it submitted as its own **MCP connector** from the same
-   organisation (portal: Submit new, MCP connector), then paired with the plugin. The validator asks for a square
+   `claude plugin validate --profile directory ./plugin-directory`. The validator asks for a square
    PNG icon, 512 to 2048 px, at `plugin-directory/.claude-plugin/icon.png` (a copy of `plugin/`'s); the first one submitted becomes the
    listing's icon for good, so add the real one before submitting.
 

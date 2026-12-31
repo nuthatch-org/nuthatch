@@ -2,7 +2,7 @@
 # Build plugin-directory/, the edition of the Claude plugin that Anthropic's plugin directory takes
 # from an organisation that is not Verified (#3013). That review refuses a local stdio MCP server and
 # any file that is not Markdown, text, JSON, YAML or a PNG/JPEG/GIF/WebP/ICO image, so this edition:
-#   - has no local MCP server; mcpServers points at the public read-only demo nest;
+#   - has no MCP server: a local one is refused, and the public demo nest was retired on 2026-12-31;
 #   - holds the skills of plugin/skills, with source fixtures (.ts, .graphql) rewritten as .md files
 #     that show the source in a fenced block;
 #   - names a package manager, cargo or a verified release download instead of `curl | sh`.
@@ -29,8 +29,8 @@ case "$release" in
 esac
 # The listing's version is the release's, but never below listing_floor. Claude Code updates an
 # installed copy only when this string changes, and the directory refuses a string it has refused.
-# 5.25.2+1 moves installed 5.25.2 copies off the stopped Arc demo; the next release passes it.
-listing_floor=5.25.2+1
+# 5.25.7+1 moves installed 5.25.7 copies off the stopped Sablier demo; the next release passes it.
+listing_floor=5.25.7+1
 # Python, not GNU sort -V: this script already needs python3, and stock macOS sort has no -V.
 version=$(python3 -I -c '
 import re, sys
@@ -113,7 +113,7 @@ cat > "$out/.claude-plugin/plugin.json" <<JSON
   "name": "nuthatch",
   "displayName": "nuthatch",
   "version": "$version",
-  "description": "Skills for indexing an EVM contract's events into a local SQL database with nuthatch, a self-hosted indexer, and for porting a subgraph to it. The bundled MCP server is a public read-only demo nest of Sablier on XDC; run nuthatch locally to index your own contracts.",
+  "description": "Skills for indexing an EVM contract's events into a local SQL database with nuthatch, a self-hosted indexer, and for porting a subgraph to it. nuthatch runs locally, on your own machine.",
   "author": {
     "name": "nuthatch",
     "url": "https://www.nuthatch-indexer.com"
@@ -125,13 +125,7 @@ cat > "$out/.claude-plugin/plugin.json" <<JSON
   "supportUrl": "https://github.com/nuthatch-org/nuthatch/issues",
   "privacyPolicyUrl": "https://nuthatch-indexer.com/privacy",
   "license": "MIT OR Apache-2.0",
-  "keywords": ["evm", "ethereum", "indexer", "sql", "mcp", "subgraph", "nuthatch"],
-  "mcpServers": {
-    "nuthatch-demo": {
-      "type": "http",
-      "url": "https://nuthatch-indexer.com/nests/sablier-xdc/mcp"
-    }
-  }
+  "keywords": ["evm", "ethereum", "indexer", "sql", "mcp", "subgraph", "nuthatch"]
 }
 JSON
 
@@ -145,41 +139,24 @@ blockchains. It reads a smart contract's public onchain events (logs), decodes t
 contract's ABI, and keeps them in a local SQL database on your machine that you can query. It is
 read-only: it never holds keys, signs or sends transactions, or moves funds.
 
-This plugin gives Claude two things:
-
-- **Skills** that teach Claude to use nuthatch: \`evm-indexing\` (index a contract and query it),
-  \`nuthatch-builder\` (the CLI, config and SQL views of a nuthatch project) and
-  \`nuthatch-subgraph-port\` (move a subgraph to nuthatch).
-- **An MCP server, \`nuthatch-demo\`**, which is a **public, read-only demo**: one nest indexing the
-  Sablier contracts on XDC, at https://nuthatch-indexer.com/nests/sablier-xdc/mcp. Its tools
-  (\`status\`, \`schema\`, \`tables\`, \`table\`, \`sql\`, \`explain\`) only read that public demo data. It
-  is not your data, and it cannot index anything new.
+This plugin gives Claude **skills** that teach it to use nuthatch: \`evm-indexing\` (index a contract
+and query it), \`nuthatch-builder\` (the CLI, config and SQL views of a nuthatch project) and
+\`nuthatch-subgraph-port\` (move a subgraph to nuthatch).
 
 ## How to use it
 
-Add the plugin, then ask Claude in plain words. With the demo server:
-
-- "Using nuthatch-demo, how many Sablier v2.0 linear streams were created on XDC, and up to which block is that?"
-- "On the nuthatch demo nest, compare the number of v2.0 Lockup withdrawals and cancels."
-- "Show me the five most recent v2.0 linear streams on the demo, with stream id, block and transaction."
-
-With the skills, to index your own contract on your own machine:
+Add the plugin, then ask Claude in plain words, to index your own contract on your own machine:
 
 - "Use nuthatch to index the USDC contract on Ethereum mainnet locally and count its transfers."
 - "Port my subgraph to nuthatch and check the entities still answer."
 
-For your own contracts, the skills show how to install nuthatch (a pinned \`npx\` package, a
+The skills show how to install nuthatch (a pinned \`npx\` package, a
 verified release download, or \`cargo install\`) and run it locally; then point Claude at your local
-\`nuthatch mcp\` instead of the demo. Documentation: https://nuthatch-indexer.com/docs
+\`nuthatch mcp\`. Documentation: https://nuthatch-indexer.com/docs
 
 ## Data and external services
 
-**The demo MCP server** is the one remote service this plugin connects to, and we run it:
-
-- **https://nuthatch-indexer.com/nests/sablier-xdc/mcp**, named in \`.claude-plugin/plugin.json\`. Claude sends it
-  each MCP call, the tool name and its arguments (including any SQL), over HTTPS, with ordinary HTTP
-  headers, by way of Vercel, which hosts our website. Our proxy access log keeps the caller's IP address and the request line, not the POST body.
-  Details: https://nuthatch-indexer.com/privacy
+The plugin itself connects to no remote service of ours.
 
 **When a skill runs nuthatch on your machine**, at your request, these are what it fetches, and
 from where. None of it is sent to us:
@@ -195,8 +172,8 @@ from where. None of it is sent to us:
   nest and sends nothing to us. The binary sends us nothing unless you opt in to its anonymous head
   count, which is off until you say yes.
 
-The plugin has no hooks, no scripts and no local MCP server. The Claude Code marketplace edition in
-\`plugin/\` of the repository runs a local MCP server instead of the demo.
+The plugin has no hooks, no scripts and no MCP server. The Claude Code marketplace edition in
+\`plugin/\` of the repository runs a local MCP server.
 
 ## Support and license
 
