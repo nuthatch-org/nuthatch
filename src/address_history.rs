@@ -3824,6 +3824,61 @@ mod tests {
         assert_eq!(asc, desc);
     }
 
+    #[test]
+    fn same_block_transfers_paginate_without_losing_same_transaction_logs() {
+        let (_d, h) = history();
+        let rows: Vec<Row> = [(0, 0), (1, 1), (1, 2), (2, 3), (3, 4)]
+            .into_iter()
+            .map(|(transaction, log)| {
+                let mut row = tx(10, transaction);
+                row.position = log;
+                row.record.insert("logIndex".into(), log.to_string().into());
+                row
+            })
+            .collect();
+        // Insert out of order so the fixture cannot accidentally supply the ordering.
+        for i in [3, 1, 4, 2, 0] {
+            h.insert(Action::TokenTx, ALICE, &rows[i..=i]).unwrap();
+        }
+        h.mark_covered(Action::TokenTx, ALICE, 0, 20).unwrap();
+        let identity = |row: &Value| {
+            (
+                row["hash"].as_str().unwrap().to_owned(),
+                row["logIndex"].as_str().unwrap().to_owned(),
+            )
+        };
+        let expected: Vec<_> = rows
+            .iter()
+            .map(|row| identity(&Value::Object(row.record.clone())))
+            .collect();
+        for sort in ["asc", "desc"] {
+            let mut actual = Vec::new();
+            for page in 1..=4 {
+                let response = respond(
+                    Some(&h),
+                    &params(&[
+                        ("module", "account"),
+                        ("action", "tokentx"),
+                        ("address", ALICE),
+                        ("startblock", "0"),
+                        ("endblock", "20"),
+                        ("sort", sort),
+                        ("page", &page.to_string()),
+                        ("offset", "2"),
+                    ]),
+                );
+                let result = response["result"].as_array().unwrap();
+                assert_eq!(result.len(), [2, 2, 1, 0][page - 1], "{response}");
+                actual.extend(result.iter().map(&identity));
+            }
+            let mut want = expected.clone();
+            if sort == "desc" {
+                want.reverse();
+            }
+            assert_eq!(actual, want, "{sort}");
+        }
+    }
+
     /// BitBoxApp asks `tokentx` per token with `contractaddress`: only that token's transfers, paged
     /// after filtering, whatever case the address is written in. A token alone, with no address, is
     /// every holder's transfers, which a nest of watched addresses cannot list whole.
