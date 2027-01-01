@@ -192,10 +192,9 @@ The same path with the installed binary, on WETH: 6 to 25 seconds in six cold ru
 ```sh
 curl -fsSL https://nuthatch-indexer.com/install.sh | sh
 export PATH="$HOME/.local/bin:$PATH"
-mkdir weth-nest && cd weth-nest
-nuthatch init 0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2 --chain mainnet --alias weth
-nuthatch dev --detach --wait-rows --backfill 300
-nuthatch sql 'SELECT block_number, src, dst, wad FROM weth__transfer LIMIT 5'
+nuthatch init 0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2 --chain mainnet --alias weth --dir weth-nest
+nuthatch dev --dir weth-nest --detach --wait-rows --backfill 300
+nuthatch sql --dir weth-nest 'SELECT block_number, src, dst, wad FROM weth__transfer LIMIT 5'
 ```
 
 **Needs `curl` (and `git`, until `init --from` stops needing it) on the machine; nothing else.**
@@ -226,7 +225,7 @@ the same terminal. `sql` asks the running instance on `127.0.0.1:8288`; if `dev`
 `--listen 127.0.0.1:8299` (because 8288 is taken), add `--url http://127.0.0.1:8299` to `sql` and `mcp`.
 Once caught up, `dev` checks for new blocks every 5 minutes by default, so a query a minute later can show
 the same `max(block_number)`; add `--poll-interval 12s` to follow the tip closely (each poll costs RPC calls).
-`nuthatch stop` stops it.
+`nuthatch stop --dir weth-nest` stops it.
 If port 8288 is taken, `dev` exits with `127.0.0.1:8288 is already in use`: pass `--listen 127.0.0.1:18288` to `dev` and `--url http://127.0.0.1:18288` to `sql`.
 
 The installer covers macOS Apple Silicon and Intel, and Linux x86_64 and aarch64, and the `export`
@@ -238,9 +237,10 @@ The Linux binary needs glibc 2.35 or newer to run from 4.1.0, which is also what
 4.0.x ran on 2.34; older systems and Alpine have a static x86_64 build. On other platforms, build
 from source with Rust 1.95.0 ([docs/install.md](docs/install.md)).
 
-`mkdir weth-nest` is where the nest goes. `init` writes `nuthatch.toml`, `abis/` and the rest into
-the current directory, and an empty one keeps a home directory clear of them. `init` creates a
-**nest**: the directory, holding the contract's ABI, its config and, once `dev` runs, its indexed
+`--dir weth-nest` is where the nest goes: `init` creates it and writes `nuthatch.toml`, `abis/` and the
+rest inside. Pasting the block again leaves that nest's config as it is, because `init` refuses a
+directory that already has one. The commands further down are run from inside it (`cd weth-nest`).
+`init` creates a **nest**: the directory, holding the contract's ABI, its config and, once `dev` runs, its indexed
 data. `--backfill 300` starts 300 blocks behind the tip, about an hour of mainnet, so there
 are rows to query within seconds on the bundled public endpoints. Without it, `dev` backfills from the
 contract's deployment block: for WETH that is 21 million blocks, a long backfill on free public endpoints

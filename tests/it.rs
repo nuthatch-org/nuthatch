@@ -224,6 +224,8 @@ mod port_report;
 mod pr_review_harness;
 #[path = "reading_published_nest.rs"]
 mod reading_published_nest;
+#[path = "readme_quickstart.rs"]
+mod readme_quickstart;
 #[path = "release_download_ledger.rs"]
 mod release_download_ledger;
 #[path = "release_gate_script.rs"]
