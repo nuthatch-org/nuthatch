@@ -1071,6 +1071,7 @@ async fn init_from_subgraph(source: &str, args: &InitArgs) -> Result<()> {
     );
     let config = Config {
         state_rpc_urls: Vec::new(),
+        node_rpc_urls: Vec::new(),
         read_only_role: false,
         freshness: Default::default(),
         ipfs_window_deadline: crate::ipfs_resolve::WINDOW_DEADLINE,

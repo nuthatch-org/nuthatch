@@ -81,6 +81,8 @@ pub fn need(nest: &str, rest: &str) -> Need {
         | ["derived", _, _]
         | ["subgraphs", "id", _]
         | ["subgraphs", "name", _, ..] => Need::AnyOf(whole()),
+        // `/rpc` spends the operator's upstream RPC allowance, which no read scope grants (#3277).
+        ["rpc"] => Need::Refused("rpc_not_proxied"),
         _ => Need::Refused("not_routed"),
     }
 }
