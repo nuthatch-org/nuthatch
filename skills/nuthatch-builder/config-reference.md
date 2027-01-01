@@ -105,6 +105,7 @@ name = "recipient_balance"
 on = "usdc__transfer"         # the source table; mutually exclusive with `every`
 contract = "0xa0b86991…"      # a fixed address, OR:
 contract_column = "{pool}"    #   a column of `on` holding one (a factory's new child)
+# contract_column = "address"   #   or the contract that emitted the `on` row (an event from a child)
 signature = "balanceOf(address)"   # the ABI signature; calldata is encoded from it
 args = ["{to}"]               # `{column}` takes the row's value; anything else is a literal.
                               # An *indexed* dynamic param (string/bytes) is REFUSED: the log holds
