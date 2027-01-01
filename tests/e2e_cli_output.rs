@@ -94,7 +94,8 @@ fn a_failed_sql_query_prints_the_hint_first_on_both_backends() {
         "--dir",
         nest.path().to_str().unwrap(),
     ]);
-    assert_ne!(code, 0, "{err}");
+    assert_eq!(code, 5, "{err}");
+    assert!(!err.contains("Catalog Error:"), "{err}");
     let body = err.trim_start_matches("Error: ");
     assert!(body.starts_with("no table `transfer`"), "{err}");
     assert!(
@@ -134,7 +135,8 @@ fn a_failed_sql_query_prints_the_hint_first_on_both_backends() {
         "--url",
         &url,
     ]);
-    assert_ne!(code, 0, "{err}");
+    assert_eq!(code, 5, "{err}");
+    assert!(!err.contains("Catalog Error:"), "{err}");
     assert!(
         err.trim_start_matches("Error: ")
             .starts_with("no table `transfer`"),
