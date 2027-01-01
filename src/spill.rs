@@ -70,15 +70,18 @@ fn spill_dir_pid(name: &str) -> Option<u32> {
 /// The in-process half of a spill directory's name; the other half is the PID.
 pub(crate) static SPILL_SEQ: AtomicU64 = AtomicU64::new(0);
 
+fn configured_parent() -> Option<PathBuf> {
+    crate::analytics_budget::from_env().temp_directory
+}
+
 fn spill_parent() -> PathBuf {
-    crate::analytics_budget::from_env()
-        .temp_directory
-        .unwrap_or_else(default_spill_parent)
+    configured_parent().unwrap_or_else(default_spill_parent)
 }
 
 /// Where spill goes unless `analytics.temp_directory` says. Not the process temp dir on Linux: that is
 /// often a tmpfs, where spill is RAM the per-cursor budget does not count (Jules on #1583). The user's
-/// cache directory is on disk; the temp dir remains the fallback where there is no home.
+/// cache directory is on disk; the temp dir remains the fallback where there is no home, or where the
+/// cache directory cannot be written.
 fn default_spill_parent() -> PathBuf {
     spill_parent_for(
         cfg!(target_os = "linux"),
@@ -115,8 +118,8 @@ fn spill_parent_for(
 /// and a later process handed that same PID by the kernel would otherwise start its sequence at zero
 /// and write into the dead process's `-0` - the collision this whole change exists to remove, back
 /// through PID reuse. Refusing an existing path makes the directory this instance's by construction,
-/// whatever is left on disk. The parent is `analytics.temp_directory` when set, else the process
-/// temp dir; the instance name is unchanged (#1165).
+/// whatever is left on disk. The parent is `analytics.temp_directory` when set, else
+/// [`default_spill_parent`]; the instance name is unchanged (#1165).
 pub(crate) fn new_spill_dir() -> Result<SpillDir> {
     static SWEPT: std::sync::Once = std::sync::Once::new();
     SWEPT.call_once(|| {
@@ -127,12 +130,38 @@ pub(crate) fn new_spill_dir() -> Result<SpillDir> {
             sweep_dead_spill_dirs(&parent);
         }
     });
-    let parent = spill_parent();
+    match configured_parent() {
+        // Named by the operator: fail rather than spill somewhere they did not ask for.
+        Some(parent) => spill_dir_in(&parent),
+        None => spill_dir_or(&default_spill_parent(), &std::env::temp_dir()),
+    }
+}
+
+/// A read-only `HOME` (containers, `ProtectHome=`, sandboxes) must not take SQL down with it.
+fn spill_dir_or(preferred: &Path, fallback: &Path) -> Result<SpillDir> {
+    let err = match spill_dir_in(preferred) {
+        Ok(dir) => return Ok(dir),
+        Err(err) if preferred == fallback => return Err(err),
+        Err(err) => err,
+    };
+    let dir = spill_dir_in(fallback).with_context(|| format!("after {err:#}"))?;
+    static WARNED: std::sync::Once = std::sync::Once::new();
+    WARNED.call_once(|| {
+        tracing::warn!(
+            "spilling under {} instead: {err:#}. If that is a tmpfs, spill is RAM outside the \
+             budget; set analytics.temp_directory to a writable directory on disk",
+            fallback.display()
+        );
+    });
+    Ok(dir)
+}
+
+fn spill_dir_in(parent: &Path) -> Result<SpillDir> {
     if !parent.exists() {
-        std::fs::create_dir_all(&parent)
+        std::fs::create_dir_all(parent)
             .with_context(|| format!("creating the spill parent {}", parent.display()))?;
     }
-    create_exclusive(&parent, &SPILL_SEQ)
+    create_exclusive(parent, &SPILL_SEQ)
 }
 
 fn create_exclusive(parent: &Path, seq: &AtomicU64) -> Result<SpillDir> {
@@ -233,5 +262,26 @@ mod tests {
                 "the other process's spill file was disturbed"
             );
         }
+    }
+
+    #[test]
+    fn an_unusable_preferred_parent_falls_back() {
+        let root = tempfile::tempdir().unwrap();
+        // A file in the way, which refuses even root.
+        let file = root.path().join("file");
+        std::fs::write(&file, b"x").unwrap();
+        let fallback = root.path().join("tmp");
+        let dir = spill_dir_or(&file.join("nuthatch"), &fallback).unwrap();
+        assert_eq!(dir.0.parent(), Some(fallback.as_path()));
+
+        let preferred = root.path().join("cache");
+        let dir = spill_dir_or(&preferred, &fallback).unwrap();
+        assert_eq!(dir.0.parent(), Some(preferred.as_path()));
+
+        let both = spill_dir_or(&file.join("a"), &file.join("b"))
+            .err()
+            .unwrap();
+        let both = format!("{both:#}");
+        assert!(both.contains("file/a") && both.contains("file/b"), "{both}");
     }
 }
