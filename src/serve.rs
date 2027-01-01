@@ -7131,11 +7131,7 @@ fn checkpoint_bracket(s: &AppState, time: u64) -> Result<(Option<Stamped>, Optio
 
 /// Point-read a single address's derived balance. Same COR-8 caveat as `/balances`.
 async fn balance(State(s): State<AppState>, Path(address): Path<String>) -> impl IntoResponse {
-    let answer = answer::balance(&s.balances, &address);
-    let mut body: Value = serde_json::from_slice(&answer.body).expect("balance returns JSON");
-    body["first_indexed"] = json!(first_indexed(&s));
-    body["history_from_deployment"] = json!(history_from_deployment(&s));
-    respond(derived_answer(&s, Answer::json(answer.status, &body)))
+    respond(derived_answer(&s, answer::balance(&s.balances, &address)))
 }
 
 /// Direct counterparty-exposure for an address: how much it has transacted, directly, with the
@@ -11548,26 +11544,6 @@ mod tests {
                     "{uri}: {body}"
                 );
             }
-        }
-    }
-
-    #[tokio::test]
-    async fn missing_balance_states_history_bound() {
-        let tmp = tempfile::tempdir().unwrap();
-        let state = test_state(tmp.path(), 1);
-        for (start, flag) in [("123", "false"), ("0", "true")] {
-            state
-                .store
-                .set_meta(crate::indexer::START_BLOCK_KEY, start)
-                .unwrap();
-            state
-                .store
-                .set_meta(crate::indexer::HISTORY_FROM_DEPLOYMENT_KEY, flag)
-                .unwrap();
-            let (status, body) = get_json(state.clone(), "/balance/0xdead").await;
-            assert_eq!(status, StatusCode::NOT_FOUND);
-            assert_eq!(body["first_indexed"], start.parse::<u64>().unwrap());
-            assert_eq!(body["history_from_deployment"], flag == "true");
         }
     }
 
