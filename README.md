@@ -6,6 +6,8 @@
 [![nuthatch-org/nuthatch MCP server](https://glama.ai/mcp/servers/nuthatch-org/nuthatch/badges/score.svg)](https://glama.ai/mcp/servers/nuthatch-org/nuthatch)
 · Website: [nuthatch-indexer.com](https://nuthatch-indexer.com)
 
+Built with [bloodrust](https://bloodrust.dev).
+
 One Rust binary turns EVM contract events and account history into data on your own machine: query it with
 SQL, HTTP or MCP, no Postgres, no subgraph to write.
 
