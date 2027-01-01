@@ -98,6 +98,28 @@ mod tests {
     }
 
     #[test]
+    fn every_ascii_byte_at_every_fixed_width_position() {
+        fn check<const N: usize>() {
+            let mut input = "aF".repeat(N).into_bytes();
+            for i in 0..input.len() {
+                let original = input[i];
+                for byte in 0..=127 {
+                    input[i] = byte;
+                    let s = std::str::from_utf8(&input).unwrap();
+                    let actual = decode_fixed::<N>(s);
+                    match hex::decode(s) {
+                        Ok(expected) => assert_eq!(actual.unwrap().as_slice(), expected),
+                        Err(_) => assert_eq!(actual.unwrap_err().to_string(), "bad hex digit"),
+                    }
+                }
+                input[i] = original;
+            }
+        }
+        check::<20>();
+        check::<32>();
+    }
+
+    #[test]
     fn variable_length_matches_hex_crate() {
         for s in ["0x", "0x00", "0xdeadbeef"] {
             assert_eq!(decode_vec(s).unwrap(), oracle_decode(s).unwrap(), "{s}");
