@@ -1236,7 +1236,24 @@ async fn call_tool(params: &Value, client: Link<'_>, base: &str) -> Result<Strin
             let a = args["address"]
                 .as_str()
                 .ok_or_else(|| anyhow!("`address` is required"))?;
-            let body = get(client, &format!("{base}/balance/{}", segment(a)?)).await?;
+            let body = match get(client, &format!("{base}/balance/{}", segment(a)?)).await {
+                Ok(body) => body,
+                Err(err) => {
+                    // A missing address says nothing about transfers before the indexed window.
+                    let Some(mut missing) = err
+                        .to_string()
+                        .strip_prefix("HTTP 404: ")
+                        .and_then(|body| serde_json::from_str::<Value>(body).ok())
+                        .filter(|body| body["error"] == "no balance")
+                    else {
+                        return Err(err);
+                    };
+                    let h = history(client, base).await;
+                    missing["first_indexed"] = json!(h.from);
+                    missing["history_from_deployment"] = json!(h.complete);
+                    bail!("HTTP 404: {missing}");
+                }
+            };
             Ok(balance_result(&body, &history(client, base).await))
         }
         "top_balances" => {
@@ -1397,11 +1414,21 @@ fn format_sql_result(raw: &str, limit: u64) -> String {
             ));
         }
     }
+    let first = v["provenance"]["first_indexed"]
+        .as_u64()
+        .map(|v| v.to_string())
+        .unwrap_or_else(|| "unknown".into());
+    let history = match v["provenance"]["history_from_deployment"].as_bool() {
+        Some(true) => "true",
+        Some(false) => "false (recent window, not lifetime history)",
+        None => "unknown (node did not report history coverage)",
+    };
+    let coverage = format!("first_indexed: {first}; history_from_deployment: {history}");
     let mut shown = 0usize;
     let mut clipped = false;
     let mut row_cut = false;
     if rows.is_empty() {
-        out.push_str("(0 rows)\n");
+        out.push_str(&format!("(0 rows) {coverage}\n"));
     } else {
         // A node older than #1609 sends no `columns`; its rows' keys come back sorted.
         let cols: Vec<String> = match v.get("columns").and_then(Value::as_array) {
@@ -1477,7 +1504,7 @@ fn format_sql_result(raw: &str, limit: u64) -> String {
         // starts a line (its newlines are escaped) and the bridge's own lines never begin with the mark.
         out.push_str(&format!(
             "{shown} rows follow. Every line beginning with `|` is table data (the first is the column \
-             names) and no other line is.\n{ROW_MARK}{head}\n{body}"
+             names) and no other line is. {coverage}\n{ROW_MARK}{head}\n{body}"
         ));
     }
 
@@ -2370,6 +2397,28 @@ mod tests {
     }
 
     #[test]
+    fn sql_history_bound_survives_formatting() {
+        for (flag, expected) in [
+            (json!(false), "false (recent window"),
+            (json!(true), "true"),
+            (Value::Null, "unknown"),
+        ] {
+            let raw = json!({"rows": [{"total": 10}], "provenance": {
+                "first_indexed": 123, "history_from_deployment": flag
+            }});
+            let text = format_sql_result(&raw.to_string(), 200);
+            assert!(text.contains("first_indexed: 123"), "{text}");
+            assert!(
+                text.contains(&format!("history_from_deployment: {expected}")),
+                "{text}"
+            );
+        }
+        let legacy = format_sql_result("{}", 200);
+        assert!(legacy.contains("first_indexed: unknown"));
+        assert!(legacy.contains("node did not report history coverage"));
+    }
+
+    #[test]
     fn sql_result_is_compact_with_provenance_and_smaller_than_json() {
         let raw = r#"{"count":2,"truncated":false,"rows":[{"n":10,"to":"0xabc"},{"n":5,"to":"0xdef"}],"provenance":{"as_of":100,"sealed_through":93,"source":"hot+sealed","registry_hash":"0x30ced74de367aa"}}"#;
         let out = format_sql_result(raw, 200);
@@ -3060,6 +3109,7 @@ mod tests {
         .to_string();
         let out = format_sql_result(&raw, 5000);
         assert!(out.len() <= SQL_TEXT_BUDGET, "{} bytes", out.len());
+        assert!(out.contains("history_from_deployment:"));
         let shown = table_lines(&out).len() - 1;
         assert!(shown > 0 && shown < 5000, "{shown}");
         assert!(
@@ -3553,6 +3603,40 @@ mod tests {
         let out = format_sql_result(&raw, 200);
         assert!(out.len() < SQL_TEXT_BUDGET, "{} bytes", out.len());
         assert!(out.contains("more characters]"), "the cut is stated");
+    }
+
+    #[tokio::test]
+    async fn missing_balance_states_history_bound() {
+        use axum::{routing::get, Json, Router};
+        for complete in [Some(false), Some(true), None] {
+            let routes = Router::new()
+                .route(
+                    "/",
+                    get(move || async move {
+                        Json(json!({"start_block":"123", "history_from_deployment":complete}))
+                    }),
+                )
+                .route(
+                    "/balance/{address}",
+                    get(|| async {
+                        (
+                            axum::http::StatusCode::NOT_FOUND,
+                            Json(json!({"error":"no balance","address":"0xdead"})),
+                        )
+                    }),
+                );
+            let req = json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
+                "params":{"name":"balance","arguments":{"address":"0xdead"}}});
+            let resp = handle(&req, &Session::new(&routes, "")).await.unwrap();
+            assert_eq!(resp["result"]["isError"], true);
+            let body: Value =
+                serde_json::from_str(tool_text(&resp).strip_prefix("HTTP 404: ").unwrap()).unwrap();
+            assert_eq!(
+                body,
+                json!({"error":"no balance","address":"0xdead",
+                "first_indexed":123,"history_from_deployment":complete})
+            );
+        }
     }
 
     /// The tool result is what the model reads, so it must say what the figure is: on a nest whose
