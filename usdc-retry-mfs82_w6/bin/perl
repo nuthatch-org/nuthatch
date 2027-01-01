@@ -1,0 +1,6 @@
+#!/usr/bin/env python3
+import os
+from pathlib import Path
+p=Path(os.environ['NUTHATCH_SKILL_DIR'])/'clock'
+n=int(p.read_text())+241000 if p.exists() else 0
+p.write_text(str(n)); print(n)
