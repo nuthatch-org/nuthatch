@@ -17,7 +17,7 @@ nuthatch dev --detach --wait-rows --backfill 300
 nuthatch sql 'SELECT block_number, src, dst, wad FROM weth__transfer LIMIT 5'
 ```
 
-The installer follows the latest Nuthatch release. The last command above returns WETH transfers. Stop this nest before starting another one, because each nest uses port 8288 by default:
+The installer follows the latest Nuthatch release. Stop this nest before starting another one, because each nest uses port 8288 by default:
 
 ```sh
 nuthatch stop
@@ -26,8 +26,6 @@ nuthatch stop
 ## Try it alongside Ponder or Envio
 
 Keep your existing indexer running while you compare results. This guide does not convert Ponder or Envio projects automatically. Start a separate nest for the same contract.
-
-For example, this indexes USDC on Base:
 
 ```sh
 mkdir usdc-nest && cd usdc-nest
@@ -71,10 +69,9 @@ nuthatch stop --dir nest
 
 ## Use your own RPC for a longer run
 
-The bundled public endpoints are for trying Nuthatch out. For sustained use, run this before initializing a new nest:
+The bundled public endpoints are for trying Nuthatch out. For sustained use, open a text editor and save only your RPC URL in ~/.nuthatch-rpc. Run these commands in each terminal before initializing or starting the nest:
 
 ```sh
-export NUTHATCH_RPC=https://your-endpoint.example
+chmod 600 ~/.nuthatch-rpc
+export NUTHATCH_RPC="$(cat ~/.nuthatch-rpc)"
 ```
-
-Replace the example URL. A URL typed into the shell is also saved in shell history.
