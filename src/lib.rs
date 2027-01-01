@@ -177,3 +177,5 @@ pub mod webhooks;
 #[cfg(feature = "postgres-store")]
 pub mod worker;
 pub(crate) mod xatu;
+
+pub mod decode_receipt;

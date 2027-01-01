@@ -301,6 +301,7 @@ async fn run(command: cli::Command) -> Result<()> {
         cli::Command::Bench(args) => match args.what {
             cli::BenchWhat::Backfill(a) => bench::backfill(a).await,
             cli::BenchWhat::Query(a) => bench::query(a),
+            cli::BenchWhat::Decode => nuthatch::decode_receipt::run(),
         },
         cli::Command::Doctor(args) => doctor::run(args).await,
         cli::Command::Labels(args) => run_labels(args),
