@@ -1,6 +1,6 @@
 # Nuthatch quickstart and migration guide
 
-Draft for Pete's approval. Written for Nuthatch v5.25.7.
+Written for Nuthatch v5.25.7.
 
 I built Nuthatch to put contract events into a local database that you can query with SQL. Nuthatch complements The Graph: a subgraph serves an application from a network of indexers, while a Nuthatch nest keeps a contract's history on your own machine.
 
@@ -78,8 +78,3 @@ export NUTHATCH_RPC=https://your-endpoint.example
 ```
 
 Replace the example URL. A URL typed into the shell is also saved in shell history.
-
-## Verification notes for Pete
-
-Checked 1 Jan 2027 against the [v5.25.7 README](https://github.com/nuthatch-org/nuthatch/blob/v5.25.7/README.md), [contract guide](https://github.com/nuthatch-org/nuthatch/blob/v5.25.7/docs/quickstart-your-contract.md), [subgraph guide](https://github.com/nuthatch-org/nuthatch/blob/v5.25.7/docs/check-a-subgraph-locally.md) and the help output of the checksum verified v5.25.7 Linux binary.
-The subgraph import, port report, view generation, indexing, table listing and stop commands ran successfully on a small local ERC-20 subgraph fixture with a 20 block backfill. The installer itself was downloaded and read, but not run, to avoid changing the installed copy.
