@@ -1359,7 +1359,16 @@ fn format_sql_result(raw: &str, limit: u64) -> String {
         .cloned()
         .unwrap_or_default();
 
-    let mut out = String::new();
+    let first = v["provenance"]["first_indexed"]
+        .as_u64()
+        .map(|v| v.to_string())
+        .unwrap_or_else(|| "unknown".into());
+    let history = match v["provenance"]["history_from_deployment"].as_bool() {
+        Some(true) => "true",
+        Some(false) => "false (recent window, not lifetime history)",
+        None => "unknown (lifetime history is not established)",
+    };
+    let mut out = format!("first_indexed: {first}; history_from_deployment: {history}\n");
     if v.get("tip_unavailable")
         .and_then(Value::as_bool)
         .unwrap_or(false)
@@ -2367,6 +2376,26 @@ mod tests {
             .await
             .unwrap();
         assert!(resp.get("error").is_some());
+    }
+
+    #[test]
+    fn sql_history_bound_survives_formatting() {
+        for (flag, expected) in [
+            (json!(false), "false (recent window"),
+            (json!(true), "true"),
+            (Value::Null, "unknown"),
+        ] {
+            let raw = json!({"rows": [{"total": 10}], "provenance": {
+                "first_indexed": 123, "history_from_deployment": flag
+            }});
+            let text = format_sql_result(&raw.to_string(), 200);
+            assert!(text.contains("first_indexed: 123"), "{text}");
+            assert!(
+                text.contains(&format!("history_from_deployment: {expected}")),
+                "{text}"
+            );
+        }
+        assert!(format_sql_result("{}", 200).contains("first_indexed: unknown"));
     }
 
     #[test]
