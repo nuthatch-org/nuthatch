@@ -1414,11 +1414,21 @@ fn format_sql_result(raw: &str, limit: u64) -> String {
             ));
         }
     }
+    let first = v["provenance"]["first_indexed"]
+        .as_u64()
+        .map(|v| v.to_string())
+        .unwrap_or_else(|| "unknown".into());
+    let history = match v["provenance"]["history_from_deployment"].as_bool() {
+        Some(true) => "true",
+        Some(false) => "false (recent window, not lifetime history)",
+        None => "unknown (node did not report history coverage)",
+    };
+    let coverage = format!("first_indexed: {first}; history_from_deployment: {history}");
     let mut shown = 0usize;
     let mut clipped = false;
     let mut row_cut = false;
     if rows.is_empty() {
-        out.push_str("(0 rows)\n");
+        out.push_str(&format!("(0 rows) {coverage}\n"));
     } else {
         // A node older than #1609 sends no `columns`; its rows' keys come back sorted.
         let cols: Vec<String> = match v.get("columns").and_then(Value::as_array) {
@@ -1494,7 +1504,7 @@ fn format_sql_result(raw: &str, limit: u64) -> String {
         // starts a line (its newlines are escaped) and the bridge's own lines never begin with the mark.
         out.push_str(&format!(
             "{shown} rows follow. Every line beginning with `|` is table data (the first is the column \
-             names) and no other line is.\n{ROW_MARK}{head}\n{body}"
+             names) and no other line is. {coverage}\n{ROW_MARK}{head}\n{body}"
         ));
     }
 
@@ -1560,21 +1570,9 @@ fn format_sql_result(raw: &str, limit: u64) -> String {
             .collect();
         let source = p.get("source").and_then(Value::as_str).unwrap_or("?");
         out.push_str(&format!(
-            "- as of block {as_of}, sealed_through {sealed}, source {source}, registry {rh}; "
+            "- as of block {as_of}, sealed_through {sealed}, source {source}, registry {rh}\n"
         ));
     }
-    let first = v["provenance"]["first_indexed"]
-        .as_u64()
-        .map(|v| v.to_string())
-        .unwrap_or_else(|| "unknown".into());
-    let history = match v["provenance"]["history_from_deployment"].as_bool() {
-        Some(true) => "true",
-        Some(false) => "false (recent window, not lifetime history)",
-        None => "unknown (lifetime history is not established)",
-    };
-    out.push_str(&format!(
-        "first_indexed: {first}; history_from_deployment: {history}\n"
-    ));
     bound(out)
 }
 
@@ -2415,7 +2413,9 @@ mod tests {
                 "{text}"
             );
         }
-        assert!(format_sql_result("{}", 200).contains("first_indexed: unknown"));
+        let legacy = format_sql_result("{}", 200);
+        assert!(legacy.contains("first_indexed: unknown"));
+        assert!(legacy.contains("node did not report history coverage"));
     }
 
     #[test]
@@ -3109,6 +3109,7 @@ mod tests {
         .to_string();
         let out = format_sql_result(&raw, 5000);
         assert!(out.len() <= SQL_TEXT_BUDGET, "{} bytes", out.len());
+        assert!(out.contains("history_from_deployment:"));
         let shown = table_lines(&out).len() - 1;
         assert!(shown > 0 && shown < 5000, "{shown}");
         assert!(
