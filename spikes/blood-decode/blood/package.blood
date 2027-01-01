@@ -1,0 +1,1 @@
+Package { name: "decode", ffi: Ffi { symbols: ["nut_blood_decode_batch"] } }
