@@ -72,7 +72,7 @@ fn a_manifest_whose_abi_file_is_a_build_artifact_still_scaffolds() {
 /// A template no event creates is warned about under the name `[[factories]] template =` takes
 /// (`a_token`, as written to nuthatch.toml), not the manifest's `AToken`.
 #[test]
-fn the_unresolved_template_warning_uses_the_toml_name() {
+fn excluded_factory_event_leaves_a_loadable_single_source_nest() {
     let tmp = tempfile::tempdir().unwrap();
     let sg = tmp.path().join("sg");
     std::fs::create_dir_all(sg.join("abis")).unwrap();
@@ -80,7 +80,15 @@ fn the_unresolved_template_warning_uses_the_toml_name() {
         "{MANIFEST}templates:\n  - name: AToken\n    kind: ethereum/contract\n    network: mainnet\n    source:\n      abi: Token\n    mapping:\n      kind: ethereum/events\n      apiVersion: 0.0.5\n      language: wasm/assemblyscript\n      file: ./src/a.ts\n      entities:\n        - Transfer\n      abis:\n        - name: Token\n          file: ./abis/Token.json\n      eventHandlers:\n        - event: Ping(address)\n          handler: handlePing\n"
     );
     std::fs::write(sg.join("subgraph.yaml"), manifest).unwrap();
-    std::fs::write(sg.join("abis/Token.json"), ARTIFACT).unwrap();
+    let mut artifact: serde_json::Value = serde_json::from_str(ARTIFACT).unwrap();
+    artifact["abi"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "type": "event", "name": "ATokenCreated", "anonymous": false,
+            "inputs": [{"name": "aToken", "type": "address", "indexed": false}]
+        }));
+    std::fs::write(sg.join("abis/Token.json"), artifact.to_string()).unwrap();
     let nest = tmp.path().join("nest");
     let out = Command::new(env!("CARGO_BIN_EXE_nuthatch"))
         .args(["init", "--from-subgraph"])
@@ -100,4 +108,27 @@ fn the_unresolved_template_warning_uses_the_toml_name() {
     assert!(out.status.success(), "{text}");
     assert!(text.contains("template `a_token`"), "{text}");
     assert!(!text.contains("template `AToken`"), "{text}");
+    assert!(nuthatch::config::Config::load(&nest).is_ok(), "{text}");
+    let config = std::fs::read_to_string(nest.join("nuthatch.toml")).unwrap();
+    assert!(!config.contains("event = \"ATokenCreated\""), "{config}");
+}
+
+#[test]
+fn topic1_warning_names_handler_and_decoded_sql_condition() {
+    let manifest = MANIFEST.replace(
+        "handler: handlePing",
+        &format!(
+            "handler: handlePing\n          topic1: [\"0x{}\"]",
+            "01".repeat(32)
+        ),
+    );
+    let parsed = nuthatch::subgraph_import::parse_manifest(&manifest).unwrap();
+    let abi = serde_json::json!([{"type":"event", "name":"Ping", "inputs":[
+        {"name":"who", "type":"address", "indexed":true}
+    ]}]);
+    let notes = nuthatch::subgraph_import::topic_filter_notes(&parsed.data_sources[0], &abi);
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].contains("handler `handlePing`"));
+    assert!(notes[0].contains(&format!("WHERE \"who\" IN ('0x{}')", "01".repeat(20))));
+    assert!(notes[0].contains("filter is not applied"));
 }

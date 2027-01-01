@@ -883,7 +883,15 @@ async fn init_from_subgraph(source: &str, args: &InitArgs) -> Result<()> {
             &mut fetched,
         )
         .await?;
-        address_params.extend(sg::address_params(&alias, &abi_json));
+        notes.extend(sg::topic_filter_notes(ds, &abi_json));
+        address_params.extend(
+            sg::address_params(&alias, &abi_json)
+                .into_iter()
+                .filter(|p| {
+                    ds.events.is_empty()
+                        || ds.events.iter().any(|sig| sg::event_name(sig) == p.event)
+                }),
+        );
 
         // Carry the manifest's event allowlist: a subgraph that handles only
         // `Transfer` should not silently grow every other event's table.
@@ -1000,6 +1008,7 @@ async fn init_from_subgraph(source: &str, args: &InitArgs) -> Result<()> {
             &mut fetched,
         )
         .await?;
+        notes.extend(sg::topic_filter_notes(t, &abi_json));
         // Both the entry and its ABI path must use the *settled* alias. Recomputing
         // `to_alias(&t.name)` here would name the file the template was never written to:
         // a dataSource `Vault` plus a template `Vault` — the canonical factory shape — makes

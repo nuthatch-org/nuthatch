@@ -121,6 +121,7 @@ pub struct ManifestSource {
     /// signature matches the ABI-derived one character for character. Only [`event_name`] reads
     /// this, and it stops at the first `(`.
     pub events: Vec<String>,
+    pub topic_filters: Vec<(String, String, Vec<String>)>,
 }
 
 impl ManifestSource {
@@ -784,6 +785,20 @@ fn parse_source(y: &Yaml) -> ManifestSource {
             }),
         has_block_handlers: declares(mapping, "blockHandlers"),
         has_call_handlers: declares(mapping, "callHandlers"),
+        topic_filters: mapping
+            .and_then(|m| get(m, "eventHandlers"))
+            .and_then(Yaml::as_vec)
+            .into_iter()
+            .flatten()
+            .filter_map(|h| {
+                let values = get(h, "topic1")?.as_vec()?;
+                Some((
+                    sanitise(&get_str(h, "handler").unwrap_or_default()),
+                    get_str(h, "event").unwrap_or_default(),
+                    values.iter().filter_map(as_str).collect(),
+                ))
+            })
+            .collect(),
         events,
     }
 }
@@ -968,6 +983,33 @@ pub fn address_params(watch_alias: &str, abi: &Value) -> Vec<AddressParam> {
         }
     }
     out
+}
+
+/// Explain filters that the importer cannot preserve, using the decoded event column.
+pub fn topic_filter_notes(source: &ManifestSource, abi: &Value) -> Vec<String> {
+    source.topic_filters.iter().map(|(handler, signature, values)| {
+        let input = abi.as_array().into_iter().flatten()
+            .find(|e| e["type"] == "event" && e["name"] == event_name(signature))
+            .and_then(|e| e["inputs"].as_array())
+            .and_then(|inputs| inputs.iter().find(|i| i["indexed"] == true));
+        let condition = input.and_then(|i| {
+            let name = i["name"].as_str()?;
+            let ty = i["type"].as_str()?;
+            if !matches!(ty, "address" | "bytes32") || values.is_empty() {
+                return None;
+            }
+            let literals: Option<Vec<String>> = values.iter().map(|v| {
+                let hex = v.strip_prefix("0x")?;
+                if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return None;
+                }
+                let hex = if ty == "address" { &hex[24..] } else { hex };
+                Some(format!("'0x{}'", hex.to_ascii_lowercase()))
+            }).collect();
+            Some(format!("WHERE \"{}\" IN ({})", name.replace('"', "\"\""), literals?.join(", ")))
+        }).unwrap_or_else(|| "WHERE <decoded first indexed parameter> IN (<decoded topic1 values>)".into());
+        format!("`{}` handler `{handler}`: topic1 filter is not applied; all matching event logs are indexed. Use {condition} in a SQL view", source.name)
+    }).collect()
 }
 
 fn normalise(s: &str) -> String {
