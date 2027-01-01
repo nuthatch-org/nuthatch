@@ -15,7 +15,11 @@ fn rows_of(per_block: &[u8], heavy: &[(usize, u16)]) -> Vec<SealRow> {
             .map(|(_, k)| *k as u64)
             .sum::<u64>();
         for i in 0..(*n as u64 + extra) {
-            rows.push((b as u64, i, format!("{{\"b\":{b},\"i\":{i}}}")));
+            rows.push(SealRow::from_tuple((
+                b as u64,
+                i,
+                format!("{{\"b\":{b},\"i\":{i}}}"),
+            )));
         }
     }
     rows
@@ -42,7 +46,7 @@ fn run(
             &mut buf,
             fetch_from,
             rows.iter()
-                .filter(|r| r.0 >= fetch_from && r.0 <= to)
+                .filter(|r| r.block >= fetch_from && r.block <= to)
                 .cloned(),
         )
         .unwrap();
@@ -83,7 +87,7 @@ proptest! {
             .flat_map(|(r, _)| r.iter().cloned())
             .chain(got_rest.iter().cloned())
             .collect();
-        let want: Vec<String> = rows.iter().map(|r| r.2.clone()).collect();
+        let want: Vec<String> = rows.iter().map(|r| r.to_json()).collect();
         prop_assert_eq!(all, want, "rows lost, doubled or reordered");
     }
 
@@ -106,7 +110,7 @@ proptest! {
             let fetch_from = from.saturating_sub(overlap);
             let window: Vec<SealRow> = rows
                 .iter()
-                .filter(|r| r.0 >= fetch_from && r.0 <= to)
+                .filter(|r| r.block >= fetch_from && r.block <= to)
                 .cloned()
                 .collect();
             new_total += merge_window_rows(&mut buf, fetch_from, window).unwrap();
@@ -116,8 +120,8 @@ proptest! {
         prop_assert_eq!(new_total as usize, rows.len(), "`new` counts each row once");
         if !rows.is_empty() {
             let mut lie = rows[poison.index(rows.len())].clone();
-            lie.2.push(' ');
-            prop_assert!(merge_window_rows(&mut buf, lie.0, vec![lie]).is_err());
+            lie.json_push(' ');
+            prop_assert!(merge_window_rows(&mut buf, lie.block, vec![lie]).is_err());
         }
     }
 }

@@ -4228,10 +4228,150 @@ fn shorten_store(url: &str) -> &str {
 pub use nuthatch_window::FETCH_TAIL_OVERLAP;
 use nuthatch_window::{overlap_from, tail_hold};
 
-/// A row waiting to be sealed: `(block, log_index, json)`. Keyed, not bare JSON, because the tail of
-/// the buffer is refetched and merged (#1144): a merge has to drop what it already holds and re-sort
-/// the block it touched, and the segment's content address depends on that order.
-pub(crate) type SealRow = (u64, u64, String);
+/// A row waiting to be sealed. Keyed, not bare JSON, because the tail of the buffer is refetched
+/// and merged (#1144): a merge has to drop what it already holds and re-sort the block it touched,
+/// and the segment's content address depends on that order.
+///
+/// The body is the decoded row, or a threshold annotation already in the JSON the tip path stores.
+/// JSON is produced at the seal cut. Holding the string between fetch and seal repeated every column
+/// name and wrote each 32-byte hash as 66 hex characters (#3471). `json_len` is that string's length,
+/// cached so the byte cut ([`SEAL_DIRECT_BYTES`]) sees the same number it always has.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct SealRow {
+    block: u64,
+    log_index: u64,
+    body: SealBody,
+    /// Bytes [`to_json`](SealRow::to_json) will write. The cut rule reads this, not the held form.
+    json_len: usize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum SealBody {
+    /// A decoded event, call, block or document row. Rendered with [`DecodedRow::to_json`].
+    Decoded(crate::registry::DecodedRow),
+    /// A `[flags] threshold` annotation, already the JSON the tip path stores beside its transfer.
+    Flag(String),
+    /// A row a test built as JSON. Production never takes this arm.
+    #[cfg(test)]
+    Literal(String),
+}
+
+impl SealRow {
+    fn decoded(row: crate::registry::DecodedRow) -> Self {
+        let json_len = row.to_json().to_string().len();
+        Self {
+            block: row.block_number,
+            log_index: row.log_index,
+            body: SealBody::Decoded(row),
+            json_len,
+        }
+    }
+
+    fn flag(block: u64, log_index: u64, json: String) -> Self {
+        let json_len = json.len();
+        Self {
+            block,
+            log_index,
+            body: SealBody::Flag(json),
+            json_len,
+        }
+    }
+
+    /// `(block, log_index, json)`, the shape the cut tests were written in.
+    #[cfg(test)]
+    fn from_tuple((block, log_index, json): (u64, u64, String)) -> Self {
+        Self::literal(block, log_index, json)
+    }
+
+    /// A test row whose JSON is already the string the cut and the seal will see.
+    #[cfg(test)]
+    fn literal(block: u64, log_index: u64, json: String) -> Self {
+        let json_len = json.len();
+        Self {
+            block,
+            log_index,
+            body: SealBody::Literal(json),
+            json_len,
+        }
+    }
+
+    /// The JSON this row seals as. A decoded row is rendered; a flag and a test literal already hold it.
+    fn to_json(&self) -> String {
+        match &self.body {
+            SealBody::Decoded(row) => row.to_json().to_string(),
+            SealBody::Flag(s) => s.clone(),
+            #[cfg(test)]
+            SealBody::Literal(s) => s.clone(),
+        }
+    }
+
+    /// Append to a test literal. A decoded row has no string to append to.
+    #[cfg(test)]
+    fn json_push(&mut self, c: char) {
+        match &mut self.body {
+            SealBody::Literal(s) => {
+                s.push(c);
+                self.json_len = s.len();
+            }
+            SealBody::Flag(s) => {
+                s.push(c);
+                self.json_len = s.len();
+            }
+            SealBody::Decoded(_) => {}
+        }
+    }
+
+    /// Whether this row seals as `other`. A decoded row is compared as a value, so the check does
+    /// not allocate the string it would seal.
+    fn json_eq(&self, other: &str) -> bool {
+        match &self.body {
+            SealBody::Decoded(row) => {
+                serde_json::from_str::<serde_json::Value>(other)
+                    .is_ok_and(|v| v == row.to_json())
+            }
+            SealBody::Flag(s) => s == other,
+            #[cfg(test)]
+            SealBody::Literal(s) => s == other,
+        }
+    }
+
+    /// Bytes this row occupies between fetch and seal: the decoded values, or the one string a flag
+    /// or a test literal already is. Not the JSON that string would expand into.
+    fn held_bytes(&self) -> usize {
+        match &self.body {
+            SealBody::Decoded(row) => decoded_held_bytes(row),
+            SealBody::Flag(s) => s.len(),
+            #[cfg(test)]
+            SealBody::Literal(s) => s.len(),
+        }
+    }
+}
+
+/// Bytes a decoded row occupies while it waits to seal: its owned strings and value payloads, plus
+/// the struct itself. Column names are counted once, as they are stored, rather than once per the
+/// JSON object that repeats them.
+fn decoded_held_bytes(row: &crate::registry::DecodedRow) -> usize {
+    let params: usize = row
+        .params
+        .iter()
+        .map(|(name, v)| name.len() + value_held_bytes(v))
+        .sum();
+    std::mem::size_of::<crate::registry::DecodedRow>()
+        + row.table.len()
+        + row.block_hash.len()
+        + row.tx_hash.len()
+        + row.address.len()
+        + params
+}
+
+fn value_held_bytes(v: &crate::registry::Value) -> usize {
+    use crate::registry::Value;
+    match v {
+        Value::Bytes(b) => b.len(),
+        Value::Str(s) | Value::Json(s) => s.len(),
+        _ => 0,
+    }
+}
 
 /// Decoded rows as seal rows, each qualifying transfer followed by its `[flags] threshold` row,
 /// where the tip path's store key (`{block}-{log}-thr`) puts it (#2372). The flag shares its
@@ -4239,27 +4379,32 @@ pub(crate) type SealRow = (u64, u64, String);
 fn seal_rows(rows: &[crate::registry::DecodedRow], threshold: Option<i128>) -> Vec<SealRow> {
     let mut out = Vec::with_capacity(rows.len());
     for r in rows {
-        out.push((r.block_number, r.log_index, r.to_json().to_string()));
-        let Some(t) = threshold else { continue };
-        let Some((from, to, Some(value), _)) = r.erc20_transfer_fields() else {
-            continue;
-        };
-        let Some(v) = views::transfer_value(&value) else {
-            continue;
-        };
-        if let Some((_, ann)) = crate::flags::threshold_annotation(
-            &from,
-            &to,
-            v,
-            r.block_number,
-            r.log_index,
-            &r.tx_hash,
-            t,
-        ) {
-            out.push((r.block_number, r.log_index, ann.to_string()));
+        if let Some(flag) = threshold_seal_row(r, threshold) {
+            out.push(SealRow::decoded(r.clone()));
+            out.push(flag);
+        } else {
+            out.push(SealRow::decoded(r.clone()));
         }
     }
     out
+}
+
+/// The `[flags] threshold` row a transfer qualifies for, already in the JSON the tip path stores.
+fn threshold_seal_row(r: &crate::registry::DecodedRow, threshold: Option<i128>) -> Option<SealRow> {
+    let t = threshold?;
+    let (from, to, value, _) = r.erc20_transfer_fields()?;
+    let value = value?;
+    let v = views::transfer_value(&value)?;
+    let (_, ann) = crate::flags::threshold_annotation(
+        &from,
+        &to,
+        v,
+        r.block_number,
+        r.log_index,
+        &r.tx_hash,
+        t,
+    )?;
+    Some(SealRow::flag(r.block_number, r.log_index, ann.to_string()))
 }
 
 /// Logs one seal-direct window may hold, in whole blocks, before it hands the rest of its range back
@@ -4273,6 +4418,16 @@ const SEAL_DIRECT_WINDOW_LOGS: usize = 20_000;
 /// all of this. Measured on `fixture-rpc footprint`, a 16-way and a 64-way backfill peak no higher than
 /// a 4-way one (docs/benchmarks.md), and CI fails a 16-way one over 512 MB.
 pub const SEAL_DIRECT_IN_FLIGHT_LOGS: u32 = 32_000;
+
+/// Bytes of compact row the same windows may hold at once (#3471). The log budget was tuned against
+/// narrow rows; a wide row (many decoded fields, a large `bytes` value) costs far more per log, so a
+/// window is also weighed against this ceiling. 64 MiB is the memory the log budget was standing in
+/// for: 32,000 logs at about 2 KiB of JSON each, which is what a dense narrow row expands to.
+pub const SEAL_DIRECT_IN_FLIGHT_BYTES: usize = 64 * 1024 * 1024;
+
+/// One permit of [`SEAL_DIRECT_IN_FLIGHT_BYTES`]. The in-flight semaphore counts these, so a window
+/// can be weighed in bytes without a second lock.
+const IN_FLIGHT_BYTE_UNIT: usize = 2 * 1024;
 
 /// `width`, narrowed so that at the last merged window's logs per 1,024 blocks it expects no
 /// more than [`SEAL_DIRECT_WINDOW_LOGS`].
@@ -4295,6 +4450,30 @@ fn window_weight(width: u64, density: u64) -> u32 {
         .clamp(1, SEAL_DIRECT_IN_FLIGHT_LOGS)
 }
 
+/// Permits a window holds from the shared in-flight budget (#3471).
+///
+/// `log_weight` is [`window_weight`], which already doubles the last window. `row_bytes` is what the
+/// last merged window held per log, in the compact form, `0` before one has been seen. A wide row
+/// spends more of [`SEAL_DIRECT_IN_FLIGHT_BYTES`] than a narrow one, and neither can spend more.
+fn in_flight_permits(log_weight: u32, row_bytes: u64) -> u32 {
+    let byte_units = (SEAL_DIRECT_IN_FLIGHT_BYTES / IN_FLIGHT_BYTE_UNIT) as u32;
+    // One unit per expected log, so the log budget and the byte budget are the same number of
+    // permits when a row is about one unit. A wider row spends more of them.
+    let from_logs = log_weight.max(1);
+    if row_bytes == 0 {
+        return from_logs.min(byte_units);
+    }
+    let from_bytes = u64::from(log_weight).saturating_mul(row_bytes) / IN_FLIGHT_BYTE_UNIT as u64;
+    u32::try_from(u64::from(from_logs).max(from_bytes))
+        .unwrap_or(u32::MAX)
+        .clamp(1, byte_units)
+}
+
+/// Bytes the compact form of `rows` holds, for the next window's weight.
+fn held_row_bytes(rows: &[SealRow]) -> u64 {
+    rows.iter().map(|r| r.held_bytes() as u64).sum()
+}
+
 /// One pipelined seal-direct window, decoded. `w_to` falls short of `asked_to` when the window
 /// reached [`SEAL_DIRECT_WINDOW_LOGS`].
 struct FetchedWindow {
@@ -4307,8 +4486,8 @@ struct FetchedWindow {
     fetched: u64,
     served_width: u64,
     whole_width: u64,
-    json: Vec<SealRow>,
-    /// Its share of [`SEAL_DIRECT_IN_FLIGHT_LOGS`], released once its rows are merged.
+    rows: Vec<SealRow>,
+    /// Its share of the in-flight budget, released once its rows are merged.
     held: Option<tokio::sync::OwnedSemaphorePermit>,
 }
 
@@ -4347,32 +4526,35 @@ fn merge_window_rows_seeing(
     rows: impl IntoIterator<Item = SealRow>,
     mut fresh_row: impl FnMut(&SealRow),
 ) -> Result<u64> {
-    let start = buf.partition_point(|r| r.0 < merge_from);
-    // A threshold flag shares its transfer's key (#2372), so a key can hold two rows.
-    let mut held: std::collections::HashMap<(u64, u64), Vec<&str>> =
+    let start = buf.partition_point(|r| r.block < merge_from);
+    // A threshold flag shares its transfer's key (#2372), so a key can hold two rows. Compared as
+    // the JSON each would seal to: a decoded row renders it here, a flag already holds it.
+    let mut held: std::collections::HashMap<(u64, u64), Vec<String>> =
         std::collections::HashMap::new();
     for r in &buf[start..] {
-        held.entry((r.0, r.1)).or_default().push(r.2.as_str());
+        held.entry((r.block, r.log_index))
+            .or_default()
+            .push(r.to_json());
     }
     let mut fresh = Vec::new();
     for r in rows {
-        match held.get(&(r.0, r.1)) {
+        match held.get(&(r.block, r.log_index)) {
             None => {
                 fresh_row(&r);
                 fresh.push(r)
             }
-            Some(json) if json.contains(&r.2.as_str()) => {}
+            Some(json) if json.iter().any(|j| r.json_eq(j)) => {}
             Some(_) => anyhow::bail!(
                 "block {} log {} came back with different content on refetch - the provider \
                  answered the same block two ways, refusing to seal either",
-                r.0,
-                r.1
+                r.block,
+                r.log_index
             ),
         }
     }
     let added = fresh.len() as u64;
     buf.extend(fresh);
-    buf[start..].sort_by_key(|r| (r.0, r.1));
+    buf[start..].sort_by_key(|r| (r.block, r.log_index));
     Ok(added)
 }
 
@@ -4401,7 +4583,7 @@ fn take_sealable(
     // add to. The cut itself is unchanged - the block carrying the buffer past the threshold - it is
     // simply not taken until that block is out of the tail, so segment identity is what a complete
     // first answer would have produced.
-    let eligible = buf.partition_point(|r| r.0 < hold_from);
+    let eligible = buf.partition_point(|r| r.block < hold_from);
     if eligible == 0 {
         return None;
     }
@@ -4414,19 +4596,19 @@ fn take_sealable(
     let frontier = hold_from.saturating_sub(1).min(range_to);
     let mut scan = CutScan::new(frontier, seal_span);
     for r in &buf[..eligible] {
-        if !scan.push_at(r.2.len(), r.0) {
+        if !scan.push_at(r.json_len, r.block) {
             break;
         }
     }
     let cut_block = scan.cut()?;
-    let n = buf.partition_point(|r| r.0 <= cut_block);
-    let rows = buf.drain(..n).map(|(_, _, j)| j).collect();
+    let n = buf.partition_point(|r| r.block <= cut_block);
+    let rows = buf.drain(..n).map(|r| r.to_json()).collect();
     Some((rows, cut_block))
 }
 
 /// Every buffered row, in order - the final flush when a range ends.
 fn drain_sealable(buf: &mut Vec<SealRow>) -> Vec<String> {
-    buf.drain(..).map(|(_, _, j)| j).collect()
+    buf.drain(..).map(|r| r.to_json()).collect()
 }
 
 /// Drain every currently-sealable prefix from `buf` one segment at a time via `f`.
@@ -5677,12 +5859,7 @@ pub async fn backfill_direct(
             rows.extend(l1_rows);
             rows.sort_by_key(|r| (r.block_number, r.log_index));
         }
-        total += merge_window_rows(
-            &mut buf,
-            fetch_from,
-            rows.iter()
-                .map(|r| (r.block_number, r.log_index, r.to_json().to_string())),
-        )?;
+        total += merge_window_rows(&mut buf, fetch_from, seal_rows(&rows, None))?;
 
         // RFC-0036 §4.2: one row per block in the window, for a nest that declares `[extract] blocks`.
         //
@@ -5713,13 +5890,7 @@ pub async fn backfill_direct(
             // Same canonical ordering rule as above: segment bytes, and therefore the content
             // address, depend on row order.
             block_rows.sort_by_key(|r| r.block_number);
-            total += merge_window_rows(
-                &mut buf,
-                fetch_from,
-                block_rows
-                    .iter()
-                    .map(|r| (r.block_number, r.log_index, r.to_json().to_string())),
-            )?;
+            total += merge_window_rows(&mut buf, fetch_from, seal_rows(&block_rows, None))?;
         }
 
         next = chunk_to + 1;
@@ -6377,23 +6548,32 @@ pub async fn backfill_direct_pipelined_with(
     // A window holds its weight from before it is asked for until its rows are merged, so concurrency
     // hides latency without multiplying what is held. Taken here, in window order: a later window
     // holding the weight the head waits for would never be consumed.
+    // Permits are byte units, so a wide row spends the budget a narrow one does not (#3471).
     let in_flight = std::sync::Arc::new(tokio::sync::Semaphore::new(
-        SEAL_DIRECT_IN_FLIGHT_LOGS as usize,
+        SEAL_DIRECT_IN_FLIGHT_BYTES / IN_FLIGHT_BYTE_UNIT,
     ));
     let density = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(u64::MAX));
+    // Compact bytes per log the last merged window held. 0 until one has.
+    let row_bytes = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
     let weighed = density.clone();
+    let weighed_bytes = row_bytes.clone();
     let windows = futures::stream::unfold(
         (from, chunker.clone(), gate.clone(), false),
         move |(next, ch, gate, final_done)| {
-            let (in_flight, density) = (in_flight.clone(), weighed.clone());
+            let (in_flight, density, row_bytes) =
+                (in_flight.clone(), weighed.clone(), weighed_bytes.clone());
             async move {
                 while gate.0.load(std::sync::atomic::Ordering::SeqCst) {
                     gate.1.notified().await;
                 }
                 let weigh = |width: u64| {
                     let held = in_flight.clone();
-                    let want =
+                    let logs =
                         window_weight(width, density.load(std::sync::atomic::Ordering::Relaxed));
+                    let want = in_flight_permits(
+                        logs,
+                        row_bytes.load(std::sync::atomic::Ordering::Relaxed),
+                    );
                     async move { held.acquire_many_owned(want).await.ok() }
                 };
                 if next > to {
@@ -6566,8 +6746,8 @@ pub async fn backfill_direct_pipelined_with(
             rows.extend(l1_rows);
             rows.sort_by_key(|r| (r.block_number, r.log_index));
         }
-        // Carry each row's block so the consumer can seal on a data-determined boundary
-        // (RFC-0028 §4) instead of at whichever window filled the buffer.
+        // Carry each row decoded, so the consumer seals on a data-determined boundary
+        // (RFC-0028 §4) without holding the JSON between fetch and seal (#3471).
         let mut json = seal_rows(&rows, extras.threshold);
         // RFC-0036 §4.2: one row per block in the window. Enumerated from the **window**, not
         // from `rows` - a blocks table has to cover blocks that emitted nothing, and OBIB case 3
@@ -6598,11 +6778,7 @@ pub async fn backfill_direct_pipelined_with(
                 })
                 .collect::<Result<Vec<_>>>()?;
             block_rows.sort_by_key(|r| r.block_number);
-            json.extend(
-                block_rows
-                    .iter()
-                    .map(|r| (r.block_number, r.log_index, r.to_json().to_string())),
-            );
+            json.extend(seal_rows(&block_rows, None));
         }
         Ok::<_, anyhow::Error>(FetchedWindow {
             fetch_from,
@@ -6613,7 +6789,7 @@ pub async fn backfill_direct_pipelined_with(
             fetched,
             served_width,
             whole_width,
-            json,
+            rows: json,
             held: None,
         })
     };
@@ -6654,12 +6830,18 @@ pub async fn backfill_direct_pipelined_with(
             fetched,
             served_width,
             whole_width,
-            json,
+            rows: json,
             held,
         } = res?;
         // Floored at one: an empty window is a measured density, not an unknown one.
         let seen = (fetched.saturating_mul(1024) / (w_to - fetch_from + 1).max(1)).max(1);
         density.store(seen, std::sync::atomic::Ordering::Relaxed);
+        if !json.is_empty() {
+            row_bytes.store(
+                held_row_bytes(&json) / json.len() as u64,
+                std::sync::atomic::Ordering::Relaxed,
+            );
+        }
         // Feedback lags by up to `concurrency` windows - those are already in flight when this one
         // lands. That is fine and is not worth engineering away: the controller is damped to 4× per
         // step anyway, so a lag of a few windows costs a few steps of convergence, and the alternative
@@ -6681,7 +6863,7 @@ pub async fn backfill_direct_pipelined_with(
         // tail is merged after the previous window's own rows are in the buffer (#1144).
         let mut documents = 0;
         let n = merge_window_rows_seeing(&mut buf, fetch_from, json, |r| {
-            documents += u64::from(crate::ipfs_resolve::is_document_row(r.1))
+            documents += u64::from(crate::ipfs_resolve::is_document_row(r.log_index))
         })?;
         // Before the next window is awaited, which may be waiting for this weight.
         drop(held);
@@ -7135,7 +7317,7 @@ pub async fn backfill_direct_factory_with(
             &mut buf,
             fetch_from,
             seal_rows(&rows, extras.threshold),
-            |r| documents += u64::from(crate::ipfs_resolve::is_document_row(r.1)),
+            |r| documents += u64::from(crate::ipfs_resolve::is_document_row(r.log_index)),
         )?;
         if let (Some(metrics), true) = (extras.metrics, documents > 0) {
             metrics.add_ipfs_resolved(documents);
@@ -9918,7 +10100,7 @@ mod tests {
                 &mut buf,
                 fetch_from,
                 rows.iter()
-                    .filter(|r| r.0 >= fetch_from && r.0 <= to)
+                    .filter(|r| r.block >= fetch_from && r.block <= to)
                     .cloned(),
             )
             .unwrap();
@@ -9945,7 +10127,11 @@ mod tests {
         let mut rows = Vec::new();
         for b in 0..blocks {
             for i in 0..((b % 7) + 1) {
-                rows.push((b, i, format!("{{\"block\":{b},\"i\":{i}}}")));
+                rows.push(SealRow::from_tuple((
+                    b,
+                    i,
+                    format!("{{\"block\":{b},\"i\":{i}}}"),
+                )));
             }
         }
         rows
@@ -10053,7 +10239,7 @@ mod tests {
         for i in 0..600 {
             denser.insert(
                 0,
-                (0, 100 + i, format!("{{\"block\":0,\"i\":{}}}", 100 + i)),
+                SealRow::from_tuple((0, 100 + i, format!("{{\"block\":0,\"i\":{}}}", 100 + i))),
             );
         }
         let moved = seal_through_windows(&denser, blocks - 1, 512);
@@ -10079,27 +10265,27 @@ mod tests {
         let mut rows: Vec<SealRow> = Vec::new();
         for b in 0..blocks {
             for i in 0..((b % 7) + 1) {
-                rows.push((
+                rows.push(SealRow::from_tuple((
                     b,
                     i,
                     format!(r#"{{"table":"busy","block_number":{b},"log_index":{i},"v":"{i}"}}"#),
-                ));
+                )));
             }
             // About one row in 200 of the busy table's: under the floor at every cut, so it folds.
             if b % 50 == 0 {
-                rows.push((
+                rows.push(SealRow::from_tuple((
                     b,
                     10,
                     format!(r#"{{"table":"sparse_a","block_number":{b},"log_index":10}}"#),
-                ));
+                )));
             }
             // Rarer still: a handful of rows across the whole corpus, one provisional file at the end.
             if b % 700 == 0 {
-                rows.push((
+                rows.push(SealRow::from_tuple((
                     b,
                     11,
                     format!(r#"{{"table":"sparse_b","block_number":{b},"log_index":11}}"#),
-                ));
+                )));
             }
         }
         assert!(rows.len() > SEAL_DIRECT_BATCH * 3);
@@ -10118,7 +10304,7 @@ mod tests {
                     &mut buf,
                     fetch_from,
                     rows.iter()
-                        .filter(|r| r.0 >= fetch_from && r.0 <= to)
+                        .filter(|r| r.block >= fetch_from && r.block <= to)
                         .cloned(),
                 )
                 .unwrap();
@@ -10211,11 +10397,11 @@ mod tests {
             let mut buf: Vec<SealRow> = Vec::new();
             for b in 0..finalized {
                 for i in 0..PER_BLOCK {
-                    buf.push((
+                    buf.push(SealRow::from_tuple((
                         b,
                         i,
                         format!(r#"{{"table":"t","block_number":{b},"log_index":{i}}}"#),
-                    ));
+                    )));
                 }
             }
             let mut batch_from = 0u64;
@@ -10315,7 +10501,7 @@ mod tests {
         let mut json = Vec::new();
         for b in 0..30_000u64 {
             for i in 0..((b % 7) + 1) {
-                rows.push((b, i, format!("{b}:{i}")));
+                rows.push(SealRow::from_tuple((b, i, format!("{b}:{i}"))));
                 json.push(entity_json(b, i));
             }
         }
@@ -10354,7 +10540,7 @@ mod tests {
         let mut sparse_rows = Vec::new();
         let mut sparse_json = Vec::new();
         for b in (0..60_000u64).step_by(500) {
-            sparse_rows.push((b, 0u64, format!("{b}:0")));
+            sparse_rows.push(SealRow::from_tuple((b, 0u64, format!("{b}:0"))));
             sparse_json.push(entity_json(b, 0));
         }
         assert!(
@@ -10429,7 +10615,7 @@ mod tests {
         let mut buf: Vec<SealRow> = json
             .iter()
             .enumerate()
-            .map(|(b, j)| (b as u64, 0, j.clone()))
+            .map(|(b, j)| SealRow::from_tuple((b as u64, 0, j.clone())))
             .collect();
         let (sealed, cut) = take_sealable(&mut buf, u64::MAX, 99, SPAN_OFF)
             .expect("the backfill path must cut a range this large");
@@ -10447,10 +10633,10 @@ mod tests {
         for b in 0..240u64 {
             for i in 0..(b % 2 + 1) {
                 let size = 200_000 + ((b * 7_919 + i) % 500_000) as usize;
-                rows.push((b, i, doc_json(b, i, size)));
+                rows.push(SealRow::from_tuple((b, i, doc_json(b, i, size))));
             }
         }
-        assert!(rows.iter().map(|r| r.2.len()).sum::<usize>() > 2 * SEAL_DIRECT_BYTES);
+        assert!(rows.iter().map(|r| r.json_len).sum::<usize>() > 2 * SEAL_DIRECT_BYTES);
         let shape = |run: SealRun| -> (Vec<(u64, usize)>, usize) {
             (
                 run.0.iter().map(|(r, cut)| (*cut, r.len())).collect(),
@@ -10484,7 +10670,9 @@ mod tests {
     #[test]
     fn the_span_cut_does_not_reach_past_the_range() {
         // The authoring eval's fixture chain exactly: blocks 1..=8, one row each, finalized at 8.
-        let mut buf: Vec<SealRow> = (1..=8u64).map(|b| (b, 0, format!("{b}:0"))).collect();
+        let mut buf: Vec<SealRow> = (1..=8u64)
+            .map(|b| SealRow::from_tuple((b, 0, format!("{b}:0"))))
+            .collect();
         let arbitrum = chains::lookup("arbitrum-one").expect("registry").seal_span;
         assert_eq!(arbitrum, 86_400, "the fixture's premise moved");
         assert_eq!(
@@ -13045,6 +13233,93 @@ template = "pool"
             SEAL_DIRECT_WINDOW_LOGS as u64 * 1024
         );
         assert_eq!(window_weight(1_024_000, 1), 2_000);
+    }
+
+    /// #3471: the in-flight budget is bytes as well as logs. A window of wide rows spends the byte
+    /// ceiling while it is still under the log ceiling, so concurrency cannot hold more of them
+    /// than [`SEAL_DIRECT_IN_FLIGHT_BYTES`].
+    #[test]
+    fn a_wide_row_window_is_weighed_by_bytes_not_only_by_logs() {
+        let logs = 1_000u32;
+        let narrow = in_flight_permits(logs, 64);
+        let wide = in_flight_permits(logs, 64 * 1024);
+        assert!(
+            wide > narrow,
+            "a 64 KiB row weighed the same as a 64-byte one: narrow {narrow}, wide {wide}"
+        );
+        let ceiling = (SEAL_DIRECT_IN_FLIGHT_BYTES / IN_FLIGHT_BYTE_UNIT) as u32;
+        assert_eq!(
+            in_flight_permits(SEAL_DIRECT_IN_FLIGHT_LOGS, 64 * 1024),
+            ceiling,
+            "wide rows must spend the byte ceiling rather than the log one"
+        );
+        // Before any window has been measured, the weight is the log estimate alone.
+        assert_eq!(in_flight_permits(logs, 0), logs);
+        // What that ceiling holds, in the compact form the buffer actually keeps.
+        let per_row = 64 * 1024;
+        let held = ceiling as usize * IN_FLIGHT_BYTE_UNIT;
+        assert!(held <= SEAL_DIRECT_IN_FLIGHT_BYTES);
+        assert!(
+            held / per_row < SEAL_DIRECT_IN_FLIGHT_LOGS as usize,
+            "the byte ceiling must admit fewer wide rows than the log ceiling"
+        );
+    }
+
+    /// #3471: a decoded row held between fetch and seal is smaller than the JSON it seals as, and
+    /// the JSON the cut renders is the JSON the row always produced.
+    #[test]
+    fn a_decoded_row_is_held_smaller_than_the_json_it_seals_as() {
+        use crate::registry::{DecodedRow, Value};
+        let wide = DecodedRow {
+            table: "pool__swap".into(),
+            params: vec![
+                ("sender".into(), Value::Address([0x11; 20])),
+                ("recipient".into(), Value::Address([0x22; 20])),
+                ("amount0".into(), Value::IWord32([0xab; 32])),
+                ("amount1".into(), Value::IWord32([0xcd; 32])),
+                ("sqrt_price".into(), Value::Word32([0xef; 32])),
+                ("liquidity".into(), Value::Word16([0x01; 16])),
+                ("tick".into(), Value::I64(-88_000)),
+                ("payload".into(), Value::Bytes(vec![0x7f; 4_096])),
+            ],
+            block_number: 19_000_000,
+            block_hash: format!("0x{}", "ab".repeat(32)),
+            block_timestamp: 1_700_000_000,
+            timestamps: true,
+            log_index: 12,
+            tx_index: Some(3),
+            tx_hash: format!("0x{}", "cd".repeat(32)),
+            address: format!("0x{}", "11".repeat(20)),
+        };
+        let row = SealRow::decoded(wide.clone());
+        let json = wide.to_json().to_string();
+        assert_eq!(row.to_json(), json, "the sealed JSON moved");
+        assert_eq!(row.json_len, json.len());
+        assert!(
+            row.held_bytes() * 10 < json.len() * 6,
+            "held {} B against {} B of JSON, short of the 40% the wide-row tape has to drop",
+            row.held_bytes(),
+            json.len()
+        );
+        let narrow = DecodedRow {
+            table: "usdc__transfer".into(),
+            params: vec![
+                ("from".into(), Value::Address([0x11; 20])),
+                ("to".into(), Value::Address([0x22; 20])),
+                ("value".into(), Value::U64(1)),
+            ],
+            block_number: 10,
+            block_hash: format!("0x{}", "aa".repeat(32)),
+            block_timestamp: 1,
+            timestamps: true,
+            log_index: 0,
+            tx_index: None,
+            tx_hash: format!("0x{}", "bb".repeat(32)),
+            address: format!("0x{}", "cc".repeat(20)),
+        };
+        let narrow_row = SealRow::decoded(narrow.clone());
+        assert_eq!(narrow_row.to_json(), narrow.to_json().to_string());
+        assert!(narrow_row.held_bytes() < narrow_row.json_len);
     }
 
     /// One endpoint runs the concurrency asked for. Recorded for `/ready` only for a nest running a
@@ -22579,12 +22854,12 @@ template="pool"
     #[test]
     fn a_block_row_and_the_first_event_of_its_block_both_survive_the_merge() {
         let mut buf: Vec<SealRow> = Vec::new();
-        let block_row = (
+        let block_row = SealRow::from_tuple((
             7u64,
             crate::registry::BLOCK_ROW_LOG_INDEX,
             "{\"block\":7}".to_string(),
-        );
-        let event = (7u64, 0u64, "{\"event\":0}".to_string());
+        ));
+        let event = SealRow::from_tuple((7u64, 0u64, "{\"event\":0}".to_string()));
         assert_eq!(
             merge_window_rows(&mut buf, 7, vec![event.clone(), block_row.clone()]).unwrap(),
             2
@@ -22596,7 +22871,7 @@ template="pool"
         );
         assert_eq!(buf.len(), 2);
         assert_eq!(
-            buf[0].1, 0,
+            buf[0].log_index, 0,
             "the event sorts before the block row that summarises it"
         );
     }
@@ -22607,9 +22882,18 @@ template="pool"
     #[test]
     fn a_refetched_row_with_different_content_under_a_held_key_is_refused() {
         let mut buf: Vec<SealRow> = Vec::new();
-        merge_window_rows(&mut buf, 7, vec![(7u64, 3u64, "{\"v\":1}".to_string())]).unwrap();
-        let err = merge_window_rows(&mut buf, 7, vec![(7u64, 3u64, "{\"v\":2}".to_string())])
-            .expect_err("different content under the same key must not merge");
+        merge_window_rows(
+            &mut buf,
+            7,
+            vec![SealRow::from_tuple((7u64, 3u64, "{\"v\":1}".to_string()))],
+        )
+        .unwrap();
+        let err = merge_window_rows(
+            &mut buf,
+            7,
+            vec![SealRow::from_tuple((7u64, 3u64, "{\"v\":2}".to_string()))],
+        )
+        .expect_err("different content under the same key must not merge");
         assert!(err.to_string().contains("block 7 log 3"), "{err}");
         assert_eq!(buf.len(), 1, "nothing was added or replaced");
     }
@@ -22692,7 +22976,7 @@ template="pool"
     #[test]
     fn take_sealable_holds_the_refetched_tail_back() {
         let mut buf = corpus(30_000);
-        let would_cut = buf[SEAL_DIRECT_BATCH - 1].0;
+        let would_cut = buf[SEAL_DIRECT_BATCH - 1].block;
         // Hold from a block at or below the cut: nothing is sealable yet.
         assert!(take_sealable(&mut buf, would_cut, u64::MAX, SPAN_OFF).is_none());
         assert!(take_sealable(&mut buf, would_cut.saturating_sub(1), u64::MAX, SPAN_OFF).is_none());
@@ -22701,7 +22985,7 @@ template="pool"
             .expect("sealable once the tail is out");
         assert_eq!(cut, would_cut);
         assert!(rows.len() >= SEAL_DIRECT_BATCH);
-        assert!(buf.iter().all(|r| r.0 > cut));
+        assert!(buf.iter().all(|r| r.block > cut));
     }
 
     /// #1144: a refetched row the store already holds is dropped before the fold, so the balance view
