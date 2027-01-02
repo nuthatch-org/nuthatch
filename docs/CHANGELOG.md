@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- While the backfill of a newly added event is unfinished, `nuthatch sql`, `nuthatch diff` and
+  `nuthatch publish sync` now refuse with a non-zero exit instead of returning or publishing part of
+  the data. Restart `dev` to finish the backfill.
 - `scripts/pgo-build.sh` makes an opt-in profile-guided `dist` build, trained offline. Release binaries
   are unchanged; figures are in `docs/bench/pgo.md` (#3427).
 - Run through `npx -y nuthatch-indexer`, the commands quoted in errors, `--json`'s `next`, and the

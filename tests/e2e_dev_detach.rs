@@ -709,3 +709,151 @@ fn wait_rows_times_out_with_its_own_code_and_leaves_the_nest_running() {
     let (code, _, stderr) = nuthatch(state.path(), &["stop", "--dir", dir]);
     assert_eq!(code, 0, "the nest was left running: {stderr}");
 }
+
+/// An added event whose backfill was interrupted leaves its table short, so `sql`, `diff` and
+/// `publish sync` refuse until a restarted `dev` finishes it.
+#[test]
+fn readers_refuse_an_interrupted_event_backfill() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    const APPROVAL: &str = "0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925";
+    let broken = Arc::new(AtomicBool::new(false));
+    let fault = broken.clone();
+    let rpc = serve_rpc_with_answer(move |req| {
+        let mut reply = answer(req, 42_161, true);
+        if req["method"] != "eth_getLogs" {
+            return reply;
+        }
+        let topics = req["params"][0]["topics"][0].to_string().to_lowercase();
+        let mut logs = reply["result"].as_array().unwrap().clone();
+        if topics.contains(APPROVAL) {
+            if fault.load(Ordering::SeqCst) {
+                return json!({"jsonrpc": "2.0", "id": req["id"].clone(),
+                              "error": {"code": -32602, "message": "interrupted replay"}});
+            }
+            let approvals: Vec<Value> = logs
+                .iter()
+                .cloned()
+                .map(|mut log| {
+                    log["topics"][0] = json!(APPROVAL);
+                    log["logIndex"] = json!("0x1");
+                    log
+                })
+                .collect();
+            if topics.contains(TRANSFER_TOPIC0) {
+                logs.extend(approvals);
+            } else {
+                logs = approvals;
+            }
+        }
+        reply["result"] = Value::Array(logs);
+        reply
+    });
+
+    let nest = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let mirror = tempfile::tempdir().unwrap();
+    let dir = nest.path().to_str().unwrap();
+    scaffold_nest(nest.path(), "usdc", USDC);
+    // The vendored ABI declares `Transfer` alone.
+    let abi = nest.path().join("abis/erc20.json");
+    let transfer = std::fs::read_to_string(&abi).unwrap();
+    let mut events: Vec<Value> = serde_json::from_str(&transfer).unwrap();
+    let mut approval = events
+        .iter()
+        .find(|e| e["name"] == "Transfer")
+        .unwrap()
+        .clone();
+    approval["name"] = json!("Approval");
+    events.push(approval);
+    std::fs::write(&abi, serde_json::to_string(&events).unwrap()).unwrap();
+    let listen = format!("127.0.0.1:{}", free_port());
+    let dev = [
+        "dev",
+        "--dir",
+        dir,
+        "--rpc",
+        &rpc,
+        "--listen",
+        &listen,
+        "--no-admin",
+    ];
+    let index = || {
+        let mut args = dev.to_vec();
+        args.extend(["--detach", "--wait-rows", "--json"]);
+        let (code, stdout, stderr) = nuthatch(state.path(), &args);
+        assert_eq!(code, 0, "{stdout}{stderr}");
+        let started: Value = serde_json::from_str(stdout.trim()).unwrap();
+        let reap = Reap(started["pid"].as_u64().unwrap());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while get_ready(&listen)["last_block"] != TIP {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "dev did not reach the tip"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        let (code, stdout, stderr) = nuthatch(state.path(), &["stop", "--dir", dir]);
+        assert_eq!(code, 0, "{stdout}{stderr}");
+        drop(reap);
+    };
+    index();
+
+    let config = nest.path().join("nuthatch.toml");
+    let toml = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(&config, toml.replace("events = [\"Transfer\"]\n", "")).unwrap();
+    broken.store(true, Ordering::SeqCst);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_nuthatch"))
+        .args(dev)
+        .env("XDG_STATE_HOME", state.path())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let reap = Reap(u64::from(child.id()));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "dev did not give up on the failed backfill"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    };
+    drop(reap);
+    assert!(!status.success(), "the backfill was not interrupted");
+    force_seal_through(nest.path(), TIP - 100);
+
+    let count = "SELECT count(*) AS n FROM usdc__approval";
+    let block = TIP.to_string();
+    let target = mirror.path().to_str().unwrap();
+    let readers: [&[&str]; 3] = [
+        &["sql", count, "--dir", dir, "--json"],
+        &["diff", "--block", &block, "--dir", dir],
+        &["publish", "sync", "--dir", dir, "--target", target],
+    ];
+    for args in readers {
+        let (code, stdout, stderr) = nuthatch(state.path(), args);
+        assert_ne!(code, 0, "{args:?}: {stdout}{stderr}");
+        assert!(stderr.contains("has not finished"), "{args:?}: {stderr}");
+        assert_eq!(stdout, "", "{args:?}");
+    }
+    assert!(files_in(mirror.path()).is_empty(), "nothing is published");
+
+    broken.store(false, Ordering::SeqCst);
+    index();
+    for args in readers {
+        let (code, stdout, stderr) = nuthatch(state.path(), args);
+        assert_eq!(code, 0, "{args:?}: {stdout}{stderr}");
+        if args[0] == "sql" {
+            assert_eq!(stdout.trim(), format!("{{\"n\":{TIP}}}"), "{stderr}");
+        }
+        if args[0] == "diff" {
+            assert!(stdout.to_lowercase().contains("approval"), "{stdout}");
+        }
+    }
+    assert!(!files_in(mirror.path()).is_empty());
+}

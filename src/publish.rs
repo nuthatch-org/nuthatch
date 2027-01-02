@@ -1327,6 +1327,9 @@ async fn sync_pass(
         None => stopped_publisher(dir),
     };
     let (local_bytes, local) = read_local(dir)?;
+    // After the catalogue: a replay fences itself before it seals, so a catalogue holding part of
+    // one is always caught here.
+    crate::indexer::refuse_unfinished_backfill(dir, None)?;
     let (data_identity, nid, bundle_hash, chain_id) = identity_of(dir)?;
     let mirror = open_mirror(target)?;
     let prefix = |k: &str| format!("{data_identity}/{k}");
