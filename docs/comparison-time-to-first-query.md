@@ -1,3 +1,5 @@
+> **Historical, not comparable.** This comparison is from 17 November 2026. Envio ran without HyperSync, the free RPC throttled Ponder and Envio, the number of runs (N) was small (Nuthatch 3, Ponder 2, Envio 2, graph-node 1), and it measured Nuthatch 5.22.0.
+
 # Time to first query: Nuthatch, Ponder, Envio HyperIndex and a subgraph
 
 Measured on 17 November 2026 for [#2979](https://github.com/nuthatch-org/nuthatch/issues/2979). One

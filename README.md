@@ -159,15 +159,7 @@ The longer version, with the RPC choice in plain words, is
 **No Node?** `curl -fsSL https://nuthatch-indexer.com/install.sh | sh` installs the binary. Then type
 `nuthatch` wherever these commands say `npx -y nuthatch-indexer` ([install to first query](#quickstart-install-to-first-query)).
 
-**Measured** on one contract and range, each tool from an empty directory along its own quickstart
-(WETH, 1,000 blocks, 49,354 logs, one keyless RPC; method and caveats in the
-[comparison](docs/comparison-time-to-first-query.md), 17 November 2026, nuthatch 5.22.0):
-
-| | nuthatch | Ponder 0.18.9 | Envio 3.15.0 | graph-node 0.45.0 |
-|---|---|---|---|---|
-| Range indexed | **16.0 s** | 216 s | 216 s | 567 s |
-| Code or config typed | none | about 110 lines | 5 lines | 2 lines |
-| Time to first query | 1.0 s | 2.9 s | 26 s | 189 s |
+Clean-HOME quickstart (nuthatch-indexer 5.25.7, Polymarket on Polygon, keyless RPCs): init + dev + first sql returned 5 rows in 10.7 s. Reproduce it with the [Polymarket quickstart commands](#a-polymarket-orderfilled-whales-and-cash-flow).
 
 **Headless:** `nuthatch dev --detach --wait-rows --backfill 300` returns once the first row is
 indexed, and `nuthatch stop` stops it. Exit codes: [docs/cli-errors.md](docs/cli-errors.md).
