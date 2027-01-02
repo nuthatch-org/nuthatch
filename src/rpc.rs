@@ -402,7 +402,7 @@ mod tests {
     async fn a_getlogs_body_past_the_cap_is_refused_as_too_large() {
         let t0 =
             vec!["0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef".to_string()];
-        let (url, server) = uncapped_logs_rpc(2_000).await;
+        let (url, server) = uncapped_logs_rpc(2_001).await;
         let capped = super::RpcClient::new(vec![url.clone()])
             .unwrap()
             .with_logs_body_cap(64 << 10);
@@ -413,13 +413,13 @@ mod tests {
         );
         assert!(capped.health[0].load(Ordering::Relaxed) <= super::now_millis());
         let one = capped.get_logs(&[], &t0, 1, 1).await.unwrap();
-        assert_eq!(one.len(), 2_000, "a single block is read whole");
+        assert_eq!(one.len(), 2_001, "a single block is read whole");
         let roomy = super::RpcClient::new(vec![url])
             .unwrap()
             .with_logs_body_cap(16 << 20);
         let all = roomy.get_logs(&[], &t0, 1, 2).await.unwrap();
         server.abort();
-        assert_eq!(all.len(), 2_000, "a body under the cap is untouched");
+        assert_eq!(all.len(), 2_001, "a body under the cap is untouched");
     }
 
     /// #1494: a window checkpoint's hash and timestamp are one header, so one request.

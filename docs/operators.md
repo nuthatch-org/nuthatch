@@ -1902,10 +1902,16 @@ not reach the mirror; a rising count is a writer about to fence itself off).
 
 ### Auditing sealed history against a second endpoint
 
-Nothing on the ingest path can see an `eth_getLogs` answer that leaves a log out of the middle of a
-range (#1670): the range seals as if whole. No provider has been seen to do it, and the cheap per-block
-checks cannot catch it without stalling or false alarms, so the detector is a sample. The audit asks
-a **different** endpoint for a sealed range, decodes the answer with the nest's own registry, and
+An `eth_getLogs` answer can be short with HTTP 200 and no error. `eth-rpc.polkadot.io` returns the
+first 10,000 matching logs of a wider range that way (observed 2027-01-01,
+[polkadot-sdk#14410](https://github.com/paritytech/polkadot-sdk/issues/14410)). The indexer catches
+the common form: an answer for more than one block holding an exact multiple of 1,000 logs is asked
+again in halves, down to single blocks while a half is round too. A genuine count costs the extra
+requests, from two for one round answer to about two per block when every block is round. It does
+**not** catch a cap that is not a multiple of 1,000, a cap smaller than one block's matching logs (a
+block answering a round count is only warned about), or logs left out of the middle of a range
+(#1670). Those seal as if whole, and the detector for them is a sample. The audit asks a
+**different** endpoint for a sealed range, decodes the answer with the nest's own registry, and
 compares it row by row with the sealed segments for those blocks. A difference is reported and
 nothing else: sealed segments are immutable, and which side is wrong is for you to decide.
 
@@ -2862,8 +2868,9 @@ Stated plainly, because finding them yourself in production would be worse.
   as `decode skipped` and counted nowhere. A proxy upgrade or a wrong vendored ABI looks like this.
   It is not accepted, it is open: [RFC-0049 §2](rfcs/0049-hardening-lessons-from-an-audited-pipeline.md).
   Until it is fixed, a nest missing events it should have is worth a run at `RUST_LOG=nuthatch=debug`.
-- An endpoint that leaves a log out of the middle of a `getLogs` answer is not detected at ingest;
-  the sealed-history audit above finds it after the fact, by sampling.
+- An endpoint that leaves a log out of the middle of a `getLogs` answer, or caps its answers at a
+  number that is not a multiple of 1,000, is not detected at ingest; the sealed-history audit above
+  finds it after the fact, by sampling.
 - Segment identity may differ across nuthatch versions built on different arrow-rs releases.
 - Entity reads and derived views are eventually consistent within the reorg window.
 

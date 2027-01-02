@@ -242,6 +242,8 @@ mod required_contexts_script;
 mod rfc_index_status;
 #[path = "roll_helsinki_script.rs"]
 mod roll_helsinki_script;
+#[path = "round_log_counts.rs"]
+mod round_log_counts;
 #[path = "rpc_pool_rate_limit.rs"]
 mod rpc_pool_rate_limit;
 #[path = "scheduled_workflow_failure_is_reported.rs"]

@@ -64,6 +64,8 @@ percent-encoding = "2"
 rkyv = { version = "0.7.46", default-features = false, features = ["std", "size_64", "validation"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+# Neither wasm host installs a tracing subscriber. Omit unused callsites in release modules.
+tracing = { version = "0.1", features = ["release_max_level_off"] }
 # rkyv 0.7 archives `usize` as 64-bit only on 64-bit targets (see the patch); the layout is in-memory only.
 rkyv = { version = "0.7.46", default-features = false, features = ["std", "size_32", "validation"] }
 # Feature unification only: these give the wasm32 tree a source of randomness.
