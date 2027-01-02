@@ -907,6 +907,8 @@ impl<F: Feed> Store<F> {
         checkpoint: Option<(u64, &str)>,
         last_block: u64,
     ) -> Result<()> {
+        #[cfg(test)]
+        restart_cut(1)?;
         let wtx = self.db.begin_write()?;
         self.guard_fence(&wtx)?;
         let mut rec = self.tap.recorder();
@@ -922,6 +924,8 @@ impl<F: Feed> Store<F> {
                     row: v.clone(),
                 });
             }
+            #[cfg(test)]
+            restart_cut(2)?;
             if let Some((block, hash)) = checkpoint {
                 let mut b = wtx.open_table(BLOCKS)?;
                 let key = Self::block_key(block);
@@ -984,6 +988,8 @@ impl<F: Feed> Store<F> {
             value: last_block.to_string(),
         });
         self.commit_fed(wtx, !entities.is_empty(), rec)?;
+        #[cfg(test)]
+        restart_cut(3)?;
         Ok(())
     }
 
@@ -3020,6 +3026,74 @@ mod tests {
         assert_eq!(rows, vec![r#"{"table":"a__x"}"#.to_string()]);
     }
 
+    // Fixed corpus: every cut and population is reproducible without a random seed.
+    #[test]
+    fn interrupted_windows_reopen_and_converge_to_competing_fork() {
+        for cut in 1..=3 {
+            for population in 1..=4 {
+                let interrupted_dir = tempfile::tempdir().unwrap();
+                let clean_dir = tempfile::tempdir().unwrap();
+                let path = interrupted_dir.path().join("hot.redb");
+                let clean = Store::open(&clean_dir.path().join("hot.redb")).unwrap();
+                let store = Store::open(&path).unwrap();
+                let batch = |fork: &str, end: u64, count: u64| {
+                    (0..count).map(|i| (
+                        Store::entity_key(end, i),
+                        format!(r#"{{"table":"t","block_number":{end},"fork":"{fork}","i":{i}}}"#),
+                    )).collect::<Vec<_>>()
+                };
+                for target in [&store, &clean] {
+                    target
+                        .commit_window(&batch("common", 1, 1), Some((1, "common")), 1)
+                        .unwrap();
+                }
+                RESTART_CUT.with(|point| point.set(cut));
+                let error = store
+                    .commit_window(&batch("orphan", 3, population), Some((3, "orphan")), 3)
+                    .unwrap_err();
+                assert!(error.to_string().contains("restart cut"));
+                drop(store);
+                let store = Store::open(&path).unwrap();
+                let committed = cut == 3;
+                assert_eq!(
+                    store.get_meta("last_block").unwrap().as_deref(),
+                    Some(if committed { "3" } else { "1" })
+                );
+                assert_eq!(
+                    store.count().unwrap(),
+                    if committed { 1 + population } else { 1 }
+                );
+                assert_eq!(
+                    store.get_block_hash(3).unwrap().as_deref(),
+                    committed.then_some("orphan")
+                );
+                store
+                    .rollback_to_and_set_meta(1, "last_block", "1", &[])
+                    .unwrap();
+                for target in [&store, &clean] {
+                    target
+                        .commit_window(&batch("winner", 2, 1), Some((2, "winner")), 2)
+                        .unwrap();
+                }
+                drop(store);
+                let store = Store::open(&path).unwrap();
+                assert_eq!(
+                    store.hot_rows_by_table().unwrap(),
+                    clean.hot_rows_by_table().unwrap(),
+                    "cut={cut}, population={population}"
+                );
+                assert_eq!(
+                    store.get_meta("last_block").unwrap(),
+                    clean.get_meta("last_block").unwrap()
+                );
+                assert_eq!(
+                    store.checkpoints_desc().unwrap(),
+                    clean.checkpoints_desc().unwrap()
+                );
+            }
+        }
+    }
+
     proptest! {
         // Each case opens a real redb file, so keep the count modest for CI wall-clock.
         #![proptest_config(ProptestConfig::with_cases(48))]
@@ -3059,4 +3133,20 @@ mod tests {
             prop_assert_eq!(reorged.entity_keys().unwrap(), canonical.entity_keys().unwrap());
         }
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    static RESTART_CUT: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+fn restart_cut(point: u8) -> anyhow::Result<()> {
+    RESTART_CUT.with(|cut| {
+        if cut.get() == point {
+            cut.set(0);
+            anyhow::bail!("restart cut {point}");
+        }
+        Ok(())
+    })
 }
