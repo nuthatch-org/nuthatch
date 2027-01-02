@@ -2,6 +2,7 @@
 //! concurrently. One process, one cursor, one failure boundary (per the standing brief).
 
 mod additive;
+pub use additive::ensure_event_replay_complete;
 
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};

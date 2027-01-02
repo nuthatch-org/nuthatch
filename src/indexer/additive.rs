@@ -6,6 +6,15 @@ use std::collections::BTreeMap;
 const DESCRIPTION: &str = "event_description_v1";
 const PENDING: &str = "event_replay_v1";
 
+/// Refuse snapshots whose additive event history is still incomplete.
+pub fn ensure_event_replay_complete(store: &dyn HotStore) -> Result<()> {
+    anyhow::ensure!(
+        store.get_meta(PENDING)?.is_none_or(|value| value.is_empty()),
+        "event backfill is incomplete; restart `nuthatch dev` to finish the backfill before reading or publishing"
+    );
+    Ok(())
+}
+
 #[derive(serde::Serialize, serde::Deserialize, PartialEq)]
 struct Description {
     identity: String,

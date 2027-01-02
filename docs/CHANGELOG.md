@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Local SQL, diff and publish sync refuse interrupted event backfills until `dev` completes the replay.
+
 - `scripts/pgo-build.sh` makes an opt-in profile-guided `dist` build, trained offline. Release binaries
   are unchanged; figures are in `docs/bench/pgo.md` (#3427).
 - Run through `npx -y nuthatch-indexer`, the commands quoted in errors, `--json`'s `next`, and the
