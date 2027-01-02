@@ -289,7 +289,8 @@ async fn counted<F: std::future::Future>(f: F) -> (F::Output, u64, u64) {
 #[tokio::test]
 async fn hot_reads_stay_within_their_allocation_budget() {
     let _turn = TURN.lock().await;
-    const LOGS: u64 = 2_000;
+    // Not a round thousand: a multi-block answer holding one is asked for again.
+    const LOGS: u64 = 2_001;
     let rpc = answers(200, reply((0..LOGS).map(log).collect()));
     let (logs, n, bytes) = counted(get_logs(&rpc)).await;
     assert_eq!(logs.unwrap().len() as u64, LOGS);

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- An endpoint that cuts an `eth_getLogs` answer short at a round cap, with HTTP 200 and no error, no
+  longer leaves a silent hole: a multi-block answer holding an exact multiple of 1,000 logs is asked
+  again in halves, and a throttled half is retried alone. A cap that is not a multiple of 1,000, or
+  below one block's logs, is still not seen. A nest already backfilled through such an endpoint is not
+  repaired: check its sealed blocks with `nuthatch audit chain`, and re-index if it is short.
 - `scripts/pgo-build.sh` makes an opt-in profile-guided `dist` build, trained offline. Release binaries
   are unchanged; figures are in `docs/bench/pgo.md` (#3427).
 - Run through `npx -y nuthatch-indexer`, the commands quoted in errors, `--json`'s `next`, and the

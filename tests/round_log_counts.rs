@@ -5,6 +5,7 @@
 
 mod common;
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -261,4 +262,43 @@ async fn bench_verifies_round_counts_in_fixed_windows_and_on_adaptive_replay() {
         let report: Value = serde_json::from_slice(&std::fs::read(out).unwrap()).unwrap();
         assert_eq!(report["events"], 1000, "{mode}");
     }
+}
+
+/// An endpoint that never lets a half through: the call ends with the throttle, after pausing, and
+/// hands back no part of the range.
+#[tokio::test]
+async fn a_rate_limit_that_never_lifts_ends_in_an_error() {
+    let app = Router::new().route(
+        "/",
+        post(
+            |State(calls): State<Arc<AtomicUsize>>, Json(req): Json<Value>| async move {
+                if calls.fetch_add(1, Ordering::SeqCst) > 0 {
+                    return StatusCode::TOO_MANY_REQUESTS.into_response();
+                }
+                Json(answer(&req, usize::MAX, &logs_per_block(&[1_000]))).into_response()
+            },
+        ),
+    );
+    let calls = Arc::new(AtomicUsize::new(0));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    let app = app.with_state(calls.clone());
+    tokio::spawn(async move { axum::serve(listener, app).await });
+
+    let rpc = RpcClient::new(vec![url]).unwrap();
+    let topics =
+        [transfer_log(USDC, 147, 0, "0x00", &account(1), &account(2), 1).topics[0].clone()];
+    let (result, pauses) = nuthatch::rpc::RETRY_PAUSES
+        .scope(Default::default(), async {
+            let result = rpc.get_logs(&[USDC.to_string()], &topics, 147, 150).await;
+            let pauses = nuthatch::rpc::RETRY_PAUSES.with(|p| p.borrow().len());
+            (result, pauses)
+        })
+        .await;
+    assert!(format!("{:#}", result.unwrap_err()).contains("429"));
+    assert!(
+        calls.load(Ordering::SeqCst) <= 13,
+        "the halves are not asked for ever"
+    );
+    assert!(pauses >= 11, "each re-ask waits first");
 }
