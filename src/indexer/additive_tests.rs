@@ -172,6 +172,7 @@ async fn replay_case(interrupt: bool) -> Result<()> {
         let err = restart(history(true), cfg).await.unwrap_err();
         assert!(format!("{err:#}").contains("interrupted replay"), "{err:#}");
         assert_eq!(store.get_meta(REGISTRY_KEY)?, id);
+        assert!(ensure_event_replay_complete(&store).unwrap_err().to_string().contains("restart `nuthatch dev`"));
         assert!(seal::load_manifest(dir.path())?
             .tables
             .contains_key("tok__approval"));
@@ -180,6 +181,7 @@ async fn replay_case(interrupt: bool) -> Result<()> {
     }
     let tape = history(false);
     restart(tape.clone(), cfg).await?;
+    ensure_event_replay_complete(&store)?;
     assert_ne!(store.get_meta(REGISTRY_KEY)?, id);
     let rows = store.entities_in_range(1, 2001)?;
     if interrupt {

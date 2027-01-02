@@ -1320,11 +1320,32 @@ async fn sync_pass(
     metrics: Option<&crate::metrics::NestMetrics>,
     present: &mut Present,
 ) -> Result<SyncReport> {
+    // Keep the stopped store locked until publishing ends, so dev cannot begin a replay.
+    let db = dir.join(crate::config::DB_FILE);
+    let _reader = if metrics.is_none() && db.exists() {
+        let store = crate::store::Store::open_existing(&db)?;
+        crate::indexer::ensure_event_replay_complete(&store)?;
+        Some(store)
+    } else {
+        None
+    };
     // Before the catalogue: a seal writes its catalogue entry before its watermark, so a watermark
     // read first can only understate what the catalogue read after it holds.
     let (indexed_from, watermark) = match metrics {
         Some(m) => (m.indexed_from(), m.sealed_through()),
-        None => stopped_publisher(dir),
+        None => _reader.as_ref().map_or_else(
+            || stopped_publisher(dir),
+            |store| {
+                (
+                    store
+                        .get_meta(crate::indexer::START_BLOCK_KEY)
+                        .ok()
+                        .flatten()
+                        .and_then(|v| v.parse().ok()),
+                    store.sealed_through(),
+                )
+            },
+        ),
     };
     let (local_bytes, local) = read_local(dir)?;
     let (data_identity, nid, bundle_hash, chain_id) = identity_of(dir)?;
