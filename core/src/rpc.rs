@@ -3020,6 +3020,9 @@ impl<T: Transport> RpcClient<T> {
         let (logs, answered_by) = self
             .get_logs_attempt(addresses, topic0s, topics, from, to, &[])
             .await?;
+        let logs = self
+            .verify_round_count(addresses, topic0s, topics, from, to, logs)
+            .await?;
         let retries = self.bloom_retries.load(Ordering::Relaxed);
         if retries == 0 || (addresses.is_empty() && topic0s.is_empty()) {
             return Ok(logs);
@@ -3047,6 +3050,117 @@ impl<T: Transport> RpcClient<T> {
             retries,
         )
         .await
+    }
+
+    /// An endpoint may cut an answer short at a round cap with HTTP 200 and no error, and nothing in
+    /// the answer tells that from a real count. So a multi-block answer holding a multiple of
+    /// [`ROUND_LOG_COUNT`] logs is asked for again in halves: a real count comes back the same in
+    /// pieces, a capped one comes back longer, and either way the pieces are the answer.
+    ///
+    /// This is done here, not by refusing the answer to the caller: the caller would ask for the
+    /// same range again after one throttled piece, and drop the pieces it already had.
+    ///
+    /// A cap that is not a multiple of [`ROUND_LOG_COUNT`], or below one block's logs, is not seen.
+    async fn verify_round_count(
+        &self,
+        addresses: &[String],
+        topic0s: &[String],
+        topics: &[Vec<String>; 3],
+        from: u64,
+        to: u64,
+        logs: Vec<Log>,
+    ) -> Result<Vec<Log>> {
+        if logs.is_empty() || !logs.len().is_multiple_of(ROUND_LOG_COUNT) {
+            return Ok(logs);
+        }
+        if from >= to {
+            // One block cannot be narrowed, so its answer is accepted as it came.
+            #[cfg(not(target_arch = "wasm32"))]
+            tracing::warn!(
+                "eth_getLogs for block {from} answered exactly {} logs; if the endpoint caps its \
+                 answers some may be missing, which `nuthatch audit chain` can check once sealed",
+                logs.len()
+            );
+            return Ok(logs);
+        }
+        let mid = from + (to - from) / 2;
+        let mut pieces = self
+            .get_logs_piece(addresses, topic0s, topics, from, mid)
+            .await?;
+        pieces.extend(
+            self.get_logs_piece(addresses, topic0s, topics, mid + 1, to)
+                .await?,
+        );
+        if pieces.len() < logs.len() {
+            return Err(anyhow::Error::new(ClassifiedError {
+                class: FailureClass::Transient,
+                detail: format!(
+                    "eth_getLogs for {from}..={to} answered {} logs, then {} in two halves",
+                    logs.len(),
+                    pieces.len()
+                ),
+            }));
+        }
+        Ok(pieces)
+    }
+
+    /// One half of a range being verified. A throttle or a passing failure is retried here, so the
+    /// other halves are kept; after [`PIECE_ATTEMPTS`] in a row the error goes to the caller, which
+    /// has stored nothing of the range and asks for it again.
+    fn get_logs_piece<'a>(
+        &'a self,
+        addresses: &'a [String],
+        topic0s: &'a [String],
+        topics: &'a [Vec<String>; 3],
+        from: u64,
+        to: u64,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Vec<Log>>> + Send + 'a>> {
+        Box::pin(async move {
+            let mut failed = 0;
+            loop {
+                match self
+                    .get_logs_attempt(addresses, topic0s, topics, from, to, &[])
+                    .await
+                {
+                    Ok((logs, _)) => {
+                        return self
+                            .verify_round_count(addresses, topic0s, topics, from, to, logs)
+                            .await
+                    }
+                    // A piece that is itself too large (the cap hid how many logs it holds).
+                    Err(e) if is_result_too_large(&e) && !escalated_from_rate_limit(&e) => {
+                        if from >= to {
+                            return Err(e);
+                        }
+                        let mid = from + (to - from) / 2;
+                        let mut logs = self
+                            .get_logs_piece(addresses, topic0s, topics, from, mid)
+                            .await?;
+                        logs.extend(
+                            self.get_logs_piece(addresses, topic0s, topics, mid + 1, to)
+                                .await?,
+                        );
+                        return Ok(logs);
+                    }
+                    Err(e) => {
+                        failed += 1;
+                        let lasting = matches!(
+                            class_of(&e),
+                            Some(
+                                FailureClass::Terminal
+                                    | FailureClass::HistoryUnavailable
+                                    | FailureClass::FilterRefused
+                            )
+                        );
+                        if lasting || failed >= PIECE_ATTEMPTS {
+                            return Err(e);
+                        }
+                        // A 429 also rests the endpoint, which the next attempt waits out.
+                        retry_pause(bloom_backoff(failed)).await;
+                    }
+                }
+            }
+        })
     }
 
     /// An answer for `from..=to`, checked against the headers' `logsBloom` (`--bloom-check`).
@@ -3399,6 +3513,12 @@ pub fn url_host(u: &url::Url) -> Option<String> {
         None => host.to_string(),
     })
 }
+
+/// See [`RpcClient::verify_round_count`].
+const ROUND_LOG_COUNT: usize = 1_000;
+
+/// Failures in a row before one half of a verified range is given up on.
+const PIECE_ATTEMPTS: usize = 12;
 
 /// Whether an RPC error looks like a result-size / range cap (so the caller shrinks and retries the
 /// same range) rather than a transient failure.
