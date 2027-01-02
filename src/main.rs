@@ -1199,8 +1199,12 @@ impl SqlBackend {
         // directory up from the nest was enough. Non-creating, the three cases separate: absent →
         // HTTP, locked by `dev` → HTTP, present and free → local.
         match store::Store::open_existing(&db) {
-            Ok(store) => Ok(SqlBackend::Local { dir, store }),
+            Ok(store) => {
+                indexer::refuse_unfinished_backfill(&dir, Some(&store))?;
+                Ok(SqlBackend::Local { dir, store })
+            }
             Err(_) => {
+                indexer::refuse_unfinished_backfill(&dir, None)?;
                 // #3144 / #3229: a directory with a `nuthatch.toml` is checked against what answers
                 // (`confirm_served_nest`). A directory that is not a nest at all (no config, no mounts
                 // root, no store) has nothing to check, so `--url` is honoured as given; if nothing

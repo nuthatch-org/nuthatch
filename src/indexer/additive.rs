@@ -6,6 +6,36 @@ use std::collections::BTreeMap;
 const DESCRIPTION: &str = "event_description_v1";
 const PENDING: &str = "event_replay_v1";
 
+// A copy of the marker for readers: a running `dev` holds the store, so another process cannot read
+// it there. It sits under `segments/`, which is derived state and outside the nest's identity.
+fn fence(dir: &Path) -> std::path::PathBuf {
+    dir.join("segments").join(".event-replay-pending")
+}
+
+/// Fail if an event backfill in `dir` has not finished, so its tables are short. Pass the store if
+/// the caller already holds it.
+pub fn refuse_unfinished_backfill(dir: &Path, store: Option<&dyn HotStore>) -> Result<()> {
+    let opened;
+    let store = match store {
+        Some(s) => Some(s),
+        None => {
+            opened = Store::open_existing(&dir.join(DB_FILE)).ok();
+            opened.as_ref().map(|s| s as &dyn HotStore)
+        }
+    };
+    let marked = match store {
+        Some(s) => s.get_meta(PENDING)?.is_some_and(|v| !v.is_empty()),
+        None => false,
+    };
+    anyhow::ensure!(
+        !marked && !fence(dir).try_exists()?,
+        "the event backfill in {} has not finished, so its tables are incomplete. Restart `nuthatch \
+         dev` with the same configuration, let it finish the backfill, then run this again",
+        dir.display()
+    );
+    Ok(())
+}
+
 #[derive(serde::Serialize, serde::Deserialize, PartialEq)]
 struct Description {
     identity: String,
@@ -94,6 +124,10 @@ pub(super) async fn prepare(
 ) -> Result<()> {
     let pending = store.get_meta(PENDING)?.filter(|s| !s.is_empty());
     let found = store.get_meta(REGISTRY_KEY)?;
+    if pending.is_none() && !c.read_only_role {
+        // Left behind if the process died between clearing the marker and removing this.
+        lift_fence(dir)?;
+    }
     if pending.is_none() && (c.read_only_role || found.as_deref().is_none_or(|v| v == id)) {
         return Ok(());
     }
@@ -118,7 +152,7 @@ pub(super) async fn prepare(
             "unfinished event backfill, restart the indexing owner with the same configuration"
         );
         if found.as_deref() == Some(id) {
-            return finish(store, r, &target);
+            return finish(store, dir, r, &target);
         }
         p
     } else {
@@ -177,6 +211,9 @@ pub(super) async fn prepare(
         rebuild_children(dir, store, r, &factory)?
     };
     tracing::info!(tables=?added.iter().map(|s|&s.table).collect::<Vec<_>>(),start,head,"backfilling added events, keeping existing tables");
+    // Before the marker and before any segment, so no reader sees part of the replay unfenced.
+    std::fs::create_dir_all(dir.join("segments"))?;
+    std::fs::write(fence(dir), b"")?;
     store.set_meta(PENDING, &serde_json::to_string(&replay)?)?;
     while let Some(table) = added.get(replay.table) {
         let addresses = if let Some(contract) = c.contracts.iter().find(|x| x.alias == table.alias)
@@ -252,14 +289,29 @@ pub(super) async fn prepare(
         );
     }
     store.set_meta(REGISTRY_KEY, id)?;
-    finish(store, r, &target)
+    finish(store, dir, r, &target)
 }
 
-fn finish(store: &dyn HotStore, r: &DecodeRegistry, target: &Description) -> Result<()> {
+fn lift_fence(dir: &Path) -> Result<()> {
+    match std::fs::remove_file(fence(dir)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(e).context("removing the event backfill marker file")
+        }
+        _ => Ok(()),
+    }
+}
+
+fn finish(
+    store: &dyn HotStore,
+    dir: &Path,
+    r: &DecodeRegistry,
+    target: &Description,
+) -> Result<()> {
     store.set_meta(
         crate::store::INDEXED_LAYOUT_KEY,
         &serde_json::to_string(&indexed_layout(r))?,
     )?;
     store.set_meta(DESCRIPTION, &serde_json::to_string(target)?)?;
-    store.set_meta(PENDING, "")
+    store.set_meta(PENDING, "")?;
+    lift_fence(dir)
 }

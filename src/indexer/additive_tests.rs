@@ -172,6 +172,9 @@ async fn replay_case(interrupt: bool) -> Result<()> {
         let err = restart(history(true), cfg).await.unwrap_err();
         assert!(format!("{err:#}").contains("interrupted replay"), "{err:#}");
         assert_eq!(store.get_meta(REGISTRY_KEY)?, id);
+        assert!(refuse_unfinished_backfill(dir.path(), Some(store.as_ref())).is_err());
+        // The store is held here, as by a running `dev`, so only the marker file can say.
+        assert!(refuse_unfinished_backfill(dir.path(), None).is_err());
         assert!(seal::load_manifest(dir.path())?
             .tables
             .contains_key("tok__approval"));
@@ -181,6 +184,8 @@ async fn replay_case(interrupt: bool) -> Result<()> {
     let tape = history(false);
     restart(tape.clone(), cfg).await?;
     assert_ne!(store.get_meta(REGISTRY_KEY)?, id);
+    refuse_unfinished_backfill(dir.path(), Some(store.as_ref()))?;
+    refuse_unfinished_backfill(dir.path(), None)?;
     let rows = store.entities_in_range(1, 2001)?;
     if interrupt {
         assert_eq!(segment()?, before);
